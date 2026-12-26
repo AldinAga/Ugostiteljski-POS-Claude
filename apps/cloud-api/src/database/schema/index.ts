@@ -369,6 +369,9 @@ export const employees = pgTable(
     // Null = no wage on file. The labor report must show "unknown", not treat
     // this as a free-of-cost hour — see shift-reporting.service.ts.
     hourlyRateMinor: integer('hourly_rate_minor'),
+    // Set when the PIN, a role or the active flag changes. JwtAuthGuard refuses an access token
+    // issued before it, so a token stolen before a reset cannot outlive the reset. NULL = never.
+    credentialsChangedAt: timestamp('credentials_changed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

@@ -49,11 +49,15 @@ export class McpKeyService {
       if (!employee?.isActive || !(await this.isOwner(tenantId, employeeId, tx))) {
         throw new ForbiddenException('Only the restaurant owner can create automation keys');
       }
-      // A session older than the last PIN, role or profile change (employees.updated_at, which
-      // each of those writes) may still be a valid 15-minute token, but it predates the change
-      // that might have been made to lock a thief out. A token without an issue time is refused
-      // too. Sign in again and retry.
-      const changedAt = employee.updatedAt ? new Date(employee.updatedAt).getTime() : 0;
+      // JwtAuthGuard already refuses a token issued before the last PIN, role or active-flag
+      // change (credentials_changed_at); this re-checks it under the row lock, so a change that
+      // committed between the guard and here still wins. A token without an issue time is
+      // refused too. Sign in again and retry.
+      const changedAt = employee.credentialsChangedAt
+        ? new Date(employee.credentialsChangedAt).getTime()
+        : 0;
+      // Stricter than the guard's whole-second rule: a key is a standing credential, so a session
+      // from the same second as the change is refused too.
       if (typeof session.tokenIssuedAt !== 'number' || session.tokenIssuedAt * 1000 < changedAt) {
         throw new ForbiddenException(
           'Sign in again before creating an automation key: this session is older than the last change to your account'

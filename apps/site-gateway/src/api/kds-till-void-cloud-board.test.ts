@@ -288,6 +288,126 @@ describe('a dish voided at the till, the cloud board still lists it', () => {
       orders.voidItem(ORDER, ITEM_A, VOID);
       expect(kitchenRows()).toEqual([]);
     });
+
+    it('...but the cloud board, which still lists that dish live, loses it: the till voided it', async () => {
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+
+      const res = await get();
+      expect(copies(res, ITEM_A)).toEqual([]);
+      expect(copies(res, ITEM_B)).toHaveLength(1);
+    });
+
+    it('an order whose only dish the till voided is not left as a card with nothing under it', async () => {
+      adopt([snapshotItem(ITEM_A, 'in_progress')]);
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      board = { orders: [cloudOrder([cloudItem(ITEM_A)])] }; // the cloud has not heard of the void
+
+      const res = await get();
+      expect((res.json().orders as any[]).map((o) => o.orderId)).not.toContain(ORDER);
+    });
+
+    it('...but an order the cloud itself sent without a dish is passed on as it came', async () => {
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      board = {
+        orders: [cloudOrder([cloudItem(ITEM_B)]), { ...cloudOrder([]), orderId: 'empty-1' }],
+      };
+
+      const res = await get();
+      const ids = (res.json().orders as any[]).map((o) => o.orderId);
+      expect(ids).toEqual(expect.arrayContaining([ORDER, 'empty-1']));
+    });
+
+    it('a dish the kitchen finished offline stays off the board after a late void', async () => {
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get(); // the copy says "sent"
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      expect(kds.bumpMirrored(SCOPE, ITEM_A, { orderId: ORDER, toStatus: 'ready' }).kind).toBe(
+        'accepted'
+      );
+      clock = T0 + 3 * HOUR; // long off the ready window
+      orders.voidItem(ORDER, ITEM_A, VOID);
+
+      // The cancelled row must carry the time the kitchen made it ready (from the bump log), not
+      // the copy's stale "sent", or the late void drags a finished dish back onto the board.
+      expect(kitchenRows()).toMatchObject([{ item_id: ITEM_A, status: 'cancelled' }]);
+      expect((kitchenRows()[0] as { ready_at: string | null }).ready_at).not.toBeNull();
+      board = { orders: [cloudOrder([cloudItem(ITEM_B)])] };
+      expect(copies(await get(), ITEM_A)).toEqual([]);
+      expect(
+        kds
+          .board(SCOPE, { mirrorKey: 'grill' })
+          .orders.flatMap((o) => [...o.items, ...o.readyItems])
+      ).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: ITEM_A })]));
+    });
+
+    it("another tenant's bump of the same item id and location id does not make this dish look finished", async () => {
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get();
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      db.prepare(
+        `INSERT INTO kds_bump_log
+           (id, tenant_id, location_id, device_id, order_id, item_id, from_status, to_status,
+            base_revision, new_revision, dedupe_key, occurred_at)
+         VALUES ('b-t', 'tenant-OTHER', 'loc-a', 'kds-9', ?, ?, 'queued', 'ready', 0, 1, 'k-t', ?)`
+      ).run(ORDER, ITEM_A, new Date(T0).toISOString());
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      expect((kitchenRows()[0] as { ready_at: string | null }).ready_at).toBeNull();
+    });
+
+    it('a ready tap the cloud already took does not count: it may have been recalled there since', async () => {
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get(); // the copy says "sent"
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      expect(kds.bumpMirrored(SCOPE, ITEM_A, { orderId: ORDER, toStatus: 'ready' }).kind).toBe(
+        'accepted'
+      );
+      // The cloud took the tap; the kitchen then recalled the dish there (never logged here).
+      db.prepare(`UPDATE kds_bump_log SET sync_result = 'applied' WHERE item_id = ?`).run(ITEM_A);
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      expect((kitchenRows()[0] as { ready_at: string | null }).ready_at).toBeNull();
+    });
+
+    it('a ready tap the cloud has only held (licence) still counts as the time the dish was ready', async () => {
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get();
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      expect(kds.bumpMirrored(SCOPE, ITEM_A, { orderId: ORDER, toStatus: 'ready' }).kind).toBe(
+        'accepted'
+      );
+      db.prepare(`UPDATE kds_bump_log SET sync_result = 'held:licence' WHERE item_id = ?`).run(
+        ITEM_A
+      );
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      expect((kitchenRows()[0] as { ready_at: string | null }).ready_at).not.toBeNull();
+    });
+
+    it("another location's bump of the same item id does not make this dish look finished", async () => {
+      board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+      await get();
+      adopt([snapshotItem(ITEM_A, 'in_progress'), snapshotItem(ITEM_B, 'in_progress')]);
+      db.prepare(
+        `INSERT INTO kds_bump_log
+           (id, tenant_id, location_id, device_id, order_id, item_id, from_status, to_status,
+            base_revision, new_revision, dedupe_key, occurred_at)
+         VALUES ('b-x', 'tenant-a', 'loc-OTHER', 'kds-9', ?, ?, 'queued', 'ready', 0, 1, 'k-x', ?)`
+      ).run(ORDER, ITEM_A, new Date(T0).toISOString());
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      expect((kitchenRows()[0] as { ready_at: string | null }).ready_at).toBeNull();
+    });
+  });
+
+  it('a void the cloud has not heard of for more than the hold time still wins over its live copy', async () => {
+    sentOrder();
+    orders.voidItem(ORDER, ITEM_A, VOID);
+    clock = T0 + 13 * HOUR; // the struck-through copy is no longer held
+    board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+
+    const res = await get();
+    expect(copies(res, ITEM_A)).toEqual([]);
+    expect(copies(res, ITEM_B)).toHaveLength(1);
   });
 
   it('a dish that was ready long ago does not come back for 12 hours after a late void', async () => {
