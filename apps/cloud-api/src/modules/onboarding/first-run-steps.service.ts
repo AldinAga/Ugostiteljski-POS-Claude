@@ -125,7 +125,8 @@ export class FirstRunStepsService {
           'PIN za kasu je već postavljen. Promenite ga u podešavanjima osoblja.'
         );
       }
-      await this.employees.setPin(tenantId, employeeId, pin, tx);
+      // First PIN right after activation: nothing was reset, so the owner's session stays valid.
+      await this.employees.setPin(tenantId, employeeId, pin, tx, { keepSessions: true });
     });
   }
 

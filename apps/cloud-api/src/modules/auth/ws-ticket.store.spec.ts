@@ -90,6 +90,7 @@ describe('WebSocket token transition matrix', () => {
     });
     await expect(service.verifyWebSocketToken(ticket)).resolves.toMatchObject({
       tokenType: 'ws-ticket',
+      iat: expect.any(Number),
     });
     await expect(service.verifyWebSocketToken(ticket)).resolves.toBeNull();
   });
