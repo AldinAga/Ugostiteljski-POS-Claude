@@ -32,6 +32,9 @@
     "pnpm": ">=9.0.0"
   },
   "pnpm": {
+    "patchedDependencies": {
+      "metro@0.81.5": "patches/metro@0.81.5.patch"
+    },
     "overrides": {
       "@types/react": "18.3.3",
       "@pos/owner-mobile>@types/react": "~18.2.79",
