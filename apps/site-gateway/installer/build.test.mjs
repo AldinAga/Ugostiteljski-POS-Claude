@@ -23,6 +23,7 @@ import {
   packageNameOf,
   parseIsccVersion,
   readInputs,
+  updateKeyProblem,
   REQUIRED_STAGE_FILES,
   sha256File,
   STARTUP_SMOKE,
@@ -35,6 +36,7 @@ import {
   workspaceIsFresh,
 } from './build.mjs';
 import AdmZip from 'adm-zip';
+import { parseTrustedKeys } from '../src/update/update-manifest.ts';
 
 const dirs = [];
 function tempDir() {
@@ -178,6 +180,20 @@ describe('a production build stops without its trust inputs (A1)', () => {
       ['an empty key id', `:${UPDATE_KEY}`],
       // The gateway would drop the bad entry and trust one key fewer; the build refuses the value.
       ['a bad entry next to a good one', `ok:${UPDATE_KEY} typo:${UPDATE_KEY.slice(0, 40)}`],
+      ['a bad entry after a comma', `ok:${UPDATE_KEY},typo:${UPDATE_KEY.slice(0, 40)}`],
+      // The whole line pasted from a .env, or a quoted value: the key id would be garbage and
+      // the gateway would refuse every update.
+      ['a NAME= prefix', `UPDATE_TRUSTED_PUBLIC_KEY=k1:${UPDATE_KEY}`],
+      ['a quoted value', `"k1:${UPDATE_KEY}"`],
+      ['a single-quoted bare key', `'${UPDATE_KEY}'`],
+      // The gateway keeps one key per id and silently drops the earlier one.
+      ['the same id twice', `k1:${UPDATE_KEY},k1:${spki('ed25519')}`],
+      ['two bare keys', `${UPDATE_KEY} ${spki('ed25519')}`],
+      // configure.js refuses a line break in a .env value, so the till would fail after the build.
+      ['a line break between keys', `k1:${UPDATE_KEY}\nk2:${spki('ed25519')}`],
+      ['a key id with a space-free but illegal character', `k 1!:${UPDATE_KEY}`],
+      ['a key id that starts with a dot', `.k1:${UPDATE_KEY}`],
+      ['a key id of 65 characters', `${'a'.repeat(65)}:${UPDATE_KEY}`],
     ];
     for (const [, value] of bad) {
       let message = '';
@@ -188,6 +204,47 @@ describe('a production build stops without its trust inputs (A1)', () => {
       }
       expect(message).toMatch(/UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is not usable/);
       expect(message).not.toContain(value);
+    }
+  });
+
+  it('keeps the key id rule of keygen.mjs and agrees with the gateway parser', () => {
+    const keygen = readFileSync(new URL('./signing/keygen.mjs', import.meta.url), 'utf8');
+    const rule = keygen.match(/const KEY_ID_RE = (\/.*\/);/)?.[1];
+    expect(rule).toBe('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/');
+    // Whatever the build accepts, parseTrustedKeys must keep every entry; whatever it would drop
+    // or merge, the build must refuse. Same verdict over a table of shapes.
+    const a = spki('ed25519');
+    const b = spki('ed25519');
+    const shapes = [
+      a,
+      `k1:${a}`,
+      `k1:${a},k2:${b}`,
+      `k1:${a} ${b}`.replace(` ${b}`, ` k2:${b}`),
+      `${a} k2:${b}`,
+      `k1:${a},k1:${b}`,
+      `${a} ${b}`,
+      `"k1:${a}"`,
+      `UPDATE_TRUSTED_PUBLIC_KEY=${a}`,
+      `k1:${a.slice(0, 40)}`,
+      `k1:${spki('rsa')}`,
+      `:${a}`,
+      `k1:${a}\nk2:${b}`,
+    ];
+    for (const value of shapes) {
+      const parts = value.split(/[\s,]+/).filter(Boolean);
+      // A kept key whose id is garbage (quotes, NAME=) is as good as dropped: no manifest names it.
+      const idsOk = parts.every(
+        (p) => !p.includes(':') || /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(p.split(':')[0])
+      );
+      const gatewayKeepsAll =
+        parts.length > 0 &&
+        idsOk &&
+        !/[\r\n]/.test(value) &&
+        parseTrustedKeys(value).size === parts.length;
+      expect(
+        updateKeyProblem(value) === null,
+        `verdict for a ${value.length}-character value`
+      ).toBe(gatewayKeepsAll);
     }
   });
 

@@ -126,6 +126,10 @@ export function keySetProblem(set) {
   return null;
 }
 
+// The key id rule of installer/signing/keygen.mjs (a test keeps the two equal): keygen cannot be
+// imported, it is a command-line script.
+const UPDATE_KEY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
 /**
  * What the gateway's parseTrustedKeys (update/update-manifest.ts) would do with this value, as a
  * build-time refusal: entries "keyId:base64Spki" (or a bare base64 key), separated by commas or
@@ -134,15 +138,23 @@ export function keySetProblem(set) {
  * @returns {string | null} what is wrong, never the key itself, or null
  */
 export function updateKeyProblem(raw) {
-  const entries = String(raw ?? '')
-    .split(/[\s,]+/)
-    .filter(Boolean);
+  const text = String(raw ?? '');
+  // configure.js refuses a line break in a .env value (envLiteral), and the gateway reads the
+  // whole value as one line: a break would pass this build and fail on the till.
+  if (/[\r\n]/.test(text)) return 'it contains a line break';
+  const entries = text.split(/[\s,]+/).filter(Boolean);
   if (entries.length === 0) return 'it has no key';
+  // The gateway keeps one key per id (a Map): a repeated id, or two bare keys, silently loses one.
+  const seen = new Set();
   for (const entry of entries) {
     const sep = entry.indexOf(':');
     const keyId = sep === -1 ? '*' : entry.slice(0, sep);
     const keyB64 = sep === -1 ? entry : entry.slice(sep + 1);
-    if (!keyId) return 'an entry has an empty key id before ":"';
+    if (sep !== -1 && !UPDATE_KEY_ID_RE.test(keyId))
+      return 'a key id is not letters, digits and . _ - (no quotes, no NAME= prefix)';
+    if (seen.has(keyId)) return 'two keys share a key id (or there are two bare keys)';
+    seen.add(keyId);
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(keyB64)) return 'an entry is not plain base64';
     try {
       const key = createPublicKey({
         key: Buffer.from(keyB64, 'base64'),
