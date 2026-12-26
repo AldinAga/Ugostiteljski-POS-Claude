@@ -876,7 +876,7 @@ export class LocalOrderService {
       // cancelled here, with the cloud possibly unreachable. A row already finished by the cloud
       // (cancelled) is left alone, and an item never sent has no kitchen row at all.
       const nowIso = this.now().toISOString();
-      this.db
+      const kitchen = this.db
         .prepare(
           `UPDATE local_kds_items
            SET status = 'cancelled', cancelled_at = ?, cancelled_by = 'local',
@@ -885,6 +885,29 @@ export class LocalOrderService {
              AND status IN ('queued', 'preparing', 'ready')`
         )
         .run(nowIso, nowIso, order.tenant_id, itemId, orderId);
+      // A sent item with no kitchen row at all is one the kitchen sees through the cloud's board
+      // copy (an adopted cloud or QR order): its sendToKitchen never ran here. Without a row the
+      // dish would just disappear, so it gets one, already cancelled. INSERT OR IGNORE: a row the
+      // cloud already cancelled (or one that exists) is left as it is.
+      if (kitchen.changes === 0 && wasSent) {
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO local_kds_items
+               (tenant_id, item_id, location_id, local_order_id, station_id, status, local_revision,
+                pending_sync, sent_at, cancelled_at, cancelled_by, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'cancelled', 1, 0, ?, ?, 'local', ?)`
+          )
+          .run(
+            order.tenant_id,
+            itemId,
+            order.location_id,
+            orderId,
+            current.kitchen_station ?? null,
+            nowIso,
+            nowIso,
+            nowIso
+          );
+      }
 
       this.db
         .prepare(

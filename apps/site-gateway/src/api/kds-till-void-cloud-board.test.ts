@@ -1,0 +1,220 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import Database from 'better-sqlite3';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runMigrations } from '../database/migrate.js';
+import {
+  DeviceAuthService,
+  generateDeviceCredential,
+  registerDeviceAuth,
+  sha256Hex,
+} from '../core/device-auth.js';
+import { LocalOrderService } from '../components/orders/local-order.service.js';
+import { LocalKdsService } from '../components/kds/local-kds.service.js';
+import { KdsSourceSelector } from '../components/kds/kds-source-selector.js';
+import { registerCloudProxy } from './cloud-proxy.js';
+
+/**
+ * A dish voided at the till while the cloud has NOT heard about it yet (the void is still in the
+ * outbox, or was dead-lettered), with the cloud reachable again: the cloud's board still lists the
+ * dish as live. The till's word wins on the kitchen screen: one struck-through copy, never a live
+ * one next to it and never a ready dish dragged back to "sent".
+ *
+ * Real proxy and SQLite through GET /api/backend/kds/board; only the cloud board is fake.
+ */
+
+const LAN_HOST = '192.168.1.50:3100';
+const BOARD = '/api/backend/kds/board?stationId=grill';
+const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
+const ORDER = '11111111-1111-4111-8111-111111111111';
+const ITEM_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ITEM_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const T0 = Date.parse('2026-12-22T10:00:00.000Z');
+const HOUR = 3_600_000;
+const VOID = { employeeAssertion: 'assertion', mayVoidPending: true, mayVoidSent: true };
+const SCOPE = { tenantId: 'tenant-a', locationId: 'loc-a', deviceId: 'kds-1' };
+
+const cloudItem = (id: string, status = 'sent') => ({
+  id,
+  productName: `Jelo ${id.slice(0, 4)}`,
+  variantName: null,
+  quantity: 1,
+  status,
+  kitchenStation: 'grill',
+  note: null,
+  seatNumber: null,
+  course: null,
+  displayOrder: 1,
+  sentAt: '2026-12-22T09:55:00.000Z',
+  modifiers: [],
+});
+const cloudOrder = (items: unknown[], readyItems: unknown[] = []) => ({
+  orderId: ORDER,
+  orderNumber: 61,
+  status: 'in_progress',
+  type: 'dine_in',
+  guestCount: 2,
+  tableId: 'table-61',
+  tableName: 'Sto 61',
+  areaName: 'Basta',
+  note: null,
+  openedAt: '2026-12-22T09:55:00.000Z',
+  items,
+  readyItems,
+});
+
+describe('a dish voided at the till, the cloud board still lists it', () => {
+  let db: Database.Database;
+  let app: FastifyInstance;
+  let server: http.Server;
+  let board: { orders: unknown[] };
+  let clock: number;
+  let orders: LocalOrderService;
+  let kds: LocalKdsService;
+  let screen: Record<string, string>;
+  const now = () => new Date(clock);
+
+  const get = async () =>
+    app.inject({ method: 'GET', url: BOARD, headers: { host: LAN_HOST, ...screen } });
+  /** Every copy of an item, from either list of any order. */
+  const copies = (res: { json: () => any }, id: string) =>
+    (res.json().orders as any[])
+      .flatMap((o) => [
+        ...o.items.map((i: any) => ({ ...i, list: 'items' })),
+        ...o.readyItems.map((i: any) => ({ ...i, list: 'readyItems' })),
+      ])
+      .filter((i: any) => i.id === id);
+
+  function sentOrder() {
+    orders.createOrder({
+      id: ORDER,
+      tenantId: 'tenant-a',
+      locationId: 'loc-a',
+      employeeId: 'emp-1',
+      type: 'dine_in',
+      currency: 'RSD',
+      businessDate: '2026-12-22',
+    });
+    for (const id of [ITEM_A, ITEM_B]) {
+      orders.addItem(ORDER, {
+        id,
+        productName: `Jelo ${id.slice(0, 4)}`,
+        quantity: 1,
+        unitPriceMinor: 10000,
+        kitchenStation: 'grill',
+      });
+    }
+    orders.sendToKitchen(ORDER);
+  }
+
+  beforeEach(async () => {
+    board = { orders: [] };
+    clock = T0;
+    server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ station: { id: 'grill', code: 'grill' }, orders: board.orders }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const cloudUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    const credential = generateDeviceCredential();
+    db.prepare(
+      `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status, cloud_device_id, device_type)
+       VALUES ('kds-1', 'site', 'kds-1', ?, 'tenant-a', 'loc-a', 'active', 'cloud-kds-1', 'kds')`
+    ).run(sha256Hex(credential));
+    screen = { 'x-device-id': 'kds-1', 'x-device-credential': credential };
+    orders = new LocalOrderService(db, logger, { now });
+    kds = new LocalKdsService(db, logger, { now });
+
+    app = Fastify();
+    registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {});
+    await registerCloudProxy(app, {
+      cloudApiUrl: cloudUrl,
+      deviceId: 'gateway-1',
+      deviceCredential: 'gateway-secret',
+      localKds: {
+        service: kds,
+        getLicenceState: async () => ({ isLocked: false, reasonCode: 'OK' }),
+        selectorFor: () => new KdsSourceSelector({ now: () => 0, probeIntervalMs: 1e12 }),
+      },
+    });
+    await app.ready();
+  });
+
+  afterEach(async () => {
+    await app.close();
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    db.close();
+  });
+
+  it('the live cloud copy is replaced by one struck-through copy, its neighbour is untouched', async () => {
+    sentOrder();
+    orders.voidItem(ORDER, ITEM_A, VOID);
+    board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+
+    const res = await get();
+    expect(res.headers['x-kds-source']).toBe('cloud');
+    expect(copies(res, ITEM_A)).toHaveLength(1);
+    expect(copies(res, ITEM_A)[0]).toMatchObject({
+      status: 'cancelled',
+      offBoard: true,
+      syncFailed: true,
+      syncFailedReason: 'item_cancelled_at_till',
+    });
+    expect(copies(res, ITEM_B)).toHaveLength(1);
+    expect(copies(res, ITEM_B)[0]).toMatchObject({ status: 'sent', list: 'items' });
+  });
+
+  it.each(['preparing', 'ready'] as const)(
+    'a cloud copy at %s does not survive, and a ready one is not dragged back to sent',
+    async (cloudStatus) => {
+      sentOrder();
+      orders.voidItem(ORDER, ITEM_A, VOID);
+      board = {
+        orders: [
+          cloudStatus === 'ready'
+            ? cloudOrder([cloudItem(ITEM_B)], [cloudItem(ITEM_A, 'ready')])
+            : cloudOrder([cloudItem(ITEM_A, 'preparing'), cloudItem(ITEM_B)]),
+        ],
+      };
+      const copiesOfA = copies(await get(), ITEM_A);
+      expect(copiesOfA).toHaveLength(1);
+      expect(copiesOfA[0]).toMatchObject({ status: 'cancelled', offBoard: true });
+    }
+  );
+
+  it('an order of the cloud with no kitchen row here (taken over, QR): the void still shows', async () => {
+    sentOrder();
+    // sendToKitchen ran here for the test's sake; an adopted order has no such row.
+    db.prepare(`DELETE FROM local_kds_items WHERE item_id = ?`).run(ITEM_A);
+    orders.voidItem(ORDER, ITEM_A, VOID);
+    board = { orders: [cloudOrder([cloudItem(ITEM_A), cloudItem(ITEM_B)])] };
+
+    const copiesOfA = copies(await get(), ITEM_A);
+    expect(copiesOfA).toHaveLength(1);
+    expect(copiesOfA[0]).toMatchObject({
+      status: 'cancelled',
+      offBoard: true,
+      syncFailedReason: 'item_cancelled_at_till',
+    });
+  });
+
+  it('a dish that was ready long ago does not come back for 12 hours after a late void', async () => {
+    sentOrder();
+    kds.bump(SCOPE, ITEM_A, { orderId: ORDER, toStatus: 'preparing' });
+    kds.bump(SCOPE, ITEM_A, { orderId: ORDER, toStatus: 'ready' });
+    clock = T0 + 3 * HOUR; // long off the ready window
+    orders.voidItem(ORDER, ITEM_A, VOID);
+    board = { orders: [cloudOrder([cloudItem(ITEM_B)])] };
+
+    expect(copies(await get(), ITEM_A)).toEqual([]);
+  });
+});

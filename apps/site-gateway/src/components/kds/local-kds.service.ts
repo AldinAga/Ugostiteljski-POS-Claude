@@ -853,7 +853,10 @@ export class LocalKdsService {
                  AND (k.status <> 'ready' OR k.ready_at >= ?))
                 -- Cancelled at the till (voidItem) after it was sent: stays struck through for the
                 -- hold time, so the kitchen sees the cancel instead of the dish vanishing.
-                OR (k.status = 'cancelled' AND k.cancelled_by = 'local' AND k.cancelled_at >= ?)
+                -- Not a dish that was ready long ago (it already left the board): a late void must not
+                -- bring it back for 12 h.
+                OR (k.status = 'cancelled' AND k.cancelled_by = 'local' AND k.cancelled_at >= ?
+                    AND (k.ready_at IS NULL OR k.ready_at >= ?))
                 -- Cancelled in the cloud (by its snapshot) after the kitchen tapped it, and that tap
                 -- was refused: the kitchen must still see it, flagged, until the hold runs out.
                 OR (k.status = 'cancelled'
@@ -868,7 +871,14 @@ export class LocalKdsService {
                                         OR b.sync_result LIKE 'delivered:transition_not_allowed%'))))
          ORDER BY k.sent_at ASC, k.item_id ASC`
       )
-      .all(scope.tenantId, scope.locationId, readyAfter, heldSince, heldSince) as BoardRow[];
+      .all(
+        scope.tenantId,
+        scope.locationId,
+        readyAfter,
+        heldSince,
+        readyAfter,
+        heldSince
+      ) as BoardRow[];
 
     let unroutedCount = 0;
     let otherStationCount = 0;

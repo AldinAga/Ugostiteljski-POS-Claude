@@ -154,10 +154,30 @@ function overlayPendingBumps(
   const byId = new Map(pending.map((p) => [p.itemId, p]));
   const failedById = new Map(failed.map((f) => [f.itemId, f]));
   let changed = false;
+  // A dish voided at the till that the cloud has not heard about yet (the void is still queued, or
+  // dead-lettered) is still LIVE on the cloud's board, in any list and at any status. The till's
+  // word wins here: the cloud copy leaves the board and the struck-through held copy is added below.
+  const tillCancelled = new Set(
+    held.flatMap((h) =>
+      [...h.items, ...h.readyItems]
+        .filter((i) => i.syncFailedReason === 'item_cancelled_at_till')
+        .map((i) => i.id)
+    )
+  );
+  const isTillCancelled = (item: CloudBoardItem) =>
+    typeof item.id === 'string' && tillCancelled.has(item.id);
   for (const order of board.orders) {
+    if (Array.isArray(order.readyItems) && order.readyItems.some(isTillCancelled)) {
+      changed = true;
+      order.readyItems = order.readyItems.filter((i) => !isTillCancelled(i));
+    }
     if (!Array.isArray(order.items)) continue;
     const stay: CloudBoardItem[] = [];
     for (const item of order.items) {
+      if (isTillCancelled(item)) {
+        changed = true;
+        continue;
+      }
       const local = typeof item.id === 'string' ? byId.get(item.id) : undefined;
       const cloudRank = CLOUD_RANK[String(item.status)] ?? 0;
       // The cloud refused the kitchen's latest bump and still shows an older status: say so, and
