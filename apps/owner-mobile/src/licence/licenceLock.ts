@@ -114,6 +114,17 @@ export function licenceLockMessage(
   }
 }
 
+/**
+ * Owner-facing text for a write the server refused with a licence 402, or null for any other error.
+ * Screens use it instead of the raw axios message ("Request failed with status code 402").
+ */
+export function licenceRefusalText(err: unknown): string | null {
+  const code = licenceLockCode(err);
+  if (!code) return null;
+  const { title, body } = licenceLockMessage(code, licenceLockReason(err));
+  return `${title}. ${body}`;
+}
+
 let current: LicenceLockCode | null = null;
 let currentReason: LicenceReason = 'unknown';
 let durable: DurableStore = createDurableStore();

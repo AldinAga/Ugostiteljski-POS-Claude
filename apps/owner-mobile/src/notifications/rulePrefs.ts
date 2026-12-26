@@ -1,4 +1,5 @@
 import type { NotificationRule, UpdateRuleBody } from '../api/notificationsApi';
+import { licenceRefusalText } from '../licence/licenceLock';
 import type { Permission, PushStatus } from '../push/pushRegistration';
 
 /**
@@ -153,7 +154,9 @@ export async function setPref(
   } catch (err) {
     return {
       ok: false,
-      reason: err instanceof Error && err.message ? err.message : 'Čuvanje nije uspelo.',
+      reason:
+        licenceRefusalText(err) ??
+        (err instanceof Error && err.message ? err.message : 'Čuvanje nije uspelo.'),
     };
   }
 }
