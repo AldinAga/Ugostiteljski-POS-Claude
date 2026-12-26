@@ -16,7 +16,9 @@ import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { SkipTenancy } from '../../common/guards';
-import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { RejectApiKey, SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
+import { SkipLicence } from '../licence/skip-licence.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
@@ -138,6 +140,9 @@ export class AuthController {
   }
 
   @Get('me')
+  // Every licence state, NONE included: a locked owner who reloads must still get a session so the
+  // app can send them to the subscription page to renew (a 402 here is a dead end).
+  @SkipLicence()
   @ApiOperation({ summary: 'Current authenticated employee + effective permissions' })
   @Header('Cache-Control', 'no-store')
   async me(@Req() request: any) {
@@ -168,7 +173,9 @@ export class AuthController {
   // A kitchen screen behind a gateway has no employee, and is allowed here (and nowhere else
   // that names no permission) by @AllowKdsTerminal: its ticket carries the screen and its
   // location, taken from the authenticated terminal, never from the request.
+  @RejectApiKey() // a socket ticket is a login a key must not mint
   @Post('ws-ticket')
+  @AllowLapsedLicence()
   @AllowKdsTerminal()
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
@@ -192,6 +199,7 @@ export class AuthController {
   // No @RequirePermission: any logged-in employee may hold one; it states WHICH void permissions
   // they have (possibly none), and the Site Gateway enforces them offline. Allowlisted in
   // require-permission-coverage.spec.ts. Identity and tenant come from the session, never input.
+  @RejectApiKey() // an offline-void statement for the gateway must come from a person
   @Post('gateway-assertion')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')

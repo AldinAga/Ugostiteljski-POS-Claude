@@ -21,7 +21,7 @@ interface CashOutActionProps {
 
 type State =
   | { kind: 'checking' }
-  | { kind: 'recorded' }
+  | { kind: 'recorded'; elsewhere?: true }
   | { kind: 'needed'; error?: string }
   | { kind: 'confirming' }
   | { kind: 'unknown'; reason: string };
@@ -33,6 +33,34 @@ const marker = (refundId: string) => `[${refundId}]`;
 
 /** The cloud's idempotency key for this storno's payout: a repeat returns the first movement. */
 const idempotencyKey = (refundId: string) => `fiscal-refund-cashout:${refundId}`;
+
+function axiosResponse(error: unknown): { found: boolean; status?: number; code?: unknown } {
+  if (!error || typeof error !== 'object' || !('isAxiosError' in error)) return { found: false };
+  const { response } = error as {
+    response?: { status?: number; data?: { code?: unknown } };
+  };
+  return { found: true, status: response?.status, code: response?.data?.code };
+}
+
+/**
+ * A POST failure that says nothing about whether the payout was booked: no answer came (network
+ * drop, client timeout) or the server side failed after it may have written (a 5xx: the gateway
+ * giving up on the cloud with 504, the cloud proxy's 502 after a reset, a 500 or 503). A 4xx is a
+ * refusal and the payout is known not to be recorded.
+ */
+function outcomeUnknown(error: unknown): boolean {
+  const { found, status } = axiosResponse(error);
+  return found && (status === undefined || status >= 500);
+}
+
+/**
+ * The cloud refuses a reused key with 409 IDEMPOTENCY_KEY_REUSED when the first payout sits on
+ * another shift (the key is unique per tenant). That payout exists, so this is not a failure.
+ */
+function alreadyBookedElsewhere(error: unknown): boolean {
+  const { status, code } = axiosResponse(error);
+  return status === 409 && code === 'IDEMPOTENCY_KEY_REUSED';
+}
 
 /**
  * Guarded here as well as in the UI: a card or mixed document can never reach the POST, and an
@@ -61,9 +89,10 @@ export async function payOutCash(
  *
  * Idempotent: the POST carries a key derived from the storno document id, which the cloud turns
  * into "return the first movement" (unique per tenant), so a lost response or a second tap cannot
- * pay twice. The same key on another shift is refused (409) rather than answered with the first
- * movement, so after a shift change the payout shows as not recorded with the cloud's reason and
- * never as a second payment. The note marker and the re-read of the open shift before every
+ * pay twice. The same key on another shift is refused (409 IDEMPOTENCY_KEY_REUSED) rather than
+ * answered with the first movement; that means the payout already exists on the earlier shift, so
+ * the screen says it is recorded there and tells the cashier not to pay it out of this drawer
+ * again. The note marker and the re-read of the open shift before every
  * offer and post stay as defence in depth: they also find payouts booked before keys existed,
  * and show "recorded" without a POST.
  */
@@ -121,9 +150,11 @@ export function CashOutAction({
   async function payOut(confirmed: boolean) {
     await payOutCash(kind, confirmed, () =>
       flight.run(async () => {
+        let posting = false;
         try {
           const { sessionId, found } = await inspect();
           if (!found) {
+            posting = true;
             await apiClient.post(`/payments/cash-sessions/${sessionId}/movements`, {
               type: 'refund',
               amountMinor,
@@ -135,6 +166,31 @@ export function CashOutAction({
           localStorage.setItem(ledgerKey(refundId), 'cash');
           setState({ kind: 'recorded' });
         } catch (error) {
+          if (!posting) {
+            // The read before the POST failed: nothing was sent, so there is no "maybe booked"
+            // from this attempt, but an earlier payout cannot be ruled out either.
+            setState({
+              kind: 'unknown',
+              reason: `Isplata nije poslata. ${extractErrorMessage(error, 'Provera smene nije uspela.')}`,
+            });
+            return;
+          }
+          if (alreadyBookedElsewhere(error)) {
+            localStorage.setItem(ledgerKey(refundId), 'cash');
+            setState({ kind: 'recorded', elsewhere: true });
+            return;
+          }
+          if (outcomeUnknown(error)) {
+            // The POST may have been booked even though no answer came back. "Check again" reads
+            // the shift's movements (the note marker) and only then offers the payout again,
+            // with the same idempotency key, so a late first success cannot be paid twice.
+            setState({
+              kind: 'unknown',
+              reason:
+                'Server nije odgovorio na vreme, pa isplata možda jeste upisana. Proverite pre ponavljanja isplate.',
+            });
+            return;
+          }
           setState({
             kind: 'needed',
             error: `Povraćaj novca nije evidentiran: ${extractErrorMessage(error)}`,
@@ -161,7 +217,9 @@ export function CashOutAction({
     case 'recorded':
       return (
         <div className="banner banner--success" role="status">
-          Povraćaj novca evidentiran.
+          {state.elsewhere
+            ? 'Isplata za ovaj storno je već upisana, verovatno u ranijoj smeni. Ne dajte novac ponovo iz ove fioke.'
+            : 'Povraćaj novca evidentiran.'}
         </div>
       );
     case 'unknown':

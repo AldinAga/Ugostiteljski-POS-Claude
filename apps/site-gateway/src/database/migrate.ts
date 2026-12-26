@@ -6,7 +6,8 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 27;
+/** Exported so restore.ts can refuse a backup written by a newer gateway than this one. */
+export const SCHEMA_VERSION = 32;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -267,6 +268,33 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
       addColumnIfMissing(db, 'fiscal_documents', 'approval_assertion', 'approval_assertion TEXT');
     }
   }
+
+  // v27 -> v28: B3 skeleton. split_index defaults to 0 on every existing row, so the widened
+  // once-per-order index (recreated by schema.sql right after, hence the DROP) keeps rejecting
+  // exactly the duplicates it rejects today.
+  if (fromVersion > 0 && fromVersion < 28 && tableExistsSync(db, 'fiscal_documents')) {
+    addColumnIfMissing(
+      db,
+      'fiscal_documents',
+      'split_index',
+      'split_index INTEGER NOT NULL DEFAULT 0'
+    );
+    db.exec('DROP INDEX IF EXISTS idx_fiscal_documents_original_unique');
+  }
+
+  // v28 -> v29: local_kds_items and kds_bump_log are new tables (schema.sql creates them with
+  // IF NOT EXISTS), so no existing table changes and there is no ALTER step. A kitchen item that
+  // was sent before this version simply has no row: it is not on the local board until the next
+  // send, which is the honest answer, since its kitchen state was never recorded here.
+
+  // v29 -> v30: kds_cloud_mirror_state/_orders/_items are new tables (schema.sql creates them with
+  // IF NOT EXISTS), so no existing table changes and there is no ALTER step. Until the cloud has
+  // answered a board once after the upgrade the mirror is empty, which the local board reports as
+  // `mirrorEmpty` rather than as "no orders".
+
+  // v30 -> v31: kds_cloud_mirror_stations is a new table (schema.sql creates it with IF NOT EXISTS),
+  // so there is no ALTER step. Until the cloud has answered a station list once after the upgrade
+  // the cache is empty and the local station list says so (503) instead of inventing stations.
 }
 
 function tableExistsSync(db: Database.Database, table: string): boolean {

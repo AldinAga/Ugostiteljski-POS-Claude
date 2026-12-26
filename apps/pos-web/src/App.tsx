@@ -3,6 +3,8 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { ErrorBoundary, OrderReadyToast } from '@/components';
 import { Footer } from '@/components/Footer';
 import { MigrationBanner } from '@/components/MigrationBanner';
+import { UnfiscalizedSaleBanner } from '@/components/UnfiscalizedSaleBanner';
+import { PfrOutageBanner } from '@/features/fiscal/PfrOutageBanner';
 import { useAuthStore, useCartStore, usePairingStore } from '@/stores';
 import { useOrderReadyNotifications, useTheme } from '@/hooks';
 import { appBasePath } from '@/utils/gatewayMode';
@@ -101,6 +103,8 @@ export function App() {
         {/* Inside the router: it hides itself on the payment screen (see Footer.tsx). */}
         <Footer />
         <MigrationBannerSlot />
+        <UnfiscalizedSaleBanner />
+        <PfrOutageBanner />
         <Routes>
           {/* The one route that must stay reachable without a credential. */}
           <Route path="/pairing" element={<PairingPage />} />

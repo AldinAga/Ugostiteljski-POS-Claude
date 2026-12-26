@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Logo, TouchButton } from '@/components';
+import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
 import { RecentReceipts } from '@/features/fiscal/RecentReceipts';
 import { FISCAL_PERMISSIONS, hasPermission } from '@/features/fiscal/fiscalFlow';
@@ -11,6 +12,7 @@ export function RecentReceiptsPage() {
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
   const currency = useCartStore((state) => state.currency) || 'RSD';
+  const listRef = useRef<HTMLDivElement>(null);
   const [locationId, setLocationId] = useState<string | null>(
     () => useCartStore.getState().locationId
   );
@@ -64,12 +66,18 @@ export function RecentReceiptsPage() {
         </div>
       </header>
       {allowed ? (
-        <RecentReceipts
-          locationId={locationId}
-          currency={currency}
-          employeeId={user?.id}
-          permissions={user?.permissions}
-        />
+        <>
+          {/* The page itself never scrolls (html/body are overflow: hidden), so the list gets its own. */}
+          <div className="pos-scroll" ref={listRef}>
+            <RecentReceipts
+              locationId={locationId}
+              currency={currency}
+              employeeId={user?.id}
+              permissions={user?.permissions}
+            />
+          </div>
+          <BackToTop scrollRef={listRef} />
+        </>
       ) : (
         <div className="banner banner--warning" role="alert">
           Nemate dozvolu za fiskalne radnje (storno, kopija, avans).

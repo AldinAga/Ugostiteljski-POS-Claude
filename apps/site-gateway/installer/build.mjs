@@ -2,10 +2,13 @@
 // service host and the pre-flight checks under installer/out/stage, proves the bundled node.exe
 // loads the staged native addon, then compiles installer/gateway.iss with Inno Setup.
 // Mirrors infrastructure/docker/Dockerfile.site-gateway. Every failing step exits 1 with its name.
+// A production build (UGPOS_BUILD_ENV=production) stops without the Central admin address, its root
+// key set and the update public key; only the Setup.exe signature stays a warning until a
+// certificate exists.
 //
 //   UGPOS_CLOUD_API_URL=... UGPOS_ADMIN_WEB_URL=... node installer/build.mjs
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey } from 'node:crypto';
 import {
   copyFileSync,
   cpSync,
@@ -23,6 +26,10 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import AdmZip from 'adm-zip';
+// The address rules are shared with configure.js and Setup: one plain-JS file, so this build runs on
+// Node 20 without type stripping (a test asserts the import chain holds no .ts).
+import { checkCentralAdminUrl, parseBuildEnv } from '../src/installer/central-admin-url.js';
+import { holdsPublicTestKey, pinText } from '../src/installer/test-trust-root.js';
 
 const SERVICE_EXE = 'UgostiteljskiPOS-Gateway.exe';
 
@@ -43,7 +50,26 @@ export const REQUIRED_STAGE_FILES = [
   '../preflight/installer/preflight.js',
   '../preflight/installer/constants.js',
   '../preflight/components/lan-urls.js',
+  // Setup checks the address with these, before it stops the service or copies anything.
+  '../preflight/installer/central-admin-url.js',
+  '../preflight/installer/check-central-admin-url.js',
+  '../preflight/installer-defaults.json',
 ];
+
+/** Files copied from dist into the pre-flight folder (the last two are the address check). */
+export const PREFLIGHT_DIST_FILES = [
+  'installer/preflight.js',
+  'installer/constants.js',
+  'components/lan-urls.js',
+  'installer/central-admin-url.js',
+  'installer/check-central-admin-url.js',
+];
+
+/** The key set of admin.ald1n.com (its GET /v1/keys): a public value, read as the text the gateway pins. */
+export const PRODUCTION_ROOT_KEYSET = readFileSync(
+  new URL('./production-root-keyset.json', import.meta.url),
+  'utf8'
+).trim();
 
 function httpUrl(env, name) {
   const value = env[name]?.trim();
@@ -59,22 +85,115 @@ function httpUrl(env, name) {
   return value.replace(/\/+$/, '');
 }
 
+// The rule of the licensing package (its parseUtc), not a looser one: at most 3 decimals on the second,
+// and a date that exists (2026-02-30 is refused, not rolled to 1 March). The gateway applies the same
+// rule in licensing/licence-manager.ts (packageUtc), so a pin passes here only if the till will take it.
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const isIsoUtc = (v) => {
+  if (typeof v !== 'string' || !ISO_UTC.test(v)) return false;
+  const ms = Date.parse(v);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 19) === v.slice(0, 19);
+};
+
+/**
+ * The structural checks of parseRootKeySet (licensing/licence-manager.ts) on a decoded pin, so a pin
+ * the gateway would refuse stops the build instead of the till. Same two shapes: a signed set reads
+ * payload.issued_at and payload.keys, a bare one the top level. Not checked here: the signature (it
+ * needs the SDK) and "issued_at more than 24 h ahead" (that depends on the clock of the day).
+ * @returns {string | null} what is wrong, never a key or key id, or null
+ */
+export function keySetProblem(set) {
+  const signed = set?.payload?.type === 'keyset';
+  const source = signed ? set.payload : set;
+  if (typeof source?.issued_at !== 'string' || !Array.isArray(source?.keys))
+    return 'it has no issued_at and keys';
+  if (!isIsoUtc(source.issued_at)) return 'issued_at is not an ISO UTC time';
+  if (source.keys.length === 0) return 'it has no keys';
+  const ids = new Set();
+  for (const k of source.keys) {
+    if (typeof k?.key_id !== 'string' || typeof k?.public_key !== 'string')
+      return 'a key has no key_id or public_key';
+    if (ids.has(k.key_id)) return 'two keys share a key_id';
+    ids.add(k.key_id);
+    // Canonical base64url of exactly 32 bytes (an Ed25519 public key): 43 characters, no padding. The
+    // SDK's fromBase64Url (0.9.2) refuses text that does not re-encode to itself, e.g. a last character
+    // whose spare bits are not zero, although Buffer reads it as the same bytes.
+    if (!/^[A-Za-z0-9_-]+$/.test(k.public_key)) return 'a public_key is not base64url of 32 bytes';
+    const keyBytes = Buffer.from(k.public_key, 'base64url');
+    if (keyBytes.length !== 32 || keyBytes.toString('base64url') !== k.public_key)
+      return 'a public_key is not canonical base64url of 32 bytes';
+    if (!isIsoUtc(k.active_from)) return 'a key has no valid active_from';
+    if (k.active_until !== null) {
+      if (!isIsoUtc(k.active_until) || Date.parse(k.active_from) > Date.parse(k.active_until))
+        return 'a key has an invalid active_until';
+    }
+  }
+  if (!source.keys.some((k) => k.active_until === null))
+    return 'no key is open (active_until null)';
+  return null;
+}
+
+// The key id rule of installer/signing/keygen.mjs (a test keeps the two equal): keygen cannot be
+// imported, it is a command-line script.
+const UPDATE_KEY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * What the gateway's parseTrustedKeys (update/update-manifest.ts) would do with this value, as a
+ * build-time refusal: entries "keyId:base64Spki" (or a bare base64 key), separated by commas or
+ * whitespace, each an Ed25519 SPKI key. The gateway silently drops a bad entry; the build refuses
+ * the whole value instead, so a typo in a second key cannot ship as "one key fewer".
+ * @returns {string | null} what is wrong, never the key itself, or null
+ */
+export function updateKeyProblem(raw) {
+  const text = String(raw ?? '');
+  // configure.js refuses a line break in a .env value (envLiteral), and the gateway reads the
+  // whole value as one line: a break would pass this build and fail on the till.
+  if (/[\r\n]/.test(text)) return 'it contains a line break';
+  const entries = text.split(/[\s,]+/).filter(Boolean);
+  if (entries.length === 0) return 'it has no key';
+  // The gateway keeps one key per id (a Map): a repeated id, or two bare keys, silently loses one.
+  const seen = new Set();
+  for (const entry of entries) {
+    const sep = entry.indexOf(':');
+    const keyId = sep === -1 ? '*' : entry.slice(0, sep);
+    const keyB64 = sep === -1 ? entry : entry.slice(sep + 1);
+    if (sep !== -1 && !UPDATE_KEY_ID_RE.test(keyId))
+      return 'a key id is not letters, digits and . _ - (no quotes, no NAME= prefix)';
+    if (seen.has(keyId)) return 'two keys share a key id (or there are two bare keys)';
+    seen.add(keyId);
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(keyB64)) return 'an entry is not plain base64';
+    try {
+      const key = createPublicKey({
+        key: Buffer.from(keyB64, 'base64'),
+        format: 'der',
+        type: 'spki',
+      });
+      if (key.asymmetricKeyType !== 'ed25519') return 'an entry is not an Ed25519 key';
+    } catch {
+      return 'an entry is not a base64 SPKI public key';
+    }
+  }
+  return null;
+}
+
 // The gateway reads CENTRAL_ADMIN_ROOT_KEYSET as JSON or base64 of it (config/index.ts); the .env
 // line must be one line, so JSON is base64-encoded and anything that is neither is refused here.
 function rootKeyset(raw) {
-  const value = raw.trim();
-  const parses = (text) => {
-    try {
-      JSON.parse(text);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (parses(value)) return Buffer.from(value).toString('base64');
-  if (/^[A-Za-z0-9+/=\s]+$/.test(value) && parses(Buffer.from(value, 'base64').toString('utf8')))
-    return value.replace(/\s/g, '');
-  throw new Error('UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is neither JSON nor base64 of JSON');
+  // The very decoding the gateway applies (decodePin): JSON, or base64 of it, standard or URL-safe,
+  // with a BOM dropped (PowerShell 5 writes one). What it accepts here, it accepts at start-up.
+  const text = pinText(raw);
+  let problem;
+  try {
+    problem = keySetProblem(JSON.parse(text));
+  } catch {
+    throw new Error('UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is neither JSON nor base64 of JSON');
+  }
+  // A key set the gateway will accept, not just JSON: `{}`, `null` or a key of the wrong length
+  // parse fine and would ship a gateway that locks itself (root_keyset_invalid) on first start.
+  if (problem)
+    throw new Error(`UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is not a usable key set: ${problem}`);
+  // One line of standard base64 into the .env, whatever form the pin came in.
+  return Buffer.from(text).toString('base64');
 }
 
 /**
@@ -88,10 +207,53 @@ export function readInputs(env) {
   const defaults = { CLOUD_API_URL: cloudApiUrl };
   const missing = [];
 
-  if (env.UGPOS_CENTRAL_ADMIN_URL?.trim())
-    defaults.CENTRAL_ADMIN_URL = httpUrl(env, 'UGPOS_CENTRAL_ADMIN_URL');
-  if (env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET?.trim())
+  // Never a default: an unset or mistyped UGPOS_BUILD_ENV must not switch the production gate off.
+  const rawBuildEnv = env.UGPOS_BUILD_ENV?.trim();
+  if (!rawBuildEnv) throw new Error('UGPOS_BUILD_ENV is required: "production" or "staging"');
+  let buildEnv;
+  try {
+    buildEnv = parseBuildEnv(rawBuildEnv);
+  } catch {
+    throw new Error(`UGPOS_BUILD_ENV must be "production" or "staging": ${rawBuildEnv}`);
+  }
+  const production = buildEnv === 'production';
+  let centralAdminIsDefaultHost = false;
+
+  if (env.UGPOS_CENTRAL_ADMIN_URL?.trim()) {
+    const checked = checkCentralAdminUrl(env.UGPOS_CENTRAL_ADMIN_URL, buildEnv);
+    if (!checked.ok)
+      throw new Error(`UGPOS_CENTRAL_ADMIN_URL ${checked.problem}: ${env.UGPOS_CENTRAL_ADMIN_URL}`);
+    defaults.CENTRAL_ADMIN_URL = checked.url;
+    centralAdminIsDefaultHost = !checked.foreign;
+  } else if (production) {
+    throw new Error('UGPOS_CENTRAL_ADMIN_URL is required in a production build');
+  }
+  // The pin is the licence trust root; a published test key there lets anyone mint a licence. Any
+  // build refuses it, staging too: configure.js writes NODE_ENV=production into every installed
+  // .env, so a gateway installed from a staging build would refuse to start with it anyway
+  // (config/index.ts). Names the variable only: neither the pin nor a key id goes into the message.
+  if (holdsPublicTestKey(env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET)) {
+    throw new Error(
+      'UGPOS_CENTRAL_ADMIN_ROOT_KEYSET pins a publicly known test key; pin the key set of the ' +
+        'Centralni admin this build talks to (GET /v1/keys)'
+    );
+  }
+  if (env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET?.trim()) {
     defaults.CENTRAL_ADMIN_ROOT_KEYSET = rootKeyset(env.UGPOS_CENTRAL_ADMIN_ROOT_KEYSET);
+  } else if (production && defaults.CENTRAL_ADMIN_URL && centralAdminIsDefaultHost) {
+    // The first production root (go-live step 10), public data from GET /v1/keys. Only for the default
+    // production host: a build for another parent must pin that parent's own key set, and a staging
+    // build never gets this one, so staging cannot be mistaken for production or the reverse.
+    defaults.CENTRAL_ADMIN_ROOT_KEYSET = rootKeyset(PRODUCTION_ROOT_KEYSET);
+  }
+  // A production till without the licence trust root would install locked. Staging builds may go
+  // without (they only get the warning below), a production build may not.
+  if (production && !defaults.CENTRAL_ADMIN_ROOT_KEYSET) {
+    throw new Error(
+      'UGPOS_CENTRAL_ADMIN_ROOT_KEYSET is required in a production build for this address: ' +
+        'pin the key set of the Centralni admin it talks to (GET /v1/keys)'
+    );
+  }
   if (!defaults.CENTRAL_ADMIN_URL) {
     missing.push(
       'UGPOS_CENTRAL_ADMIN_URL: nije zadat; gateway radi zaključan bez potpune konfiguracije Centralnog admina'
@@ -102,6 +264,20 @@ export function readInputs(env) {
       'UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: nije zadat; bez ključa Centralnog admina gateway radi zaključan'
     );
   }
+  // The update key decides which updates a till installs. Without it a production gateway never
+  // updates (the worker does not start); with a key it cannot read, the same. Both stop a production
+  // build, a staging one only gets the warning below. Names the variable, never the key.
+  const updateKey = env.UGPOS_UPDATE_TRUSTED_PUBLIC_KEY?.trim();
+  if (production) {
+    if (!updateKey) {
+      throw new Error(
+        'UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is required in a production build: the public key ' +
+          'the update manifests are signed with (installer/signing/keygen.mjs)'
+      );
+    }
+    const problem = updateKeyProblem(updateKey);
+    if (problem) throw new Error(`UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is not usable: ${problem}`);
+  }
   for (const key of ['EMPLOYEE_ASSERTION_PUBLIC_KEY', 'UPDATE_TRUSTED_PUBLIC_KEY']) {
     const value = env[`UGPOS_${key}`]?.trim();
     if (value) defaults[key] = value;
@@ -110,7 +286,15 @@ export function readInputs(env) {
   const signCommand = env.UGPOS_SIGN_COMMAND?.trim() || undefined;
   if (!signCommand) missing.push('UGPOS_SIGN_COMMAND: Setup.exe neće biti potpisan');
 
-  return { cloudApiUrl, adminWebUrl, signCommand, defaults, missing };
+  return { cloudApiUrl, adminWebUrl, signCommand, defaults, missing, buildEnv };
+}
+
+/**
+ * installer-defaults.json: the keys configure.js writes into .env plus BUILD_ENV, which configure.js
+ * and Setup's address check read to decide whether the production rules apply (no flag is passed).
+ */
+export function installerDefaultsJson({ defaults, buildEnv }) {
+  return `${JSON.stringify({ BUILD_ENV: buildEnv, ...defaults }, null, 2)}\n`;
 }
 
 // Type declarations and source maps are never loaded at runtime. Dropping them halves the file count and
@@ -390,7 +574,7 @@ export function versionAtLeast(actual, minimum) {
 
 /** ISCC flags (the .iss path is appended by the caller). Signing only when a command is given. */
 // stageDir is a Windows path (Inno Setup runs only there); win32 keeps the unit test valid on a Linux runner.
-export function isccArgs({ version, cloudApiUrl, adminWebUrl, stageDir, signCommand }) {
+export function isccArgs({ version, cloudApiUrl, adminWebUrl, stageDir, signCommand, defaults }) {
   const args = [
     `/DAppVersion=${version}`,
     `/DCloudApiUrl=${cloudApiUrl}`,
@@ -398,6 +582,9 @@ export function isccArgs({ version, cloudApiUrl, adminWebUrl, stageDir, signComm
     `/DStageDir=${stageDir}`,
     `/O${win32.dirname(stageDir)}`,
   ];
+  // Prefill of the wizard's Centralni Admin step. A build without an address leaves the field empty
+  // (a staging Setup must never quietly point at production).
+  if (defaults?.CENTRAL_ADMIN_URL) args.push(`/DCentralAdminUrl=${defaults.CENTRAL_ADMIN_URL}`);
   if (signCommand) args.push(`/Sugpos=${signCommand}`, '/DSignToolName=ugpos');
   return args;
 }
@@ -531,7 +718,12 @@ function main() {
   const installerDir = dirname(fileURLToPath(import.meta.url));
   const gatewayDir = resolve(installerDir, '..');
   const repoRoot = resolve(gatewayDir, '../..');
-  const outDir = join(installerDir, 'out');
+  // A checkout deep in a long path (a git worktree) pushes the staged node_modules past the 259
+  // character limit the stage check enforces; UGPOS_BUILD_OUT_DIR moves stage, ws and the Setup.exe
+  // to a short folder.
+  const outDir = process.env.UGPOS_BUILD_OUT_DIR?.trim()
+    ? resolve(process.env.UGPOS_BUILD_OUT_DIR.trim())
+    : join(installerDir, 'out');
   const stageDir = join(outDir, 'stage');
   const appDir = join(stageDir, 'app');
   const versions = JSON.parse(readFileSync(join(installerDir, 'versions.json'), 'utf8'));
@@ -570,6 +762,17 @@ function main() {
       encoding: 'utf8',
     }).stdout.trim();
     if (!pnpmVersion) throw new Error('pnpm --version printed nothing; is pnpm installed?');
+    // The lockfile points at files in the checkout: patchedDependencies under patches/ and the
+    // @platform tarballs under vendor/. The frozen install opens them, so the scratch workspace
+    // needs the same folders, and a changed file must rebuild it.
+    const sideDirs = ['patches', 'vendor'].filter((dir) => existsSync(join(repoRoot, dir)));
+    const listFiles = (dir) =>
+      readdirSync(join(repoRoot, dir), { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .flatMap((entry) =>
+          entry.isDirectory() ? listFiles(join(dir, entry.name)) : [join(dir, entry.name)]
+        );
+    const patchFiles = sideDirs.flatMap(listFiles);
     const key = workspaceCacheKey(
       [
         'pnpm-lock.yaml',
@@ -577,6 +780,7 @@ function main() {
         'package.json',
         join('apps', 'site-gateway', 'package.json'),
         join('packages', 'config', 'package.json'),
+        ...patchFiles,
       ].map((file) => join(repoRoot, file)),
       [`pnpm ${pnpmVersion}`]
     );
@@ -586,6 +790,8 @@ function main() {
       mkdirSync(join(wsDir, 'packages', 'config'), { recursive: true });
       for (const file of ['pnpm-lock.yaml', '.npmrc', 'package.json'])
         cpSync(join(repoRoot, file), join(wsDir, file));
+      for (const dir of sideDirs)
+        cpSync(join(repoRoot, dir), join(wsDir, dir), { recursive: true });
       writeFileSync(
         join(wsDir, 'pnpm-workspace.yaml'),
         'packages:\n  - "apps/*"\n  - "packages/*"\n'
@@ -719,17 +925,15 @@ function main() {
     mkdirSync(join(preflight, 'components'), { recursive: true });
     writeFileSync(join(preflight, 'package.json'), `${JSON.stringify({ type: 'module' })}\n`);
     // A source not built yet is left out here and named by verifyStage in step 8.
-    for (const file of [
-      'installer/preflight.js',
-      'installer/constants.js',
-      'components/lan-urls.js',
-    ]) {
+    for (const file of PREFLIGHT_DIST_FILES) {
       const source = join(appDir, 'dist', file);
       if (existsSync(source)) copyFileSync(source, join(preflight, file));
     }
-    writeFileSync(
+    writeFileSync(join(appDir, 'installer-defaults.json'), installerDefaultsJson(inputs));
+    // Setup's address check reads the same file before the install copies anything.
+    copyFileSync(
       join(appDir, 'installer-defaults.json'),
-      `${JSON.stringify(inputs.defaults, null, 2)}\n`
+      join(preflight, 'installer-defaults.json')
     );
   });
 

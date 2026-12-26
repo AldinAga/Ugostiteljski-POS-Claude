@@ -27,6 +27,11 @@
 }
 
 .backLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target-min);
+  min-width: var(--touch-target-min);
   font-size: var(--font-size-2xl);
   color: var(--color-text-secondary);
   text-decoration: none;
@@ -109,6 +114,14 @@
 .errorText {
   color: var(--color-urgent);
   font-weight: 600;
+}
+
+/* Information the kitchen must act on (licence lock, saved snapshot), not a failure. */
+.warningText {
+  color: var(--color-pending);
+  font-weight: 600;
+  /* A token, not the 16px body size: the lock text follows "Veliki fontovi" like the summary bar. */
+  font-size: var(--font-size-md);
 }
 
 .board {

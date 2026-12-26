@@ -3,6 +3,9 @@ import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
 import type { CloudOrderSnapshot } from './cloud-order-client.js';
 import { CLEAR_EMPLOYEE_ASSERTION_SQL } from '../outbox-bearer.js';
+import { findMirrorItem } from '../kds/kds-cloud-mirror.js';
+import { seedKdsItems } from '../kds/local-kds.service.js';
+import { effectiveLineTotals } from './item-balances.js';
 
 /** Operator-facing reason on events of a bill the cloud closed (outbox dead-letter list). */
 export const STALE_DEAD_LETTER_REASON = 'račun zatvoren u oblaku';
@@ -611,6 +614,11 @@ export class LocalOrderService {
            currency, reference, status, adopted
          ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, 'captured', 1)`
       );
+      const insertAllocation = this.db.prepare(
+        `INSERT INTO local_payment_allocations (id, payment_id, local_order_id, order_item_id, amount_minor)
+         VALUES (?, ?, ?, ?, ?)`
+      );
+      const adoptedItemIds = new Set(snapshot.items.map((i) => i.id));
       for (const payment of snapshot.payments) {
         insertPayment.run(
           payment.id,
@@ -648,6 +656,15 @@ export class LocalOrderService {
           JSON.stringify(modifiers),
           item.note
         );
+      }
+
+      // After the items (the allocation rows reference them). Paid lines taken in the cloud stay
+      // paid here, so the till cannot charge them twice.
+      for (const payment of snapshot.payments) {
+        for (const a of payment.allocations ?? []) {
+          if (!adoptedItemIds.has(a.orderItemId)) continue;
+          insertAllocation.run(randomUUID(), payment.id, snapshot.id, a.orderItemId, a.amountMinor);
+        }
       }
     })();
 
@@ -696,6 +713,17 @@ export class LocalOrderService {
       if (!KNOWN_PAYMENT_METHODS.has(p.methodType)) refuse('Nepoznat način plaćanja');
       if (!isInt(p.amountMinor, 1)) refuse('Neispravan iznos uplate');
       held += p.amountMinor;
+      const seen = new Set<string>();
+      for (const a of p.allocations ?? []) {
+        if (
+          !isInt(a.amountMinor, 1) ||
+          typeof a.orderItemId !== 'string' ||
+          seen.has(a.orderItemId)
+        ) {
+          refuse('Neispravna raspodela uplate po stavkama');
+        }
+        seen.add(a.orderItemId);
+      }
     }
     if (held > s.totalMinor) refuse('Uplaćeno je više od iznosa računa');
   }
@@ -902,6 +930,68 @@ export class LocalOrderService {
         .run(itemId, orderId).changes;
       if (changed === 0) return;
 
+      // The kitchen's row follows the till: a dish already sent must not just vanish from the
+      // board (a cook may be mid-way through it), it stays struck through as cancelled. 'local' =
+      // cancelled here, with the cloud possibly unreachable. A row already finished by the cloud
+      // (cancelled) is left alone, and an item never sent has no kitchen row at all.
+      const nowIso = this.now().toISOString();
+      const kitchen = this.db
+        .prepare(
+          `UPDATE local_kds_items
+           SET status = 'cancelled', cancelled_at = ?, cancelled_by = 'local',
+               local_revision = local_revision + 1, updated_at = ?
+           WHERE tenant_id = ? AND item_id = ? AND local_order_id = ?
+             AND status IN ('queued', 'preparing', 'ready')`
+        )
+        .run(nowIso, nowIso, order.tenant_id, itemId, orderId);
+      // A sent item with no kitchen row at all is one the kitchen sees only through the cloud's
+      // board copy (an adopted cloud or QR order): its sendToKitchen never ran here. Without a row
+      // the dish would just disappear, so it gets one, already cancelled. Everything the row needs
+      // comes from that copy, because adoption keeps none of it (no station, 'served' folded into
+      // 'sent', no times): the station, when it was sent, and when it was ready (a dish ready long
+      // ago has left the board and must stay off it). No copy = no screen ever showed the dish to
+      // this gateway, so there is nothing to cancel. INSERT OR IGNORE: an existing row stays.
+      if (kitchen.changes === 0 && wasSent) {
+        const copy = findMirrorItem(
+          this.db,
+          { tenantId: order.tenant_id, locationId: order.location_id },
+          itemId
+        );
+        if (copy) {
+          // The copy can still say "sent" for a dish this kitchen finished offline (the tap lives
+          // only in kds_bump_log, never in the copy), and a cancelled row with no ready time would
+          // be held on the board for 12 h. The log says when it really became ready. Only a tap the
+          // cloud has not taken yet counts: one it has taken is in the cloud's own copy, and may have
+          // been undone there since (a recall is made at the cloud and never logged here).
+          const bumpedReady = this.db
+            .prepare(
+              `SELECT MAX(occurred_at) AS at FROM kds_bump_log
+               WHERE tenant_id = ? AND location_id = ? AND item_id = ? AND to_status = 'ready'
+                 AND (sync_result IS NULL OR sync_result LIKE 'held:%')`
+            )
+            .get(order.tenant_id, order.location_id, itemId) as { at: string | null };
+          this.db
+            .prepare(
+              `INSERT OR IGNORE INTO local_kds_items
+                 (tenant_id, item_id, location_id, local_order_id, station_id, status,
+                  local_revision, pending_sync, sent_at, ready_at, cancelled_at, cancelled_by,
+                  updated_at)
+               VALUES (?, ?, ?, ?, ?, 'cancelled', 1, 0, ?, ?, ?, 'local', ?)`
+            )
+            .run(
+              order.tenant_id,
+              itemId,
+              order.location_id,
+              orderId,
+              copy.station ?? current.kitchen_station ?? null,
+              copy.sentAt,
+              copy.status === 'ready' ? (copy.readyAt ?? copy.sentAt) : bumpedReady.at,
+              nowIso,
+              nowIso
+            );
+        }
+      }
+
       this.db
         .prepare(
           `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
@@ -979,6 +1069,20 @@ export class LocalOrderService {
         updateStmt.run(itemId, orderId);
       }
 
+      // The kitchen's own row for each item, in the same transaction as the send: an item that is
+      // "sent" always has a state the local board can show and a bump can move (local KDS plan).
+      seedKdsItems(
+        this.db,
+        pending.map((item) => ({
+          itemId: item.id,
+          tenantId: order.tenant_id,
+          locationId: order.location_id,
+          localOrderId: orderId,
+          stationId: item.kitchen_station,
+        })),
+        this.now().toISOString()
+      );
+
       this.db
         .prepare(
           `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
@@ -1038,6 +1142,24 @@ export class LocalOrderService {
           'Identifikator plaćanja je već iskorišćen'
         );
       }
+      // Same id, different content is a conflict, not a replay: echoing the old payment as 201
+      // would tell the till its new split was recorded when it was not.
+      const wantKey = (list: PaymentAllocationInput[]) =>
+        list
+          .map((a) => a.orderItemId + ':' + a.amountMinor)
+          .sort()
+          .join('|');
+      if (
+        existingPayment.amount_minor !== input.amountMinor ||
+        existingPayment.tip_minor !== (input.tipMinor ?? 0) ||
+        existingPayment.method_type !== (input.methodType ?? 'cash') ||
+        wantKey(this.getAllocations(id)) !== wantKey(input.allocations ?? [])
+      ) {
+        throw new PaymentGuardError(
+          'PAYMENT_ID_CONFLICT',
+          'Identifikator plaćanja je već iskorišćen za drugu uplatu'
+        );
+      }
       this.logger.info(
         { orderId, paymentId: id },
         'Local payment already exists for this id (idempotent record); returning existing state'
@@ -1088,6 +1210,10 @@ export class LocalOrderService {
       // Guards evaluated inside the same transaction as the insert, so the remainder they check
       // is the one the write lands against.
       const summary = this.getPaymentSummary(orderId)!;
+      // Per-item remaining as the cloud computes it, read BEFORE this payment is inserted.
+      const itemRemaining = new Map(
+        this.getItemBalances(orderId).map((b) => [b.orderItemId, b.remainingMinor] as const)
+      );
       if (summary.closed) {
         throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
       }
@@ -1133,11 +1259,11 @@ export class LocalOrderService {
         // Per-item ceiling, same as the cloud's remaining per line: what other captured payments
         // already took plus this share may not pass the line total. The check and the insert are
         // in one SQLite transaction, so two tills cannot both take the last minor unit.
-        if (this.getAllocatedMinor(a.orderItemId) + a.amountMinor > item.line_total_minor) {
+        if (a.amountMinor > (itemRemaining.get(a.orderItemId) ?? 0)) {
           throw new PaymentGuardError(
             'ALLOCATION_EXCEEDS_ITEM',
             'Iznos prelazi preostalo za stavku',
-            Math.max(0, item.line_total_minor - this.getAllocatedMinor(a.orderItemId))
+            itemRemaining.get(a.orderItemId) ?? 0
           );
         }
         insertAllocation.run(randomUUID(), id, orderId, a.orderItemId, a.amountMinor);
@@ -1298,11 +1424,17 @@ export class LocalOrderService {
     return row.sum;
   }
 
-  /** What each live item of the bill has been paid so far by allocated payments. */
+  /**
+   * What each live item may still take, as cloud-api's item-balances: the bill's worth is the
+   * smaller of the total and the lines, less what was paid WITHOUT naming a line (a whole-amount
+   * payment), spread over the lines in proportion; only captured allocations count.
+   */
   getItemBalances(orderId: string): ItemBalance[] {
+    const summary = this.getPaymentSummary(orderId);
+    if (!summary) return [];
     const rows = this.db
       .prepare(
-        `SELECT i.id AS orderItemId, i.line_total_minor AS lineTotalMinor,
+        `SELECT i.id AS id, i.line_total_minor AS lineTotalMinor,
                 COALESCE((SELECT SUM(pa.amount_minor) FROM local_payment_allocations pa
                           JOIN local_payments p ON p.id = pa.payment_id
                           WHERE pa.order_item_id = i.id AND p.status = 'captured'), 0) AS allocatedMinor
@@ -1310,11 +1442,21 @@ export class LocalOrderService {
          WHERE i.local_order_id = ? AND i.status <> 'voided'
          ORDER BY i.created_at ASC, i.rowid ASC`
       )
-      .all(orderId) as Array<Omit<ItemBalance, 'remainingMinor'>>;
-    return rows.map((r) => ({
-      ...r,
-      remainingMinor: Math.max(0, r.lineTotalMinor - r.allocatedMinor),
-    }));
+      .all(orderId) as Array<{ id: string; lineTotalMinor: number; allocatedMinor: number }>;
+    const onLines = rows.reduce((sum, r) => sum + r.allocatedMinor, 0);
+    const linesSum = rows.reduce((sum, r) => sum + r.lineTotalMinor, 0);
+    const wholeAmountPaid = Math.max(0, summary.paidMinor - onLines);
+    const base = Math.max(0, Math.min(summary.totalMinor, linesSum) - wholeAmountPaid);
+    const effective = effectiveLineTotals(rows, base);
+    return rows.map((r) => {
+      const lineTotalMinor = effective.get(r.id) ?? r.allocatedMinor;
+      return {
+        orderItemId: r.id,
+        lineTotalMinor,
+        allocatedMinor: r.allocatedMinor,
+        remainingMinor: Math.max(0, lineTotalMinor - r.allocatedMinor),
+      };
+    });
   }
 
   getAllocations(paymentId: string): PaymentAllocationInput[] {

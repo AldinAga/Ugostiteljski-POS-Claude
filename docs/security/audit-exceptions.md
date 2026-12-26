@@ -1,77 +1,114 @@
 # Audit exceptions (temporary)
 
 Owner decision 2026-12-09: the CI security gate stays green with these findings allowed, and the
-dependencies are updated in a separate round with a full build and test pass. Nothing here is fixed;
-each row is a known, accepted exposure.
+dependencies are updated in a separate round with a full build and test pass. Deadline (owner decision
+2026-12-17): every exception is removed **before production, in December 2026**. As of 2026-12-23 no
+exception is open: the sections below record how each one was removed and what to check if it comes back.
+The order and the plan per package are in [`major-upgrades-plan.md`](./major-upgrades-plan.md).
 
-Deadline (owner decision 2026-12-17): every row is removed **before production, in December 2026**. The
-order and the plan per package are in [`major-upgrades-plan.md`](./major-upgrades-plan.md).
+CVE-2026-144291 (glob, GHSA-c6wh-w8c3-cv3g) was on this list until 2026-12-23. GitHub updated the advisory
+on 2026-12-21 so that it now covers only glob 14.0.0 through 14.0.5 (read with `gh api
+/advisories/GHSA-c6wh-w8c3-cv3g`). The lockfile has glob 14.0.9 and the old 7.1.6 and 7.2.3 copies, none in
+that range, and `pnpm audit --prod` with the allowlist emptied no longer lists it. The old glob 7 copies are
+deprecated but not flagged; the Expo SDK upgrade still retires them (see
+[`../deps/major-plan.md`](../deps/major-plan.md#expo-sdk-upgrade-owner-mobile)). If the advisory is widened
+again, the gate turns red and the row has to come back.
 
-- Source: `pnpm audit --json` with `pnpm.auditConfig.ignoreCves` emptied, on the lockfile of branch ci/nas-runner.
-- Allowed by CVE: the `ignoreCves` list in the root `package.json`.
+CVE-2026-124078 (plist 3.1.1, GHSA-rwwr-mcmf-whxp, high, build tooling only) was on this list from
+2026-12-22 and is removed on 2026-12-23 by the scoped override `simple-plist>plist` to `^5.0.1`. It was
+deferred to the Expo SDK upgrade because plist 5 is ESM-only and `simple-plist` (latest 1.3.1) loads it with
+`require()`. That reading was too cautious: on Node 20.19 and newer `require()` can load an ES module that has
+no top-level await, and plist 5 is one. Checked on 2026-12-23 in a scratch project with Node 24: with
+`simple-plist` 1.3.1 and plist 5.2.2 (the version the lockfile now holds), `stringify` and `parse` round-trip
+an object (nested arrays, booleans, dates), a 50-level nested array parses, and files written and read with
+`writeFileSync`, `writeBinaryFileSync` and `readFileSync` come back equal (the binary one starts with `bplist`). The only consumer of plist in the lockfile is `simple-plist`,
+reached through `xcode` and `@expo/config-plugins`. `expo prebuild` itself was not run (no iOS project here),
+so the first prebuild after this change is the real test; if it fails, revert the override and the id goes
+back on `ignoreCves`. Drop the override with the Expo SDK upgrade when `simple-plist` asks for plist 5 itself
+(see [`../owner-mobile/expo-upgrade-plan.md`](../owner-mobile/expo-upgrade-plan.md)).
+
+CVE-2026-133245 (parse5 7.3.0, GHSA-wp8c-jm64-5g84, high, test tooling only) was on this list from 2026-12-22
+and is removed by the `jsdom` 29.1.1 move (admin-web, guest-web, kds-web, pos-web), which brings parse5 8.1.1.
+`pnpm audit --audit-level=high` and `pnpm audit --prod` both exit 0 with the id taken off `ignoreCves`.
+`jsdom` 29 needs Node 20.19 or newer, so the root `engines.node` is now `>=20.19.0`.
+
+CVE-2026-137058 (cron-parser 4.9.0, GHSA-r9w7-75q6-r884, moderate, CVSS 5.3) was on this list from
+2026-12-22 and is removed by the bullmq 6 move (`apps/cloud-api` and `apps/cloud-worker`, bullmq 6.9.0), which
+brings cron-parser 5.10.7 (fixed from 5.10.1). The id is taken off `ignoreCves`. The rule that went with the
+exception, that no cron pattern may come from user input, stays good practice: every pattern is still a
+string literal in `apps/cloud-worker/src/workers/index.ts`. Owner decision 2026-12-22, relayed by the
+orchestrator session: "Da, izuzetak do bullmq 6", deadline before production.
+
+- Source: `pnpm audit --json` on the lockfile of master.
+- Allowed by CVE: nothing. `pnpm.auditConfig.ignoreCves` is gone from the root `package.json`; if a new
+  advisory without a fix turns the gate red, add the block back with the owner's decision and a dated expiry.
 - Allowed by step: the "Audit development dependencies" step in `.github/workflows/ci.yml` runs with
-  `--audit-level=high`, because pnpm 9.6 cannot ignore advisories that have no CVE id (the two esbuild rows).
+  `--audit-level=high`, because pnpm 9.6 cannot ignore advisories that have no CVE id. No such advisory is
+  open today; a new one below high would stay visible and not fail the step.
+- Expo toolchain (tar, image-size, zod in `apps/owner-mobile`): fixed with scoped overrides in the root
+  `package.json` (`@expo/cli>tar`, `cacache>tar`, `metro>image-size`, `babel-plugin-react-compiler>zod`) and
+  `patches/metro@0.80.12.patch`. image-size 2 no longer accepts a file path, which metro 0.80 passes, so
+  the patch reads the file first. Re-check the overrides and the patch together at the next Expo SDK upgrade;
+  a newer metro may make them unnecessary (not verified). The zod 4 override only matters if the React Compiler experiment is turned on; it is off today.
+- Nest 11 (`apps/cloud-api`): the whole `@nestjs/*` family moved to 11 together, which also moves Express to 5
+  and `@nestjs/common` to `file-type` 21. That removed `@nestjs/core` (1 id) and `file-type` (2 ids).
+  `@nestjs/swagger` 11 brings `swagger-ui-dist`, which depends on `@scarf/scarf`, a package whose install
+  script sends install analytics; `pnpm.neverBuiltDependencies` in the root `package.json` stops pnpm 9 from
+  running it (not verified on a full install with scripts).
 - Why everything is deferred: the fixes are major-version moves (Nest 10 to 11, zod 3 to 4, react-router 6 to 7,
   Expo and testcontainers chains) or break Vite 5 (an esbuild override already did once).
 
-Total on 2026-12-09: 77 advisories (61 reach production dependencies). Rows are removed as the upgrades in
-[`major-upgrades-plan.md`](./major-upgrades-plan.md) land, so the table below is the current list.
+Total on 2026-12-23: 0 advisories in production dependencies and no CVE id on the allowlist. Measured with
+`pnpm audit --prod --json` on this branch; it was 77 on 2026-12-09, 61 of them in production dependencies.
+The development-only advisories without a CVE id are fixed as well, see below.
 
-| Package         | Severity | CVE             | GHSA                | Affected               | Fixed in  | Prod | Title                                                                                                                                                      |
-| --------------- | -------- | --------------- | ------------------- | ---------------------- | --------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| tar             | critical | CVE-2026-59873  | GHSA-23hp-3jrh-7fpw | <=7.5.18               | >=7.5.19  | yes  | node-tar: Decompression/parse DoS via unlimited input                                                                                                      |
-| tinypool        | critical | CVE-2026-104848 | GHSA-5gmw-xhrv-c9v3 | <=2.1.0                | >=2.1.1   | no   | Tinypool: Prototype Pollution gadget in worker options leads to Remote Code Execution                                                                      |
-| tinypool        | critical | CVE-2026-104849 | GHSA-85c8-ppgw-ccpr | <2.1.2                 | >=2.1.2   | no   | Tinypool: Prototype Pollution Gadget to RCE in run() options                                                                                               |
-| vite            | critical | CVE-2026-140097 | GHSA-p4f5-76q4-ffq7 | >=4.0.0 <6.4.6         | >=6.4.6   | no   | Vite: Network-exposed development server permits remote code execution                                                                                     |
-| vitest          | critical | CVE-2026-47429  | GHSA-5xrq-8626-4rwp | <3.2.6                 | >=3.2.6   | no   | When Vitest UI server is listening, arbitrary file can be read and executed                                                                                |
-| image-size      | high     | CVE-2025-71329  | GHSA-5p2g-fcmc-qvqq | >=1.2.0 <=2.0.2        | >=2.0.3   | yes  | image-size: JXL and HEIF parsers allow denial of service through infinite loops                                                                            |
-| image-size      | high     | CVE-2025-71330  | GHSA-w3rx-r6r6-pgpr | >=0.6.3 <=2.0.2        | >=2.0.3   | yes  | image-size: ICNS parser allows denial of service through an infinite loop                                                                                  |
-| tar             | high     | CVE-2026-24842  | GHSA-34x7-hfp2-rc4v | <7.5.7                 | >=7.5.7   | yes  | node-tar Vulnerable to Arbitrary File Creation/Overwrite via Hardlink Path Traversal                                                                       |
-| tar             | high     | CVE-2026-23745  | GHSA-8qq5-rm4j-mr97 | <=7.5.2                | >=7.5.3   | yes  | node-tar is Vulnerable to Arbitrary File Overwrite and Symlink Poisoning via Insufficient Path Sanitization                                                |
-| tar             | high     | CVE-2026-26960  | GHSA-83g3-92jg-28cx | <7.5.8                 | >=7.5.8   | yes  | Arbitrary File Read/Write via Hardlink Target Escape Through Symlink Chain in node-tar Extraction                                                          |
-| tar             | high     | CVE-2026-29786  | GHSA-qffp-2rhf-9h96 | <=7.5.9                | >=7.5.10  | yes  | tar has Hardlink Path Traversal via Drive-Relative Linkpath                                                                                                |
-| tar             | high     | CVE-2026-31802  | GHSA-9ppj-qmqm-q256 | <=7.5.10               | >=7.5.11  | yes  | node-tar Symlink Path Traversal via Drive-Relative Linkpath                                                                                                |
-| tar             | high     | CVE-2026-23950  | GHSA-r6q2-hw4h-h46w | <=7.5.3                | >=7.5.4   | yes  | Race Condition in node-tar Path Reservations via Unicode Ligature Collisions on macOS APFS                                                                 |
-| tar             | high     | CVE-2026-59874  | GHSA-8x88-c5mf-7j5w | <=7.5.17               | >=7.5.18  | yes  | node-tar: Negative tar entry size causes infinite loop in archive replace                                                                                  |
-| tar             | high     | CVE-2026-73566  | GHSA-r292-9mhp-454m | <=7.5.20               | >=7.5.21  | yes  | node-tar: Uncontrolled recursion in mapHas/filesFilter allows uncatchable stack-overflow DoS via crafted long-path tar with member selection               |
-| tar             | high     | CVE-2026-140244 | GHSA-mhqm-9wj8-w7r4 | <8.0.0                 | >=8.0.0   | yes  | node-tar: Symlink containment bypass via nested symlink + '..' (lexical linkpath check)                                                                    |
-| tar             | high     | CVE-2026-140246 | GHSA-hqgx-p3r3-2cfg | <8.0.0                 | >=8.0.0   | yes  | node-tar: SymbolicLink extraction escapes the extraction directory on non-Windows hosts via a backslash separator differential                             |
-| tar             | high     | CVE-2026-140247 | GHSA-gvrf-jx37-rjv5 | <8.0.0                 | >=8.0.0   | yes  | node-tar: Symlink linkpath escape check is lexical: '..' after an in-archive symlink creates symlinks outside the extraction directory                     |
-| tar             | high     | CVE-2026-140234 | GHSA-wpwg-r92p-fjjh | <8.0.0                 | >=8.0.0   | yes  | node-tar: Incomplete NUL-byte truncation in ustar, GNU, and PAX names causes name differentials and async crashes                                          |
-| tar             | high     | CVE-2026-140236 | GHSA-qv2w-fc3h-pm27 | <8.0.0                 | >=8.0.0   | yes  | node-tar: Archive framing differential from PAX size still being applied to GNU/PAX meta entries via ReadEntry and related size/precedence inconsistencies |
-| tar             | high     | CVE-2026-140238 | GHSA-mpg7-vg3p-wc3m | <8.0.0                 | >=8.0.0   | yes  | node-tar: Newline injection in PAX extended-header records enables entry-attribute forgery (path overwrite → npm postinstall RCE on Windows)               |
-| tar             | high     | CVE-2026-140239 | GHSA-ffhw-4r4q-5cwv | <8.0.0                 | >=8.0.0   | yes  | node-tar: Global PAX extended header injects attacker-controlled linkpath into tar.Parser entries, bypassing strict-mode validation                        |
-| tar             | high     | CVE-2026-140240 | GHSA-7c32-79xj-j3jp | <8.0.2                 | >=8.0.2   | yes  | node-tar: A small archive exhausts memory or CPU through path-reservation bookkeeping                                                                      |
-| tar             | high     | CVE-2026-140230 | GHSA-xm6h-2993-3ch9 | <8.0.0                 | >=8.0.0   | yes  | node-tar PathReservations.getDirs() quadratic memory amplification via unbounded symlink linkpath depth — uncatchable OOM process kill                     |
-| tar             | high     | CVE-2026-140231 | GHSA-9hmx-4f52-v64x | <8.0.0                 | >=8.0.0   | yes  | node-tar: Decompression within the ratio limit is buffered in memory without backpressure, and zero-size entries queue without bound                       |
-| tar             | high     | CVE-2026-140229 | GHSA-9239-v992-p74f | <8.0.0                 | >=8.0.0   | yes  | node-tar: Denial of service via unbounded memory allocation bypassing maxDecompressionRatio                                                                |
-| tar             | high     | CVE-2026-140119 | GHSA-5qxq-cgm8-6j7r | <8.0.0                 | >=8.0.0   | yes  | node-tar async extract: deep symlink linkpath reaches quadratic getDirs, causing uncatchable heap-exhaustion DoS                                           |
-| tar             | high     | CVE-2026-140118 | GHSA-343g-5v7x-x325 | <8.0.0                 | >=8.0.0   | yes  | node-tar: Uncapped linkpath drives quadratic getDirs in async path reservation causing uncatchable OOM DoS                                                 |
-| vite            | high     | CVE-2026-112942 | GHSA-587h-7wmj-h5pm | <=6.4.3                | >=6.4.4   | no   | launch-editor: `fs.existsSync()` existence check can be bypassed on Windows                                                                                |
-| zod             | high     | CVE-2023-54404  | GHSA-mrhx-c7xc-m3w5 | <4.6.6                 | >=4.6.6   | yes  | Zod can exhaust memory while validating oversized constrained collections                                                                                  |
-| @nestjs/core    | moderate | CVE-2026-35515  | GHSA-36xv-jgw5-4q75 | <=11.1.17              | >=11.1.18 | yes  | @nestjs/core Improperly Neutralizes Special Elements in Output Used by a Downstream Component ('Injection')                                                |
-| @vitest/mocker  | moderate | CVE-2026-84373  | GHSA-82fw-gwwq-j7x9 | >=2.1.0 <4.1.11        | >=4.1.11  | no   | Vitest: Path Traversal / Arbitrary File Read via @vitest/mocker Redirect Mock                                                                              |
-| @vitest/mocker  | moderate | CVE-2026-112949 | GHSA-qxg6-89mg-rqv8 | >=2.1.0-beta.7 <4.1.12 | >=4.1.12  | no   | Vitest: Code injection via unauthenticated manual mock registration                                                                                        |
-| esbuild         | moderate | -               | GHSA-67mh-4wv8-2f99 | <=0.24.2               | >=0.25.0  | no   | esbuild enables any website to send any requests to the development server and read the response                                                           |
-| fast-xml-parser | moderate | CVE-2026-141469 | GHSA-7cfw-w2rf-f3jc | <=5.12.0               | >=5.12.1  | yes  | fast-xml-parser: Quadratic-time (ReDoS-class) denial of service in XMLValidator attribute scanner, default options                                         |
-| file-type       | moderate | CVE-2026-31808  | GHSA-5v7r-6r5c-r473 | >=13.0.0 <21.3.1       | >=21.3.1  | yes  | file-type affected by infinite loop in ASF parser on malformed input with zero-size sub-header                                                             |
-| file-type       | moderate | CVE-2026-32630  | GHSA-j47w-4g3g-c36v | >=20.0.0 <=21.3.1      | >=21.3.2  | yes  | file-type: ZIP Decompression Bomb DoS via [Content_Types].xml entry                                                                                        |
-| glob            | moderate | CVE-2026-118773 | GHSA-3g3m-2fjr-6pw4 | >=9.0.0 <13.0.7        | >=13.0.7  | yes  | Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal                                                                             |
-| glob            | moderate | CVE-2026-137196 | GHSA-qxr8-q827-836c | >=13.0.5 <=14.0.5      | >=14.0.6  | yes  | Glob : `ignore` patterns lack the braceExpandMax limit applied to `pattern`                                                                                |
-| glob            | moderate | CVE-2026-144291 | GHSA-c6wh-w8c3-cv3g | <=14.0.5               | >=14.0.6  | yes  | Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces                                                                   |
-| minimatch       | moderate | CVE-2026-118764 | GHSA-g3hv-75wg-m249 | >=7.0.0 <11.0.1        | >=11.0.1  | yes  | minimatch has potential denial of service via globparts amplification                                                                                      |
-| minimatch       | moderate | CVE-2026-140006 | GHSA-c859-jr93-m5j4 | >=7.4.0 <=11.0.7       | >=11.0.8  | yes  | minimatch: minimatch.escape() output matches more or less than the literal input                                                                           |
-| tar             | moderate | CVE-2026-53655  | GHSA-vmf3-w455-68vh | <=7.5.15               | >=7.5.16  | yes  | node-tar applies PAX size override to intermediary GNU long-name/long-link headers, causing tar parser interpretation differential (file smuggling)        |
-| tar             | moderate | CVE-2026-59871  | GHSA-w8wr-v893-vjvp | <=7.5.17               | >=7.5.18  | yes  | node-tar: Process crash via PAX numeric path type confusion                                                                                                |
-| tar             | moderate | CVE-2026-59875  | GHSA-gvwx-54wh-qm9j | <=7.5.16               | >=7.5.17  | yes  | node-tar: Uncaught Exception DoS via NUL byte in PAX path/linkpath records                                                                                 |
-| uuid            | moderate | CVE-2026-41907  | GHSA-w5hq-g745-h8pq | <11.1.1                | >=11.1.1  | yes  | uuid: Missing buffer bounds check in v3/v5/v6 when buf is provided                                                                                         |
-| vite            | moderate | CVE-2026-39365  | GHSA-4w7w-66w2-5vf9 | <=6.4.1                | >=6.4.2   | no   | Vite Vulnerable to Path Traversal in Optimized Deps `.map` Handling                                                                                        |
-| vite            | moderate | CVE-2026-53632  | GHSA-v6wh-96g9-6wx3 | <=6.4.2                | >=6.4.3   | no   | launch-editor: NTLMv2 hash disclosure via UNC path handling on Windows                                                                                     |
-| vite            | moderate | CVE-2026-112943 | GHSA-698v-4r3x-3vcv | <=6.4.3                | >=6.4.4   | no   | launch-editor: escapeCmdArgs() omits % escaping on Windows                                                                                                 |
-| vite            | moderate | CVE-2026-112944 | GHSA-r825-w8mm-5pxw | <=6.4.3                | >=6.4.4   | no   | launch-editor: Editor CLI flag misinterpretation causing arbitrary command execution for some editors                                                      |
-| vite            | moderate | CVE-2026-112946 | GHSA-rq7h-c2jc-7f22 | <=6.4.3                | >=6.4.4   | no   | Vite: Files outside `server.fs.allow` could be served when project paths match system paths on non-Windows machine                                         |
-| vite            | moderate | CVE-2026-53571  | GHSA-fx2h-pf6j-xcff | <=6.4.2                | >=6.4.3   | no   | vite: `server.fs.deny` bypass on Windows alternate paths                                                                                                   |
-| vitest          | moderate | CVE-2026-84373  | GHSA-82fw-gwwq-j7x9 | >=2.1.0 <4.1.11        | >=4.1.11  | no   | Vitest: Path Traversal / Arbitrary File Read via @vitest/mocker Redirect Mock                                                                              |
-| esbuild         | low      | -               | GHSA-g7r4-m6w7-qqqr | >=0.27.3 <0.28.1       | >=0.28.1  | no   | esbuild allows arbitrary file read when running the development server on Windows                                                                          |
-| fast-xml-parser | low      | CVE-2026-126066 | GHSA-474x-hrwr-fgx4 | <=5.11.2               | >=5.12.0  | yes  | fast-xml-parser: Quadratic CPU consumption scanning unterminated stop-node tags                                                                            |
-| vite            | low      | CVE-2026-112945 | GHSA-9jrq-w75r-8gcw | <=6.4.3                | >=6.4.4   | no   | Vite: Cross origin script execution through Vite custom middleware                                                                                         |
+### Development-only advisories without a CVE id (none left)
+
+There were two, both esbuild. pnpm 9.6 cannot allowlist an advisory without a CVE id, so they stayed visible
+and the CI development step runs with `--audit-level=high`. Both are now fixed with overrides, and
+`pnpm audit` on master lists nothing (measured 2026-12-23 on this branch after merging master). Each override
+has a removal condition below.
+
+The esbuild 0.18.20 row (GHSA-67mh-4wv8-2f99, moderate) was on this list until 2026-12-23. It came from
+`@esbuild-kit/core-utils` 3.3.2, which drizzle-kit 0.31.11 still depends on. The scoped override
+`@esbuild-kit/core-utils>esbuild` to `^0.25.12` moves it to the esbuild copy vite 6 already uses, so
+the 0.18.20 package is gone from the lockfile. `@esbuild-kit/core-utils` only calls esbuild's `transformSync`
+and `build`, which 0.25 keeps. Checked on 2026-12-23 in a scratch project: drizzle-kit 0.31.11 with esbuild 0.25.12
+loaded a TypeScript schema through `@esbuild-kit` and `drizzle-kit export` printed the right SQL. The repo's
+`db:migrate` was not run here (it needs a database).
+Drop the override when drizzle-kit 1.x is stable and no longer depends on `@esbuild-kit`.
+
+The esbuild 0.27.7 row (GHSA-g7r4-m6w7-qqqr, low) was on this list until 2026-12-23. It came from tsup 8.5.1
+(`packages/ui-mobile` build) and, through the same peer, from ts-jest. The range override
+`esbuild@>=0.27.3 <0.28.1` to `>=0.28.1 <1.0.0` moves both to esbuild 0.28.2, a copy the lockfile already had
+for `tsx`, so no new package is added. It is a range override on purpose: it cannot touch the 0.25.12 copy
+that vite 6 uses, which is what broke Vite 5 the last time an esbuild override was tried. tsup 8.5.1 asks
+for esbuild `^0.27.0`, so this goes one minor outside its range; checked on 2026-12-23 in a scratch copy of
+`packages/ui-mobile` (tsup 8.5.1, ts-jest 29.4.12, esbuild 0.28.2): `tsup` built the CJS, ESM and `.d.ts`
+bundles and the two jest suites (45 tests) passed. Drop the override when tsup moves to 9, which asks for
+esbuild `^0.28.2` itself.
+
+## Plan to zero: what blocks each package and by when
+
+Written 2026-12-20 on master `d75c5396`, after the Expo toolchain PR (#170) took the list from 39 ids to 11.
+The owner's deadline is "before production, in December 2026" for every row, so the last possible day is
+2026-12-31. The dates below are the order the pull requests are planned in, not new owner decisions; each
+leaves at least two days of buffer. Nothing in this section was installed or run: "who pulls it in" comes
+from walking `pnpm-lock.yaml` from the importers' `dependencies` (the scope of `pnpm audit --prod`), and
+"fixed by" comes from `npm view` on 2026-12-20.
+
+| Package (rows) | Who pulls it in, resolved version                                                                                                                                                                                                                                                                                                                                        | What blocks it                                                                                                                                                              | Fix and how it is checked                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Target merge                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| glob (1)       | The last copies are `glob` 7.2.3 and 7.1.6: `exceljs > archiver > archiver-utils` 2.1.0 (cloud-api), `@expo/config`, `@expo/cli` and `react-native` (owner-mobile, ui-mobile). The glob 10 and 13 copies and their `minimatch` 9 and 10 moved to `glob` 14.0.9 and `minimatch` 11.0.19 with scoped overrides (`@fastify/static>glob`, `rimraf@^5>glob`, `cacache>glob`). | These four packages call the glob 7 API (`glob.sync(pattern, options)` and, in the Expo tools, callback forms), and `glob` 14 dropped the callback API and several options. | Measured 2026-12-20 by reading the code: `archiver-utils`, `@expo/config` and `react-native` only call `glob.sync`, which `glob` 14 keeps, so overrides can work for those three. `@expo/cli` 0.18.31 (`build/src/utils/glob.js`) builds `new Glob(...)` and listens for `on("end")` and `on("match")`, an event API that `glob` 14 removed, so an override would break it. The id goes only with an Expo SDK upgrade, so it stays with a new deadline (see the exception below). | Before the owner app's first store release |
+
+Two things are open and need the owner if they fail their check:
+
+- **glob and minimatch old copies.** If an override breaks `exceljs` export or the OpenTelemetry chain, the
+  remaining choices are to replace the dependent package or to keep that CVE id on the allowlist with a dated
+  expiry. That second choice would move the December deadline, so it is the owner's call, not this plan's.
+- **Nest 11** is done in the Nest 11 pull request (`@nestjs/core` and `file-type`, three ids).
+
+Order of the pull requests: Nest 11 (done), fast-xml-parser (done), uuid (done), glob 10 and 13 with
+minimatch (done), glob 7 copies (no longer an audit finding since 2026-12-21, see above; they leave with the
+Expo SDK upgrade). Each removes its ids from `pnpm.auditConfig.ignoreCves` and its row above in the same PR,
+as in [`major-upgrades-plan.md`](./major-upgrades-plan.md#after-each-upgrade).

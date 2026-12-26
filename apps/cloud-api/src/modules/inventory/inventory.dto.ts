@@ -864,3 +864,24 @@ export class UpsertProductIngredientsDto {
   @Type(() => ProductIngredientDto)
   ingredients!: ProductIngredientDto[];
 }
+
+// Wire shape of PUT /inventory/products/:id/ingredients: the product id is in the path and the
+// tenant comes from the request, so the body is just the list. UpsertProductIngredientsDto above
+// describes a different (unused) shape, which is why it is not reused here.
+export class ProductIngredientLineDto {
+  @ApiProperty()
+  @IsUUID()
+  ingredientId!: string;
+
+  @ApiProperty()
+  @IsNumber()
+  quantity!: number;
+}
+
+export class UpsertProductIngredientsBodyDto {
+  @ApiProperty({ type: [ProductIngredientLineDto] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ProductIngredientLineDto)
+  ingredients!: ProductIngredientLineDto[];
+}

@@ -2,10 +2,12 @@ import { useRef, useState } from 'react';
 import type { FiscalComplianceMode, FiscalDocumentListItem } from '@/services/fiscal';
 import {
   resolveFiscalUiOutcomeForError,
+  resolveFiscalUiOutcomeForLicenceLock,
   type FiscalAction,
   type FiscalUiOutcome,
 } from '@/services/fiscalComplianceUi';
 import { extractErrorMessage } from '@/utils/errors';
+import { licenceLockOf } from '@/utils/licenceLock';
 
 /** Permission keys the till flows are gated on (cloud-api seeds them; we consume by name). */
 export const FISCAL_PERMISSIONS = {
@@ -92,6 +94,9 @@ export function outcomeFromError(
   const response = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)
     ?.response;
   const status = response?.status;
+  // The licence lock is a verdict with its own wording; its body's `error` is only 'Locked'.
+  const lock = licenceLockOf(error);
+  if (lock) return resolveFiscalUiOutcomeForLicenceLock(mode, action, lock);
   // A coded body means the gateway ANSWERED with a verdict (refused, or failed on the first call):
   // nothing will be issued later, so it is never 'retry-later' and never 'unknown'.
   const coded = typeof response?.data?.code === 'string' && status !== undefined && status >= 400;
@@ -106,6 +111,26 @@ export function outcomeFromError(
     };
   }
   return resolveFiscalUiOutcomeForError(mode, action);
+}
+
+/**
+ * `outcomeFromError` for a request that follows an earlier one that ended unknown (same advance
+ * key, or the same document). A refusal of THIS request (401, 423, a licence lock, ...) says
+ * nothing about the earlier one, which may have been issued: any "not issued" or "blocked" answer
+ * would be a false claim, so it stays unknown and the earlier warning, and for an advance its key,
+ * are kept.
+ */
+export function outcomeAfterEarlierUnknown(
+  error: unknown,
+  mode: FiscalComplianceMode,
+  action: FiscalAction,
+  earlierUnknown: boolean
+): FiscalUiOutcome {
+  const outcome = outcomeFromError(error, mode, action);
+  if (earlierUnknown && (outcome.kind === 'not-issued' || outcome.kind === 'blocked')) {
+    return resolveFiscalUiOutcomeForError(mode, action);
+  }
+  return outcome;
 }
 
 /**

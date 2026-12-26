@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { OutboxWorker } from './outbox-worker.js';
+import { ackAnswer, syncAck } from '../test-support/sync-ack.js';
 import {
   STUCK_AFTER_ATTEMPTS,
   STUCK_AFTER_MS,
@@ -83,9 +84,7 @@ describe('OutboxWorker', () => {
 
   it('delivers a pending row and marks it processed on a 200 response', async () => {
     const id = insertOutboxRow(db);
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ status: 'accepted' }), { status: 200 }));
+    const fetchMock = vi.fn().mockImplementation(ackAnswer);
 
     const worker = new OutboxWorker(
       db,
@@ -151,7 +150,7 @@ describe('OutboxWorker', () => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new Error('timeout'))
-      .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+      .mockImplementationOnce(ackAnswer);
 
     const worker = new OutboxWorker(
       db,
@@ -177,7 +176,7 @@ describe('OutboxWorker', () => {
     // Simulate the row having already been delivered by a previous cycle.
     db.prepare("UPDATE outbox SET processed_at = datetime('now') WHERE id = ?").run(id);
 
-    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    const fetchMock = vi.fn().mockImplementation(ackAnswer);
     const worker = new OutboxWorker(
       db,
       logger,
@@ -250,7 +249,7 @@ describe('OutboxWorker', () => {
       fetchMock.mockImplementation(async (_url: string, init: any) => {
         const body = JSON.parse(init.body);
         delivered.push(body.eventId);
-        return new Response(JSON.stringify({ status: 'accepted' }), { status: 200 });
+        return syncAck(init);
       });
 
       db.exec("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second')");
@@ -317,7 +316,7 @@ describe('OutboxWorker', () => {
       expect(stranded.processed_at).toBeNull();
 
       // The WAN comes back after hours: the very same row is delivered.
-      fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+      fetchMock.mockImplementation(ackAnswer);
       await worker.pollOnce();
       expect(getRow(db, id).processed_at).not.toBeNull();
     });
@@ -510,7 +509,7 @@ describe('OutboxWorker', () => {
       // A delivered row is never touched by a requeue.
       expect(getRow(db, delivered).processed_at).not.toBeNull();
 
-      fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+      fetchMock.mockImplementation(ackAnswer);
       await worker.pollOnce();
       expect(getRow(db, dead).processed_at).not.toBeNull();
     });
@@ -567,9 +566,7 @@ describe('OutboxWorker', () => {
       const fn = vi.fn().mockImplementation(async (_url: string, init: any) => {
         const { eventId } = JSON.parse(init.body);
         sent.push(eventId);
-        return failFor.has(eventId)
-          ? new Response('unavailable', { status: 503 })
-          : new Response('{}', { status: 200 });
+        return failFor.has(eventId) ? new Response('unavailable', { status: 503 }) : syncAck(init);
       });
       return { fn, sent };
     }
@@ -640,9 +637,7 @@ describe('OutboxWorker', () => {
       const fn = vi
         .fn()
         .mockImplementation(async (_url: string, init: any) =>
-          JSON.parse(init.body).eventId === bad
-            ? cloudError(400)
-            : new Response('{}', { status: 200 })
+          JSON.parse(init.body).eventId === bad ? cloudError(400) : syncAck(init)
         );
       const worker = new OutboxWorker(
         db,
@@ -668,7 +663,7 @@ describe('OutboxWorker', () => {
         .mockImplementation(async (_url: string, init: any) =>
           JSON.parse(init.body).eventId === conflicted
             ? cloudError(409, 'Račun je plaćen')
-            : new Response('{}', { status: 200 })
+            : syncAck(init)
         );
       const worker = new OutboxWorker(
         db,
@@ -743,7 +738,7 @@ describe('OutboxWorker', () => {
         .mockImplementation(async (_url: string, init: any) =>
           JSON.parse(init.body).eventId === head
             ? cloudError(500, 'Internal server error')
-            : new Response('{}', { status: 200 })
+            : syncAck(init)
         );
       const worker = new OutboxWorker(db, logger, { syncEndpointUrl: URL_ }, fn as any);
 
@@ -800,7 +795,7 @@ describe('OutboxWorker', () => {
 
     it('sends the device credential headers on delivery', async () => {
       insertOutboxRow(db);
-      const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+      const fetchMock = vi.fn().mockImplementation(ackAnswer);
 
       await credentialedWorker(db, fetchMock).pollOnce();
 
@@ -814,7 +809,7 @@ describe('OutboxWorker', () => {
       const fetchMock = vi
         .fn()
         .mockResolvedValueOnce(new Response('unauthorized', { status: 401 }))
-        .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+        .mockImplementationOnce(ackAnswer);
 
       const worker = credentialedWorker(db, fetchMock);
       await worker.pollOnce();
@@ -923,7 +918,7 @@ describe('OutboxWorker', () => {
       await worker.pollOnce();
       expect(storedPayload(id).employeeAssertion).toBe('BEARER-ASSERTION');
 
-      fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+      fetchMock.mockImplementation(ackAnswer);
       await worker.pollOnce();
 
       const sent = JSON.parse(fetchMock.mock.calls.at(-1)![1].body);
@@ -972,7 +967,7 @@ describe('OutboxWorker', () => {
         db,
         logger,
         { syncEndpointUrl: URL_ },
-        vi.fn().mockResolvedValue(new Response('{}', { status: 200 })) as any
+        vi.fn().mockImplementation(ackAnswer) as any
       );
 
       await worker.pollOnce();

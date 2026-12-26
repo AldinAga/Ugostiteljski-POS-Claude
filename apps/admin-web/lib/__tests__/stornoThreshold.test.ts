@@ -80,7 +80,7 @@ describe('formatDinars / thresholdStatus / describeStornoError', () => {
     expect(describeStornoError({ status: 403, message: 'Forbidden' })).toMatch(/settings\.manage/));
   it('another module 403 is a permission message, not the fiscalization one', () =>
     expect(describeStornoError({ status: 403, message: "Module 'kds' is disabled" })).toMatch(
-      /ovlaštenje/
+      /ovlašćenje/
     ));
   it('404 foreign location', () =>
     expect(describeStornoError({ status: 404, message: 'Not Found' })).toMatch(/Lokacija nije/));
@@ -89,6 +89,6 @@ describe('formatDinars / thresholdStatus / describeStornoError', () => {
   it('only settings.manage may save', () =>
     expect(STORNO_THRESHOLD_MANAGE_KEYS).toEqual(['settings.manage']));
   it('plain 403 is a permission message', () =>
-    expect(describeStornoError({ status: 403, message: 'Forbidden' })).toMatch(/ovlaštenje/));
+    expect(describeStornoError({ status: 403, message: 'Forbidden' })).toMatch(/ovlašćenje/));
   it('network error', () => expect(describeStornoError(new TypeError('x'))).toMatch(/veze/));
 });

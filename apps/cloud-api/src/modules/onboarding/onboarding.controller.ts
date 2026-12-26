@@ -9,6 +9,7 @@ import {
   Post,
   Req,
 } from '@nestjs/common';
+import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { RequireModule } from '../../common/guards/module.decorator';
@@ -97,6 +98,7 @@ export class OnboardingController {
     return this.steps.loadMenu(request.tenantId, body.mode);
   }
 
+  @RejectApiKey()
   @Post('steps/owner_pin')
   @RequirePermission('settings.manage')
   @HttpCode(HttpStatus.OK)

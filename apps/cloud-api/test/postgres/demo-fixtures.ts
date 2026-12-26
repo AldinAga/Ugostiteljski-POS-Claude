@@ -224,6 +224,15 @@ export async function fillEveryTenantTable(
   await db
     .insert(schema.pushTokens)
     .values({ tenantId, employeeId: employee.id, token: u(), platform: 'web' });
+  await db.insert(schema.mcpApiKeys).values({
+    tenantId,
+    employeeId: employee.id,
+    name: 'demo',
+    keyPrefix: u().slice(0, 8),
+    keyHash: u(),
+    scope: 'read',
+    expiresAt: new Date(Date.now() + 86_400_000),
+  });
   await db
     .insert(schema.notificationWebhookEndpoints)
     .values({ tenantId, url: 'https://example.test/hook', secret: 's' });

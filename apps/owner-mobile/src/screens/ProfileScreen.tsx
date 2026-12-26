@@ -2,10 +2,17 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
 import { useAuth } from '../stores/AuthContext';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { config } from '../utils/config';
+import { useBackToTop } from '../components/BackToTop';
+import type { MainStackParamList } from '../types';
 
 export function ProfileScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<MainStackParamList>>();
   const { theme } = useTheme();
   const { user, logout } = useAuth();
+  const { scrollProps, button } = useBackToTop();
 
   const getInitials = () => {
     if (!user) return '?';
@@ -21,7 +28,7 @@ export function ProfileScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView {...scrollProps} contentContainerStyle={styles.scrollContent}>
         <View style={styles.header}>
           <View style={[styles.avatar, { backgroundColor: theme.colors.primary }]}>
             <Text style={[styles.avatarText, { color: theme.colors.onPrimary }]}>
@@ -39,6 +46,22 @@ export function ProfileScreen() {
           </Text>
         </View>
 
+        {config.features.license ? (
+          <TouchableOpacity
+            style={[
+              styles.licenseButton,
+              { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+            ]}
+            onPress={() => navigation.navigate('License')}
+            accessibilityRole="button"
+            accessibilityLabel="Licenca i pretplata"
+          >
+            <Text style={[styles.logoutText, { color: theme.colors.text }]}>
+              Licenca i pretplata
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+
         <TouchableOpacity
           style={[styles.logoutButton, { backgroundColor: theme.colors.error }]}
           onPress={handleLogout}
@@ -52,6 +75,7 @@ export function ProfileScreen() {
           Ugostiteljski POS v0.1.0
         </Text>
       </ScrollView>
+      {button}
     </View>
   );
 }
@@ -91,6 +115,13 @@ const styles = StyleSheet.create({
   role: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  licenseButton: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 16,
+    minHeight: 44,
+    alignItems: 'center',
   },
   logoutButton: {
     borderRadius: 12,

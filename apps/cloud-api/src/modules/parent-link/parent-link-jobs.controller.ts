@@ -4,6 +4,7 @@ import {
   HttpCode,
   HttpStatus,
   Inject,
+  Logger,
   Optional,
   Post,
   ServiceUnavailableException,
@@ -13,7 +14,7 @@ import { ApiExcludeController } from '@nestjs/swagger';
 import { SkipTenancy } from '../../common/guards';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { tokensMatch } from '../owner/daily-summary';
-import { ParentUnavailableError } from './parent-link.errors';
+import { ParentRequestError, ParentUnavailableError } from './parent-link.errors';
 import { ParentSyncService } from './parent-sync.service';
 
 export const PARENT_LINK_JOB_TOKEN = 'PARENT_LINK_JOB_TOKEN';
@@ -27,6 +28,8 @@ export const PARENT_LINK_JOB_TOKEN = 'PARENT_LINK_JOB_TOKEN';
 @ApiExcludeController()
 @Controller('internal/jobs')
 export class ParentLinkJobsController {
+  private readonly logger = new Logger(ParentLinkJobsController.name);
+
   constructor(
     private readonly sync: ParentSyncService,
     @Optional() @Inject(PARENT_LINK_JOB_TOKEN) private readonly token: string = ''
@@ -60,7 +63,14 @@ export class ParentLinkJobsController {
       return await run();
     } catch (e) {
       if (e instanceof ParentUnavailableError) {
+        this.logger.error(`Sinhronizacija sa Centralnim adminom nije uspela: ${e.message}`);
         throw new ServiceUnavailableException(e.message);
+      }
+      if (e instanceof ParentRequestError) {
+        // feed polling hits the parent outside the per-row handler (e.g. 401 after rotation)
+        const msg = `Centralni admin je odbio zahtev (HTTP ${e.status}, ${e.code})`;
+        this.logger.error(msg);
+        throw new ServiceUnavailableException(msg);
       }
       throw e;
     }

@@ -17,7 +17,9 @@ export class ParentRefusal extends Error {
   constructor(
     readonly code: string,
     readonly status: number,
-    message: string
+    message: string,
+    /** The refusal's HTTP Date header, raw: the only clock reading a skew 401 carries. */
+    readonly serverDate: string | null = null
   ) {
     super(message);
     this.name = 'ParentRefusal';
@@ -197,7 +199,8 @@ export class LicenceClient {
       throw new ParentRefusal(
         err.code,
         res.status,
-        typeof err.message === 'string' ? err.message : err.code
+        typeof err.message === 'string' ? err.message : err.code,
+        res.headers.get('date')
       );
     }
     throw new ParentUnavailable(`Centralni admin je odgovorio neočekivano (HTTP ${res.status})`);

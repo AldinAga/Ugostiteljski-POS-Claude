@@ -33,7 +33,9 @@ describe('tables floor plan keyboard', () => {
 
   it('labels the table with name and position', () => {
     render(<TablesLayoutPage />);
-    const btn = screen.getByRole('button', { name: /Terasa 5, 4 mesta, pozicija 100, 200/ });
+    const btn = screen.getByRole('button', {
+      name: /Terasa 5, 4 mesta, slobodan, pozicija 100, 200/,
+    });
     expect(btn).toBeTruthy();
   });
 

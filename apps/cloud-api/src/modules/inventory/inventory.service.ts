@@ -1318,6 +1318,223 @@ export class InventoryService {
     }
   }
 
+  /**
+   * Reverses the COGS snapshot of a bill that was refunded IN FULL (spec 3.2, decision 4). The
+   * reversal copies the original snapshot negated, never today's price. Whether the goods go back
+   * on stock is the article's `refund_disposition`, read now and frozen into the reversal row.
+   *
+   * Only a refund that covers the whole bill is booked. A smaller one carries no item list, so it
+   * books nothing here and the margin report counts it as a partial refund instead.
+   *
+   * Idempotent by claim: every original item gets one reversal keyed `full:<order item id>` and
+   * the unique (tenant_id, reversal_key) index decides who wrote it. A replayed event or a second
+   * refund document for the same bill finds every key taken and writes nothing.
+   *
+   * `sourceRef` (the fiscal document id) is only audit context; it is deliberately not part of
+   * the key, or two documents for one bill would reverse it twice.
+   */
+  async reverseOrderCogs(args: {
+    tenantId: string;
+    orderId: string;
+    refundTotalMinor: number;
+    sourceRef: string;
+  }): Promise<{
+    result:
+      'reversed' | 'already_reversed' | 'partial_not_booked' | 'order_not_closed' | 'no_snapshot';
+    reversedItems: number;
+    restockedLines: number;
+  }> {
+    const { tenantId, orderId, refundTotalMinor, sourceRef } = args;
+    const none = (result: 'partial_not_booked' | 'order_not_closed' | 'no_snapshot') => ({
+      result,
+      reversedItems: 0,
+      restockedLines: 0,
+    });
+
+    return this.db.transaction(async (tx: any) => {
+      const [order] = await tx
+        .select({
+          locationId: schema.orders.locationId,
+          status: schema.orders.status,
+          totalMinor: schema.orders.totalMinor,
+        })
+        .from(schema.orders)
+        .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
+        .limit(1);
+      if (!order || order.status !== 'closed') return none('order_not_closed');
+      if (!(order.totalMinor > 0 && refundTotalMinor >= order.totalMinor)) {
+        return none('partial_not_booked');
+      }
+
+      const headers: any[] = await tx
+        .select()
+        .from(schema.orderItemCogs)
+        .where(
+          and(
+            eq(schema.orderItemCogs.tenantId, tenantId),
+            eq(schema.orderItemCogs.orderId, orderId),
+            eq(schema.orderItemCogs.kind, 'sale')
+          )
+        )
+        .orderBy(asc(schema.orderItemCogs.orderItemId));
+      if (headers.length === 0) return none('no_snapshot');
+
+      const productIds = [...new Set<string>(headers.map((h) => h.productId).filter(Boolean))];
+      const dispositions = new Map<string, string>();
+      if (productIds.length > 0) {
+        const rows: any[] = await tx
+          .select({ id: schema.products.id, d: schema.products.refundDisposition })
+          .from(schema.products)
+          .where(
+            and(eq(schema.products.tenantId, tenantId), inArray(schema.products.id, productIds))
+          );
+        for (const r of rows) dispositions.set(r.id, r.d);
+      }
+
+      const now = new Date();
+      const claimed: Array<{ reversalId: string; header: any; disposition: string }> = [];
+      for (const h of headers) {
+        // A deleted product has no flag any more; written_off is the safe default for food.
+        const disposition = (h.productId && dispositions.get(h.productId)) || 'written_off';
+        const [rev] = await tx
+          .insert(schema.orderItemCogs)
+          .values({
+            tenantId,
+            locationId: h.locationId,
+            orderId,
+            orderItemId: h.orderItemId,
+            kind: 'reversal',
+            reversesId: h.id,
+            reversalKey: `full:${h.orderItemId}`,
+            disposition,
+            productId: h.productId,
+            productName: h.productName,
+            quantitySold: -h.quantitySold,
+            businessDate: h.businessDate,
+            employeeId: h.employeeId,
+            cashSessionId: h.cashSessionId,
+            costStatus: h.costStatus,
+            cogsMinor: h.cogsMinor === null ? null : -BigInt(h.cogsMinor),
+            occurredAt: now,
+          })
+          .onConflictDoNothing({
+            target: [schema.orderItemCogs.tenantId, schema.orderItemCogs.reversalKey],
+            where: sql.raw('reversal_key IS NOT NULL'),
+          })
+          .returning({ id: schema.orderItemCogs.id });
+        if (rev) claimed.push({ reversalId: rev.id, header: h, disposition });
+      }
+      if (claimed.length === 0)
+        return { result: 'already_reversed' as const, reversedItems: 0, restockedLines: 0 };
+
+      const lines: any[] = await tx
+        .select()
+        .from(schema.orderItemCogsLines)
+        .where(
+          and(
+            eq(schema.orderItemCogsLines.tenantId, tenantId),
+            inArray(
+              schema.orderItemCogsLines.cogsId,
+              claimed.map((c) => c.header.id)
+            )
+          )
+        );
+
+      // Restock: only lines that actually deducted stock (a movement exists), at the SNAPSHOT
+      // price. Sorted by ingredient so two refunds cannot deadlock on inventory_levels.
+      const restock = claimed
+        .filter((c) => c.disposition === 'restocked')
+        .flatMap((c) =>
+          lines
+            .filter(
+              (l) =>
+                l.cogsId === c.header.id &&
+                l.movementId &&
+                l.inventoryProductId &&
+                l.warehouseId &&
+                Number(l.quantityConsumed) > 0
+            )
+            .map((l) => ({ c, l }))
+        )
+        .sort(
+          (a, b) =>
+            a.l.inventoryProductId.localeCompare(b.l.inventoryProductId) ||
+            a.l.id.localeCompare(b.l.id)
+        );
+      const returnMovement = new Map<string, string>();
+      for (const { c, l } of restock) {
+        const delta = Number(l.quantityConsumed);
+        const unitCostMinor =
+          l.unitCostMicro === null ? undefined : Number(divRound(BigInt(l.unitCostMicro), SCALE));
+        await this.applyLevelDeltaRow(tx, {
+          tenantId,
+          inventoryProductId: l.inventoryProductId,
+          warehouseId: l.warehouseId,
+          delta,
+          costMinor: unitCostMinor,
+        });
+        const movementId = crypto.randomUUID();
+        await tx.insert(schema.inventoryMovements).values({
+          id: movementId,
+          tenantId,
+          inventoryProductId: l.inventoryProductId,
+          warehouseId: l.warehouseId,
+          type: 'return_in',
+          quantity: String(delta),
+          unitCostMinor: unitCostMinor ?? 0,
+          referenceType: 'order',
+          referenceId: orderId,
+          note: `Storno računa, stavka ${c.header.orderItemId}`,
+          occurredAt: now,
+        });
+        returnMovement.set(l.id, movementId);
+      }
+
+      const reversalLines = claimed.flatMap((c) =>
+        lines
+          .filter((l) => l.cogsId === c.header.id)
+          .map((l) => ({
+            tenantId,
+            cogsId: c.reversalId,
+            inventoryProductId: l.inventoryProductId,
+            inventoryProductName: l.inventoryProductName,
+            warehouseId: l.warehouseId,
+            movementId: returnMovement.get(l.id) ?? null,
+            quantityConsumed: String(-Number(l.quantityConsumed)),
+            quantityPerUnit: l.quantityPerUnit,
+            recipeUnitId: l.recipeUnitId,
+            unitFactorToBase: l.unitFactorToBase,
+            unitCostMicro: l.unitCostMicro,
+            costBasis: l.costBasis,
+            stockAfter: null,
+            costMicro: l.costMicro === null ? null : -BigInt(l.costMicro),
+          }))
+      );
+      if (reversalLines.length > 0) {
+        await tx.insert(schema.orderItemCogsLines).values(reversalLines);
+      }
+
+      await tx.insert(schema.auditLogs).values({
+        tenantId,
+        actorType: 'system',
+        action: 'cogs.reversed',
+        resourceType: 'order',
+        resourceId: orderId,
+        locationId: order.locationId,
+        metadata: {
+          sourceRef,
+          reversedItems: claimed.length,
+          restockedLines: restock.length,
+        },
+      });
+      return {
+        result: 'reversed' as const,
+        reversedItems: claimed.length,
+        restockedLines: restock.length,
+      };
+    });
+  }
+
   async recordWastage(data: {
     tenantId: string;
     inventoryProductId: string;

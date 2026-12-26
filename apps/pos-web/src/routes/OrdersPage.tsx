@@ -1,6 +1,15 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { TouchButton, QuantityModal, ItemOptionsModal, CategoryIcon, Logo } from '@/components';
+import {
+  TouchButton,
+  QuantityModal,
+  ItemOptionsModal,
+  CategoryIcon,
+  Logo,
+  LicenceLockBanner,
+} from '@/components';
+import { useLicenceLockStore } from '@/stores/licenceLock';
+import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
 import { ProductImage } from '@/components/ProductImage';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
@@ -10,6 +19,7 @@ import { formatMinor } from '@/utils/money';
 import { prepAreaOf, type SelectedModifier } from '@/utils/modifierSelection';
 import { readableTextColor } from '@/utils/color';
 import { appPath } from '@/utils/gatewayMode';
+import { licenceLockMessage } from '@/utils/licenceLock';
 
 const FALLBACK_CATEGORY_COLOR = '#f5a524';
 
@@ -43,8 +53,11 @@ export function OrdersPage() {
     clearError,
   } = useCartStore();
 
+  const licenceLock = useLicenceLockStore((s) => s.lock);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [pendingProduct, setPendingProduct] = useState<Product | null>(null);
+  const catalogRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   // Deliberately NOT gated on `!loaded && !catalogLoading` in the dependency array: `loaded`
   // stays false forever on a failed fetch, and catalogLoading flips back to false once that
@@ -87,6 +100,15 @@ export function OrdersPage() {
     // Close only on success: a failed add keeps the dialog (and its choices) open for a retry.
     if (await addProduct(pendingProduct, quantity, user.id, options)) {
       setPendingProduct(null);
+      return;
+    }
+    // A licence refusal is already said, word for word, by the banner at the top. Repeating it in
+    // the dialog and in the bill would show one message three times, so the dialog closes and the
+    // banner stays the only place that says it. Any other failure keeps the dialog for a retry.
+    const lock = useLicenceLockStore.getState().lock;
+    if (lock && useCartStore.getState().error === licenceLockMessage(lock)) {
+      setPendingProduct(null);
+      clearError();
     }
   }
 
@@ -162,7 +184,9 @@ export function OrdersPage() {
         </div>
       </header>
 
-      {catalogError && (
+      <LicenceLockBanner />
+
+      {catalogError && !licenceLock && (
         <div className="banner banner--error" role="alert">
           {catalogError}
           <TouchButton variant="secondary" size="sm" onClick={() => fetchCatalog()}>
@@ -171,8 +195,8 @@ export function OrdersPage() {
         </div>
       )}
 
-      <div className="pos-body">
-        <section className="pos-catalog">
+      <div className="pos-body" ref={bodyRef}>
+        <section className="pos-catalog" ref={catalogRef}>
           {catalogLoading && !loaded && <div className="pos-loading">Učitavanje kataloga…</div>}
 
           <div className="category-tabs">
@@ -183,6 +207,7 @@ export function OrdersPage() {
                 <button
                   key={category.id}
                   type="button"
+                  aria-pressed={active}
                   className={`category-tab${active ? ' category-tab--active' : ''}`}
                   style={
                     {
@@ -208,6 +233,8 @@ export function OrdersPage() {
                   key={product.id}
                   type="button"
                   className="product-tile"
+                  // A locked licence takes no new items; paying the open bill stays available.
+                  disabled={licenceLock !== null}
                   onClick={() => {
                     // The dialog shows the cart error; one left over from an earlier action
                     // must not greet a freshly opened dialog.
@@ -376,6 +403,11 @@ export function OrdersPage() {
           </div>
         </aside>
       </div>
+
+      {/* Wide till: the catalog scrolls. Stacked (<= 900px): the whole body does. Only one of the
+          two ever scrolls, so only one shows. */}
+      <BackToTop scrollRef={catalogRef} />
+      <BackToTop scrollRef={bodyRef} />
 
       {pendingProduct &&
         (pendingProduct.modifierGroups?.length ? (

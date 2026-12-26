@@ -157,6 +157,40 @@ describe('useWebSocket', () => {
     vi.mocked(Math.random).mockRestore();
   });
 
+  it('resets the backoff to the base interval after the cloud answers', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 1000 }));
+    await act(async () => Promise.resolve());
+    // Three dead-on-arrival sockets: waits of 1 s, 2 s, 4 s.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const socket = FakeWebSocket.instances[attempt]!;
+      act(() => socket.open());
+      act(() => socket.close());
+      await act(async () => {
+        vi.advanceTimersByTime(1000 * 2 ** attempt);
+        await Promise.resolve();
+      });
+    }
+    expect(FakeWebSocket.instances).toHaveLength(4);
+    const live = FakeWebSocket.instances[3]!;
+    act(() => live.open());
+    act(() => live.onmessage?.({ data: '{"type":"board:sync","payload":{}}' } as MessageEvent));
+    expect(useKDSStore.getState().wsConnected).toBe(true);
+    act(() => live.close());
+    await act(async () => {
+      vi.advanceTimersByTime(999);
+      await Promise.resolve();
+    });
+    expect(FakeWebSocket.instances).toHaveLength(4);
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+      await Promise.resolve();
+    });
+    expect(FakeWebSocket.instances).toHaveLength(5); // 1 s again, not 8 s
+    vi.mocked(Math.random).mockRestore();
+  });
+
   it('does not reset the backoff when a socket opens and closes before the cloud answers', async () => {
     vi.useFakeTimers();
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
@@ -248,6 +282,33 @@ describe('useWebSocket', () => {
     await waitFor(() => expect(stale.readyState).toBe(3));
     expect(fresh.readyState).not.toBe(3);
     unmount();
+  });
+
+  it('a close event that lands after a remount does not mark the new socket down', async () => {
+    const cloud = { data: '{"type":"board:sync","payload":{}}' } as MessageEvent;
+    const first = renderHook(() => useWebSocket({ url: 'ws://app/ws/kds' }));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const old = FakeWebSocket.instances[0]!;
+    act(() => {
+      old.open();
+      old.onmessage?.(cloud);
+    });
+    // A browser fires `close` only after the closing handshake; on a dying link that is late.
+    old.close = () => {
+      old.readyState = 2;
+    };
+    first.unmount();
+    expect(useKDSStore.getState().wsConnected).toBe(false); // no socket is left
+
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds' }));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+    const fresh = FakeWebSocket.instances[1]!;
+    act(() => {
+      fresh.open();
+      fresh.onmessage?.(cloud);
+    });
+    act(() => old.onclose?.());
+    expect(useKDSStore.getState().wsConnected).toBe(true);
   });
 
   it('guards duplicate close triggers from issuing concurrent ticket fetches', async () => {

@@ -108,6 +108,8 @@ services:
       # Keys the PIN lookup digest; created once by gen-secrets.js and never changed (a new value would
       # orphan every stored digest). Without it cloud-api refuses to start.
       PIN_LOOKUP_KEY: ${PIN_LOOKUP_KEY:?set in staging.env}
+      # The one address a demo tenant may e-mail. Empty = demos send no e-mail.
+      DEMO_MAIL_ALLOWLIST: ${DEMO_MAIL_ALLOWLIST:-}
       AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'false'
       # The tills and kitchen screens still served from 18081/18082 log in the old way (employee
       # code + PIN). They keep working on staging until each one is moved to the gateway; a
@@ -134,6 +136,8 @@ services:
       BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
       BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?set in staging.env}
+      # Own secret of internal/demo-tenants (>= 32 characters; shorter or empty = 503).
+      DEMO_ADMIN_TOKEN: ${DEMO_ADMIN_TOKEN:-}
       # Parent link (Centralni admin). The URL defaults to the NAS LAN address of the staging parent (project
       # claude-staging, API :4100) rather than joining its docker network: that keeps the two compose
       # projects independently deployable (no deploy order, no external network to exist first) and is
@@ -183,6 +187,8 @@ services:
       # Noop providers record honest failures; no mail or webhook leaves staging.
       EMAIL_PROVIDER: noop
       WEBHOOK_PROVIDER: noop
+      # Same value as cloud-api's: the worker re-checks demo tenants per job.
+      DEMO_MAIL_ALLOWLIST: ${DEMO_MAIL_ALLOWLIST:-}
       CLOUD_API_INTERNAL_URL: http://cloud-api:3000
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?set in staging.env}
     healthcheck:
@@ -277,6 +283,9 @@ services:
       PORT: '3000'
       HOSTNAME: 0.0.0.0
       CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      # Staging talks to cloud-api over plain http inside the docker network; without this the
+      # production start gate (apps/admin-web/lib/productionGuard.ts) refuses to start.
+      ADMIN_WEB_ALLOW_INSECURE_STAGING: 'true'
       PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?set in staging.env}
     healthcheck: &next-health
       test:

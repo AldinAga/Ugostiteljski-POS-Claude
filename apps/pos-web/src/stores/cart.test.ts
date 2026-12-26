@@ -413,6 +413,42 @@ describe('useCartStore', () => {
     );
   });
 
+  it('sends the product station code to the gateway, and omits it for a product without one', async () => {
+    // Without it the gateway stores NULL and the item never reaches its offline kitchen board.
+    // Full bodies, not objectContaining: the gateway schema is additionalProperties:false.
+    useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' });
+    const reply = {
+      id: 'order-1',
+      revision: 4,
+      status: 'open',
+      currency: 'RSD',
+      totalMinor: 25000,
+      items: [],
+    };
+    gatewayPostMock.mockResolvedValue(reply);
+    const base = {
+      id: expect.any(String),
+      productId: product.id,
+      productName: product.name,
+      quantity: 1,
+      unitPriceMinor: product.basePriceMinor,
+      employeeId: 'emp-1',
+    };
+
+    await useCartStore
+      .getState()
+      .addProduct({ ...product, kitchenStation: 'Beverages' }, 1, 'emp-1');
+    expect(gatewayPostMock).toHaveBeenLastCalledWith('/orders/order-1/items', {
+      ...base,
+      kitchenStation: 'Beverages',
+    });
+
+    for (const none of [null, undefined, '']) {
+      await useCartStore.getState().addProduct({ ...product, kitchenStation: none }, 1, 'emp-1');
+      expect(gatewayPostMock).toHaveBeenLastCalledWith('/orders/order-1/items', base);
+    }
+  });
+
   it('sends selected modifiers and the note to the gateway and maps them onto the cart line', async () => {
     useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' });
     gatewayPostMock.mockResolvedValueOnce({

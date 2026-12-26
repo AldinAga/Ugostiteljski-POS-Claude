@@ -1,0 +1,244 @@
+import { randomUUID } from 'node:crypto';
+import { ExecutionContext, HttpException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { eq, sql } from 'drizzle-orm';
+import * as schema from '../../src/database/schema';
+import { OrderController } from '../../src/modules/orders/order.controller';
+import { OrderService } from '../../src/modules/orders/order.service';
+import { PaymentService } from '../../src/modules/payments/payment.service';
+import { SyncController } from '../../src/modules/sync/sync.controller';
+import { SyncService } from '../../src/modules/sync/sync.service';
+import { LicenceGuard } from '../../src/modules/licence/licence.guard';
+import { LicenceStateService } from '../../src/modules/licence/licence-state.service';
+import {
+  ParentLinkClient,
+  type LicenceVerdict,
+} from '../../src/modules/parent-link/parent-link.client';
+import { ParentSyncService } from '../../src/modules/parent-link/parent-sync.service';
+import { closePostgresTestDb, getPostgresTestDb } from './db';
+
+/**
+ * A till that is blocked (suspended, revoked, cancelled) still takes the money for a bill that is
+ * already open, and the gateway delivers that payment to the cloud through POST /sync/events. The
+ * delivery must be accepted: a 402 or a rejected outcome would park the payment in the gateway's
+ * dead letters while the guest has already paid. Real SQL, the real LicenceGuard, the real
+ * SyncService.
+ *
+ * Separately recorded, NOT decided here: what the same endpoint does today with a NEW order under
+ * a block. That is an open owner decision; the last block pins today's behaviour so a change to it
+ * is a deliberate one.
+ */
+class FakeParent extends ParentLinkClient {
+  verdict: LicenceVerdict = { status: 'none', modules: [], limits: {} };
+  async changes(): Promise<never> {
+    throw new Error('not used');
+  }
+  async checkLicence(): Promise<LicenceVerdict> {
+    return this.verdict;
+  }
+  async getClient(): Promise<never> {
+    throw new Error('not used');
+  }
+  async requestInstallation(): Promise<never> {
+    throw new Error('not used');
+  }
+  async getOwnerInvite(): Promise<never> {
+    throw new Error('not used');
+  }
+  async claimOwnerInvite(): Promise<never> {
+    throw new Error('not used');
+  }
+}
+
+const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
+const DAY = 86_400_000;
+
+// A licence still inside its period whose subscription is blocked, and the parent's own verdicts.
+const STATES: Record<string, LicenceVerdict> = {
+  suspended: { status: 'suspended', modules: [], limits: {} },
+  revoked: {
+    status: 'active',
+    subscriptionStatus: 'revoked',
+    modules: ['orders', 'payments'],
+    limits: {},
+    currentPeriodEnd: iso(10 * DAY),
+    graceUntil: iso(17 * DAY),
+  },
+  cancelled: {
+    status: 'active',
+    subscriptionStatus: 'cancelled',
+    modules: ['orders', 'payments'],
+    limits: {},
+    currentPeriodEnd: iso(10 * DAY),
+    graceUntil: iso(17 * DAY),
+  },
+};
+
+describe('A blocked till: its payment reaches the cloud through gateway sync (Postgres)', () => {
+  let db: Awaited<ReturnType<typeof getPostgresTestDb>>;
+  let guard: LicenceGuard;
+  let parent: FakeParent;
+  let parentSync: ParentSyncService;
+  let sync: SyncService;
+
+  beforeAll(async () => {
+    db = await getPostgresTestDb();
+    guard = new LicenceGuard(new Reflector(), new LicenceStateService(db));
+    parent = new FakeParent();
+    parentSync = new ParentSyncService(db as any, parent, null as any);
+    const orders = new OrderService(db as any);
+    sync = new SyncService(db as any, orders, new PaymentService(db), {} as any, {} as any);
+  }, 120_000);
+  afterAll(async () => {
+    await closePostgresTestDb();
+  });
+
+  async function seed() {
+    const suffix = `lbsp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const tenantId = randomUUID();
+    await db.execute(
+      sql`insert into tenants (id, name, slug) values (${tenantId}, ${'T ' + suffix}, ${'t-' + suffix})`
+    );
+    const [le] = await db
+      .insert(schema.legalEntities)
+      .values({ tenantId, name: `LE ${suffix}`, isDefault: true })
+      .returning();
+    const [loc] = await db
+      .insert(schema.locations)
+      .values({ tenantId, legalEntityId: le.id, name: `L ${suffix}`, code: `l-${suffix}` })
+      .returning();
+    const [order] = await db
+      .insert(schema.orders)
+      .values({
+        tenantId,
+        locationId: loc.id,
+        orderNumber: 1,
+        businessDate: '2026-12-23',
+        status: 'open',
+        subtotalMinor: 10000,
+        totalMinor: 10000,
+      })
+      .returning();
+    return {
+      tenantId,
+      locationId: loc.id as string,
+      orderId: order.id as string,
+      deviceId: randomUUID(),
+    };
+  }
+  type Seed = Awaited<ReturnType<typeof seed>>;
+
+  async function setLicence(s: Seed, verdict: LicenceVerdict) {
+    parent.verdict = verdict;
+    await parentSync.refreshLicence(s.tenantId, randomUUID());
+  }
+
+  async function guardSays(s: Seed, controller: any, handlerName: string) {
+    const handler = controller.prototype[handlerName];
+    const context = {
+      getHandler: () => handler,
+      getClass: () => controller,
+      switchToHttp: () => ({ getRequest: () => ({ tenantId: s.tenantId, headers: {} }) }),
+    } as unknown as ExecutionContext;
+    try {
+      await guard.canActivate(context);
+      return undefined;
+    } catch (e) {
+      return e as HttpException;
+    }
+  }
+
+  const envelope = (s: Seed, eventType: string, payload: Record<string, unknown>) =>
+    ({
+      eventId: randomUUID(),
+      tenantId: s.tenantId,
+      gatewayId: 'gw-test',
+      aggregateType: 'order',
+      aggregateId: s.orderId,
+      eventType,
+      occurredAt: new Date().toISOString(),
+      payload: { clientOrderId: s.orderId, ...payload },
+    }) as any;
+
+  const ingest = (s: Seed, event: any) =>
+    sync.ingestEvent(s.tenantId, s.deviceId, event, s.locationId);
+
+  const paymentRows = (s: Seed) =>
+    db.select().from(schema.payments).where(eq(schema.payments.orderId, s.orderId));
+
+  describe.each(Object.keys(STATES))('under %s', (name) => {
+    it('the guard lets /sync/events through (no 402) while it still refuses a new order over REST', async () => {
+      const s = await seed();
+      await setLicence(s, STATES[name]);
+      expect(await guardSays(s, SyncController, 'ingestEvent')).toBeUndefined();
+      expect((await guardSays(s, OrderController, 'create'))?.getStatus()).toBe(402);
+    });
+
+    it('the payment of an open bill is accepted, recorded and counted, not dead-lettered', async () => {
+      const s = await seed();
+      await setLicence(s, STATES[name]);
+      const event = envelope(s, 'order.payment_recorded.offline', {
+        clientPaymentId: randomUUID(),
+        locationId: s.locationId,
+        methodType: 'cash',
+        amountMinor: 4000,
+      });
+
+      const outcome = await ingest(s, event);
+
+      expect(outcome.status).toBe('accepted');
+      const rows = await paymentRows(s);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ id: event.payload.clientPaymentId, amountMinor: 4000 });
+      const [order] = await db.select().from(schema.orders).where(eq(schema.orders.id, s.orderId));
+      expect(order.paidMinor).toBe(4000);
+      // A redelivery (the gateway retries until it is acked) is a duplicate, not a second payment.
+      expect((await ingest(s, event)).status).toBe('duplicate');
+      expect(await paymentRows(s)).toHaveLength(1);
+    });
+
+    it('the payment does not open other changes: the same blocked tenant is still refused on the REST routes', async () => {
+      const s = await seed();
+      await setLicence(s, STATES[name]);
+      await ingest(
+        s,
+        envelope(s, 'order.payment_recorded.offline', {
+          clientPaymentId: randomUUID(),
+          locationId: s.locationId,
+          methodType: 'cash',
+          amountMinor: 1000,
+        })
+      );
+      for (const [controller, handler] of [
+        [OrderController, 'create'],
+        [OrderController, 'addItem'],
+        [OrderController, 'sendToKitchen'],
+      ] as const) {
+        const refusal = await guardSays(s, controller, handler);
+        expect([handler, refusal?.getStatus()]).toEqual([handler, 402]);
+      }
+    });
+  });
+
+  describe('RECORDED, NOT DECIDED: a new order through /sync/events under a block (owner decision pending)', () => {
+    it('is accepted today, exactly like the payment', async () => {
+      const s = await seed();
+      await setLicence(s, STATES.suspended);
+      const newOrderId = randomUUID();
+      const outcome = await ingest(
+        s,
+        envelope(s, 'order.created.offline', {
+          clientOrderId: newOrderId,
+          locationId: s.locationId,
+          type: 'dine_in',
+          guestCount: 1,
+          currency: 'EUR',
+          businessDate: '2026-12-23',
+        })
+      );
+      expect(outcome.status).toBe('accepted');
+      const created = await db.select().from(schema.orders).where(eq(schema.orders.id, newOrderId));
+      expect(created).toHaveLength(1);
+    });
+  });
+});

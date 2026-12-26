@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   GitCompareArrows,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Package,
@@ -21,6 +22,7 @@ import {
   UtensilsCrossed,
   X,
   BookOpen,
+  CreditCard,
   Users,
   Warehouse,
   type LucideIcon,
@@ -91,6 +93,19 @@ export const navigation: readonly NavItem[] = [
     href: '/settings',
     icon: Settings,
     anyOf: [PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.TENANCY_MODULES_MANAGE],
+  },
+  // /mcp-keys is owner only server-side and carries tenancy.roles.manage; the client has no role name.
+  {
+    name: 'MCP ključevi',
+    href: '/mcp-kljucevi',
+    icon: KeyRound,
+    anyOf: [PERMISSIONS.TENANCY_ROLES_MANAGE],
+  },
+  {
+    name: 'Licenca',
+    href: '/pretplata',
+    icon: CreditCard,
+    anyOf: [PERMISSIONS.TENANCY_MODULES_MANAGE],
   },
 ];
 

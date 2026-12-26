@@ -1,5 +1,7 @@
 export type GuestRequestType = 'call_waiter' | 'request_bill';
-export type GuestRequestStatus = 'open' | 'acknowledged';
+// 'closed' only occurs with CALL_WAITER_V2_ENABLED (migration 0065).
+export type GuestRequestStatus = 'open' | 'acknowledged' | 'closed';
+export type GuestRequestClosedReason = 'done' | 'bill_paid' | 'expired';
 
 export const GUEST_REQUEST_TYPES: readonly GuestRequestType[] = ['call_waiter', 'request_bill'];
 
@@ -14,6 +16,8 @@ export interface GuestRequestView {
   createdAt: Date;
   acknowledgedAt: Date | null;
   acknowledgedBy: string | null;
+  closedAt: Date | null;
+  closedReason: GuestRequestClosedReason | null;
 }
 
 export interface GuestRequestEvent {

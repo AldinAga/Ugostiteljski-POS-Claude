@@ -83,15 +83,18 @@ describe('storno threshold route protection', () => {
     expect(reflector.get(SKIP_AUTH_KEY, proto(FiscalSettingsController, m))).toBeFalsy();
   });
 
-  it.each(['pending', 'acknowledge'])('gateway %s is credential-guarded and throttled', (m) => {
-    const handler = proto(FiscalSettingsGatewayController, m);
-    expect(reflector.get(SKIP_AUTH_KEY, handler)).toBe(true);
-    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([
-      GatewayDeviceAuthGuard,
-      PrincipalThrottleGuard,
-    ]);
-    expect(Reflect.getMetadata(PRINCIPAL_THROTTLE_KEY, handler)).toMatchObject({
-      principal: 'gateway',
-    });
-  });
+  it.each(['pending', 'acknowledge', 'providerMode'])(
+    'gateway %s is credential-guarded and throttled',
+    (m) => {
+      const handler = proto(FiscalSettingsGatewayController, m);
+      expect(reflector.get(SKIP_AUTH_KEY, handler)).toBe(true);
+      expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([
+        GatewayDeviceAuthGuard,
+        PrincipalThrottleGuard,
+      ]);
+      expect(Reflect.getMetadata(PRINCIPAL_THROTTLE_KEY, handler)).toMatchObject({
+        principal: 'gateway',
+      });
+    }
+  );
 });

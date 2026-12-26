@@ -7,7 +7,12 @@ import { AuthTokenService } from '../auth/auth-token.service';
  * the order redeemTableToken issues its selects (table row, existing guest employee,
  * tenant row). The guest employee already exists, so no insert path is touched.
  */
-function serviceWithTenant(tenant: Record<string, unknown> | undefined) {
+const VALID_LICENCE = { state: 'VALID', lapsedReadable: false };
+
+function serviceWithTenant(
+  tenant: Record<string, unknown> | undefined,
+  licence: Record<string, unknown> = VALID_LICENCE
+) {
   const results: unknown[][] = [
     [
       {
@@ -37,8 +42,39 @@ function serviceWithTenant(tenant: Record<string, unknown> | undefined) {
   const tokens = {
     issueAccessToken: jest.fn().mockReturnValue({ token: 'jwt', expiresIn: 10800 }),
   } as unknown as AuthTokenService;
-  return new GuestService(db as any, qr, tokens);
+  const licenceState = { getForTenant: jest.fn().mockResolvedValue(licence) } as any;
+  return new GuestService(db as any, qr, tokens, licenceState);
 }
+
+describe('GuestService.redeemTableToken licence', () => {
+  const tenant = { name: 'Pravi', branding: {}, isDemo: false };
+
+  it.each([
+    ['suspended', { state: 'EXPIRED', reason: 'suspended', lapsedReadable: false }],
+    ['cancelled', { state: 'EXPIRED', reason: 'cancelled', lapsedReadable: false }],
+    ['none', { state: 'NONE', lapsedReadable: false }],
+  ])('a %s licence issues no session: 402 without a reason', async (_n, licence) => {
+    const service = serviceWithTenant(tenant, licence);
+    await expect(service.redeemTableToken('valid-token')).rejects.toMatchObject({
+      status: 402,
+      response: { code: 'licence_blocked' },
+    });
+    await service.redeemTableToken('valid-token').catch((e) => {
+      expect(e.getResponse()).not.toHaveProperty('reason');
+    });
+  });
+
+  it('a genuine expiry still issues the session (the guest reads the menu)', async () => {
+    const service = serviceWithTenant(tenant, {
+      state: 'EXPIRED',
+      reason: 'expired',
+      lapsedReadable: true,
+    });
+    await expect(service.redeemTableToken('valid-token')).resolves.toMatchObject({
+      accessToken: 'jwt',
+    });
+  });
+});
 
 describe('GuestService.redeemTableToken isDemo', () => {
   it('includes isDemo from the tenant row in the guest session', async () => {

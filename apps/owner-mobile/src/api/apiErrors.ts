@@ -1,7 +1,15 @@
 import { isOfflineError } from '../utils/freshness';
+import { licenceLockCode } from '../licence/licenceLock';
 
 export type ApiErrorKind =
-  'not_entitled' | 'forbidden' | 'unauthorized' | 'rate_limited' | 'offline' | 'server' | 'unknown';
+  | 'licence_locked'
+  | 'not_entitled'
+  | 'forbidden'
+  | 'unauthorized'
+  | 'rate_limited'
+  | 'offline'
+  | 'server'
+  | 'unknown';
 
 /**
  * ModuleGuard's three 403 texts (apps/cloud-api/src/common/guards/module.guard.ts).
@@ -24,6 +32,8 @@ export function classifyApiError(err: unknown): ApiErrorKind {
   const status = e.response?.status;
   if (status === undefined) return e.isAxiosError && isOfflineError(err) ? 'offline' : 'unknown';
   if (status === 401) return 'unauthorized';
+  // Before the 403 branch: a licence refusal is not a permission problem and not a plan limit.
+  if (licenceLockCode(err)) return 'licence_locked';
   if (status === 403) {
     const msg = e.response?.data?.message;
     return typeof msg === 'string' && NOT_ENTITLED.some((re) => re.test(msg))

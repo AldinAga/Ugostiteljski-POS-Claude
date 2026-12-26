@@ -86,12 +86,28 @@ export function formatClockShort(timestamp: number): string {
   return formatClock(timestamp).slice(0, 5);
 }
 
+/**
+ * "14:20" za danas, "20.12. 14:20" za raniji dan, da "Podaci od 14:20" ne
+ * zavara kad su podaci stari dane. Sat uređaja pomeren unazad (now manji od
+ * timestamp-a) računa se kao "danas": starost se ne prikazuje negativna.
+ */
+export function formatStamp(timestamp: number, now: number): string {
+  const at = new Date(timestamp);
+  const cur = new Date(Math.max(now, timestamp));
+  if (Number.isNaN(at.getTime())) return formatClockShort(timestamp);
+  if (at.toDateString() === cur.toDateString()) return formatClockShort(timestamp);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(at.getDate())}.${p(at.getMonth() + 1)}. ${formatClockShort(timestamp)}`;
+}
+
 export interface DescribeFreshnessOptions {
   /** Epoch-ms of the last SUCCESSFUL fetch, or null if nothing loaded yet. */
   lastUpdatedAt: number | null;
   now: number;
   /** True when the most recent attempt failed for transport reasons. */
   offline: boolean;
+  /** A licence lock (not connectivity) is why nothing fresh arrived. */
+  licenceLocked?: boolean;
   staleAfterMs?: number;
 }
 
@@ -104,15 +120,22 @@ export function describeFreshness({
   lastUpdatedAt,
   now,
   offline,
+  licenceLocked = false,
   staleAfterMs = DEFAULT_STALE_AFTER_MS,
 }: DescribeFreshnessOptions): Freshness {
+  // A 402 is an answer from the server, so runResource reports offline=false for it; the lock must
+  // not depend on the connectivity flag.
+  if (licenceLocked && lastUpdatedAt === null) {
+    return { state: 'offline', label: 'LICENCA ZAKLJUČANA', detail: 'Nema keširanih podataka' };
+  }
+
   if (offline) {
     if (lastUpdatedAt === null) {
       return { state: 'offline', label: 'OFFLINE PODACI', detail: 'Nema keširanih podataka' };
     }
     return {
       state: 'offline',
-      label: `Podaci od ${formatClockShort(lastUpdatedAt)}`,
+      label: `Podaci od ${formatStamp(lastUpdatedAt, now)}`,
       detail: 'Prikazani su poslednji učitani podaci, do sledećeg uspešnog osvežavanja.',
     };
   }
@@ -121,11 +144,12 @@ export function describeFreshness({
     return { state: 'delayed', label: 'Nema podataka', detail: 'Još nije sinhronizovano' };
   }
 
-  if (now - lastUpdatedAt > staleAfterMs) {
+  // Negated so a NaN timestamp is "delayed", never "live".
+  if (!(now - lastUpdatedAt <= staleAfterMs)) {
     return {
       state: 'delayed',
       label: 'Podaci kasne',
-      detail: `Poslednja sinhronizacija: ${formatClock(lastUpdatedAt)}`,
+      detail: `Poslednja sinhronizacija: ${formatStamp(lastUpdatedAt, now)}`,
     };
   }
 

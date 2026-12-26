@@ -1,4 +1,5 @@
 'use client';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 
 import {
   FormEvent,
@@ -34,9 +35,9 @@ const CANVAS_W = 1000;
 const CANVAS_H = 620;
 
 const inputClass =
-  'min-h-[40px] rounded-lg border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-slate-600 dark:bg-slate-900 dark:text-white';
+  'min-h-11 rounded-lg border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 const primaryButtonClass =
-  'min-h-[40px] rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-50';
+  'min-h-11 rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-50';
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -77,7 +78,7 @@ export default function TablesLayoutPage() {
         description={
           canManage
             ? 'Prevucite sto da promenite njegovu poziciju na planu prostorije.'
-            : 'Pregled rasporeda. Za izmenu je potrebno ovlaštenje settings.manage.'
+            : 'Pregled rasporeda. Za izmenu je potrebno ovlašćenje settings.manage.'
         }
       />
 
@@ -91,7 +92,15 @@ export default function TablesLayoutPage() {
           className={inputClass}
           aria-label="Lokacija"
         >
-          {locations.length === 0 && <option value="">Nema lokacija</option>}
+          {locations.length === 0 && (
+            <option value="">
+              {locationsQuery.isLoading
+                ? 'Učitavanje…'
+                : locationsQuery.isError
+                  ? 'Lokacije nisu učitane'
+                  : 'Nema lokacija'}
+            </option>
+          )}
           {locations.map((loc) => (
             <option key={loc.id} value={loc.id}>
               {loc.name}
@@ -106,7 +115,8 @@ export default function TablesLayoutPage() {
                 key={area.id}
                 type="button"
                 onClick={() => setAreaId(area.id)}
-                className={`min-h-[40px] rounded-lg px-3 py-2 text-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
+                aria-pressed={activeAreaId === area.id}
+                className={`min-h-11 rounded-lg px-3 py-2 text-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
                   activeAreaId === area.id
                     ? 'bg-primary-500 text-on-primary shadow-sm'
                     : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -119,23 +129,34 @@ export default function TablesLayoutPage() {
         )}
       </div>
 
+      {(locationsQuery.isError || areasQuery.isError) && (
+        <QueryErrorNotice error={locationsQuery.error ?? areasQuery.error}>
+          <p role="alert" className="py-8 text-center text-red-700 dark:text-red-400">
+            {locationsQuery.isError
+              ? 'Nije moguće učitati lokacije.'
+              : 'Nije moguće učitati prostorije.'}
+          </p>
+        </QueryErrorNotice>
+      )}
       {tablesQuery.isLoading && (
         <p role="status" className="py-8 text-center text-gray-500 dark:text-gray-400">
           Učitavanje…
         </p>
       )}
       {tablesQuery.isError && (
-        <p role="alert" className="py-8 text-center text-red-700 dark:text-red-400">
-          Nije moguće učitati stolove.
-        </p>
+        <QueryErrorNotice error={tablesQuery.error}>
+          <p role="alert" className="py-8 text-center text-red-700 dark:text-red-400">
+            Nije moguće učitati stolove.
+          </p>
+        </QueryErrorNotice>
       )}
 
       {activeAreaId && !tablesQuery.isLoading && !tablesQuery.isError && (
         <FloorPlanEditor areaId={activeAreaId} tables={tables} canManage={canManage} />
       )}
 
-      {!activeAreaId && !areasQuery.isLoading && (
-        <p className="py-8 text-center text-gray-500 dark:text-gray-400">
+      {!activeAreaId && !areasQuery.isLoading && !areasQuery.isError && !locationsQuery.isError && (
+        <p role="status" className="py-8 text-center text-gray-600 dark:text-gray-400">
           {activeLocationId ? 'Ova lokacija nema prostorija.' : 'Odaberite lokaciju.'}
         </p>
       )}
@@ -284,7 +305,10 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
         }}
       >
         {visibleTables.length === 0 && (
-          <p className="absolute inset-0 flex items-center justify-center text-sm text-gray-600 dark:text-gray-400">
+          <p
+            role="status"
+            className="absolute inset-0 flex items-center justify-center text-sm text-gray-600 dark:text-gray-400"
+          >
             Nema stolova u ovoj prostoriji.
           </p>
         )}
@@ -301,7 +325,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
               onPointerMove={handlePointerMove}
               onPointerUp={(e) => handlePointerUp(table, e)}
               onKeyDown={(e) => handleKeyDown(table, e)}
-              aria-label={`${tableLabel(table)}, ${table.capacity} mesta, pozicija ${pos.x}, ${pos.y}${
+              aria-label={`${tableLabel(table)}, ${table.capacity} mesta, ${STATUS_LABEL[table.status]}, pozicija ${pos.x}, ${pos.y}${
                 canManage ? '. Strelicama pomerite sto, Enter za uređivanje.' : ''
               }`}
               className={`group absolute flex -translate-x-1/2 -translate-y-1/2 flex-col focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 items-center justify-center border-2 bg-gradient-to-br from-white to-slate-200 text-center transition-shadow dark:from-slate-500 dark:to-slate-700 ${SHAPE_CLASS[shape]} ${
@@ -383,6 +407,15 @@ const STATUS_RING: Record<VenueTable['status'], string> = {
   closed: 'border-gray-400 border-dashed',
 };
 
+const STATUS_LABEL: Record<VenueTable['status'], string> = {
+  available: 'slobodan',
+  occupied: 'zauzet',
+  reserved: 'rezervisan',
+  cleaning: 'čišćenje',
+  maintenance: 'održavanje',
+  closed: 'zatvoren',
+};
+
 const STATUS_LEGEND: { status: VenueTable['status']; label: string }[] = [
   { status: 'available', label: 'Slobodan' },
   { status: 'occupied', label: 'Zauzet' },
@@ -435,17 +468,20 @@ function TableFormModal({
 }: TableFormModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [numberInvalid, setNumberInvalid] = useState(false);
   const [shape, setShape] = useState<TableShape>(table?.settings?.shape ?? 'round');
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setNumberInvalid(false);
     const form = new FormData(event.currentTarget);
     const number = Number(form.get('number'));
     const name = String(form.get('name') ?? '').trim();
     const capacity = Number(form.get('capacity'));
 
     if (!Number.isInteger(number) || number < 1) {
+      setNumberInvalid(true);
       setError('Broj stola mora biti pozitivan ceo broj.');
       return;
     }
@@ -475,7 +511,7 @@ function TableFormModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     } finally {
       setSaving(false);
     }
@@ -496,14 +532,14 @@ function TableFormModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="table-form-title"
     >
       <form
         onSubmit={onSubmit}
-        className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-800"
+        className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-800"
       >
         <h2
           id="table-form-title"
@@ -523,6 +559,8 @@ function TableFormModal({
               type="number"
               min={1}
               required
+              aria-invalid={numberInvalid || undefined}
+              aria-describedby={numberInvalid ? 'table-form-error' : undefined}
               defaultValue={table?.number}
               className={inputClass}
             />
@@ -579,7 +617,11 @@ function TableFormModal({
         </div>
 
         {error && (
-          <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">
+          <p
+            id="table-form-error"
+            role="alert"
+            className="mt-3 text-sm text-red-700 dark:text-red-400"
+          >
             {error}
           </p>
         )}
@@ -590,7 +632,7 @@ function TableFormModal({
               type="button"
               onClick={handleDeactivate}
               disabled={saving}
-              className="min-h-[40px] rounded px-2 text-sm text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:opacity-50 dark:text-red-400"
+              className="min-h-11 rounded px-2 text-sm text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:opacity-50 dark:text-red-400"
             >
               Deaktiviraj
             </button>
@@ -602,7 +644,7 @@ function TableFormModal({
               type="button"
               onClick={onClose}
               disabled={saving}
-              className="min-h-[40px] rounded-lg border px-4 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
+              className="min-h-11 rounded-lg border px-4 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
             >
               Otkaži
             </button>

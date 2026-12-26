@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AxiosError, AxiosHeaders } from 'axios';
 
 vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
@@ -31,11 +31,55 @@ const row = (over: Record<string, unknown>) => ({
 });
 
 describe('guest request store', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   beforeEach(() => {
     setLang('sr');
     useGuestRequestStore.getState().reset();
     post.mockReset();
     get.mockReset();
+  });
+
+  it.each([
+    ['call_waiter', 'sr', 'Poziv konobara trenutno nije dostupan. Obratite se osoblju.'],
+    ['call_waiter', 'en', 'Calling the waiter is not available right now. Please ask the staff.'],
+    [
+      'call_waiter',
+      'de',
+      'Den Kellner zu rufen ist derzeit nicht möglich. Bitte wenden Sie sich an das Personal.',
+    ],
+    ['request_bill', 'sr', 'Traženje računa trenutno nije dostupno. Obratite se osoblju.'],
+    ['request_bill', 'en', 'Requesting the bill is not available right now. Please ask the staff.'],
+    [
+      'request_bill',
+      'de',
+      'Die Rechnung anzufordern ist derzeit nicht möglich. Bitte wenden Sie sich an das Personal.',
+    ],
+  ] as const)('a locked licence (402) on %s says so, in %s', async (type, lang, text) => {
+    setLang(lang);
+    post.mockRejectedValue(
+      new AxiosError('x', 'ERR', undefined, undefined, {
+        status: 402,
+        statusText: '',
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+        data: { code: 'licence_blocked', reason: 'suspended' },
+      })
+    );
+    await useGuestRequestStore.getState().send(type);
+    const s = useGuestRequestStore.getState();
+    expect(s.errorKeys[type]).toBe(
+      type === 'call_waiter' ? 'unavailable.callWaiter' : 'unavailable.requestBill'
+    );
+    expect(s.errors[type]).toBe(text);
+    // A bill request must never claim the waiter call is unavailable, and vice versa.
+    expect(s.errors[type]).not.toMatch(
+      type === 'request_bill' ? /konobar|waiter|Kellner/i : /račun|bill|Rechnung/i
+    );
+    expect(s.latest[type]).toBeUndefined();
+    expect(JSON.stringify(s.errors)).not.toMatch(/licen|subscription|pretplat/i);
   });
 
   it('idle -> open after a successful tap, with the per-type labels', async () => {
@@ -101,5 +145,69 @@ describe('guest request store', () => {
     get.mockRejectedValueOnce(httpError(502));
     await useGuestRequestStore.getState().refresh();
     expect(phaseOf(useGuestRequestStore.getState(), 'call_waiter')).toBe('open');
+  });
+
+  it('closed row: buttons are idle again and the guest sees the closed message once', async () => {
+    post.mockResolvedValue(row({}));
+    await useGuestRequestStore.getState().send('call_waiter');
+    get.mockResolvedValue([
+      row({ status: 'closed', closedAt: '2026-09-26T10:08:00Z', closedReason: 'done' }),
+    ]);
+    await useGuestRequestStore.getState().refresh();
+    const s = useGuestRequestStore.getState();
+    expect(phaseOf(s, 'call_waiter')).toBe('idle');
+    expect(hasOpenRequest(s)).toBe(false);
+    expect(s.errors.call_waiter).toBe('Zahtev je zatvoren');
+    expect(s.errors.request_bill).toBeUndefined();
+  });
+
+  it('a closed row seen on first load shows buttons but no closed message', async () => {
+    get.mockResolvedValue([row({ status: 'closed', closedReason: 'expired' })]);
+    await useGuestRequestStore.getState().refresh();
+    const s = useGuestRequestStore.getState();
+    expect(phaseOf(s, 'call_waiter')).toBe('idle');
+    expect(s.errors.call_waiter).toBeUndefined();
+  });
+
+  it('429 sets a cooldown from retryAfterSeconds and never becomes open', async () => {
+    const err = httpError(429);
+    (err.response as { data: unknown }).data = { statusCode: 429, retryAfterSeconds: 42 };
+    post.mockRejectedValueOnce(err);
+    const before = Date.now();
+    await useGuestRequestStore.getState().send('call_waiter');
+    const s = useGuestRequestStore.getState();
+    expect(phaseOf(s, 'call_waiter')).toBe('idle');
+    expect(s.latest.call_waiter).toBeUndefined();
+    expect(s.errors.call_waiter).toBeUndefined();
+    expect(s.cooldownUntil.call_waiter).toBeGreaterThanOrEqual(before + 42_000);
+    expect(s.cooldownUntil.call_waiter).toBeLessThan(before + 43_000);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('429 without a usable retryAfterSeconds falls back to 60 s', async () => {
+    post.mockRejectedValueOnce(httpError(429));
+    const before = Date.now();
+    await useGuestRequestStore.getState().send('call_waiter');
+    expect(useGuestRequestStore.getState().cooldownUntil.call_waiter).toBeGreaterThanOrEqual(
+      before + 60_000
+    );
+  });
+
+  it('offline (navigator.onLine false) shows the offline message, not the server one', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    post.mockRejectedValueOnce(httpError(503));
+    await useGuestRequestStore.getState().send('call_waiter');
+    expect(useGuestRequestStore.getState().errors.call_waiter).toBe(
+      'Nema veze sa internetom, konobar nije pozvan'
+    );
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('a dropped network (no response) shows the offline message even when onLine is true', async () => {
+    post.mockRejectedValueOnce(new AxiosError('Network Error', 'ERR_NETWORK'));
+    await useGuestRequestStore.getState().send('call_waiter');
+    const s = useGuestRequestStore.getState();
+    expect(s.errors.call_waiter).toBe('Nema veze sa internetom, konobar nije pozvan');
+    expect(phaseOf(s, 'call_waiter')).toBe('idle');
   });
 });

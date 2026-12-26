@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { Client } from 'pg';
 import { writeDemoLicence } from '../../src/modules/demo-tenant/demo-licence';
 import { DemoTenantService } from '../../src/modules/demo-tenant/demo-tenant.service';
@@ -26,7 +26,7 @@ describe('DemoTenantService concurrent reset (Postgres, real server)', () => {
     await closePostgresTestDb();
   });
 
-  it('both resets succeed serially and leave exactly one scenario', async () => {
+  it('two concurrent resets serialize and leave exactly one scenario', async () => {
     const service = new DemoTenantService(db as any);
     const demo = await createTenantShell(db, 'race', true);
     const scenario = buildDemoScenario(new Date(), 3);
@@ -42,8 +42,20 @@ describe('DemoTenantService concurrent reset (Postgres, real server)', () => {
       service.reset(demo.tenantId, { rngSeed: 3 }),
       service.reset(demo.tenantId, { rngSeed: 3 }),
     ]);
-    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    // The loser waits for the row lock, but only for the service's 3 s lock_timeout; after that it
+    // answers "busy" (503) by design. On a slow CI runner the winner's transaction (delete, write
+    // the whole scenario, licence) can outlast that, so the loser being busy is a valid outcome.
+    // What must never happen: any other failure, no winner, or a second scenario next to the first.
+    expect(results.filter((r) => r.status === 'fulfilled').length).toBeGreaterThanOrEqual(1);
+    for (const r of results) {
+      if (r.status === 'rejected') expect(r.reason).toBeInstanceOf(ServiceUnavailableException);
+    }
     expect(await countTenantRows(db, demo.tenantId)).toEqual(single);
+    // A busy loser is simply retried once the winner has committed, and then succeeds.
+    if (results.some((r) => r.status === 'rejected')) {
+      await service.reset(demo.tenantId, { rngSeed: 3 });
+      expect(await countTenantRows(db, demo.tenantId)).toEqual(single);
+    }
   });
 
   /**

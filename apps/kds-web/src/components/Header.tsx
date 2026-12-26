@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthProvider';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { clearBoardCaches } from '@/utils/clearBoardCaches';
 import { clearDeviceCredential } from '@/utils/deviceCredential';
 import { appPath, servedByGateway } from '@/utils/gatewayMode';
 import { useRestaurantBrand } from '@/hooks/useRestaurantBrand';
@@ -18,6 +19,17 @@ export function Header() {
   const navigate = useNavigate();
   const stationName = useKDSStore((s) => s.stationName);
   const isConnected = useKDSStore((s) => s.isConnected);
+  const boardSource = useKDSStore((s) => s.boardSource);
+  const boardLastSyncedAt = useKDSStore((s) => s.boardLastSyncedAt);
+  const cachedAt = useKDSStore((s) => s.cachedAt);
+  // A local mirror or a saved snapshot is never live, whatever the socket says.
+  const notLive = boardSource === 'local' || cachedAt !== null;
+  const since = boardSource === 'local' ? boardLastSyncedAt : cachedAt;
+  const sinceDate = since ? new Date(since) : null;
+  const sinceLabel =
+    sinceDate && !Number.isNaN(sinceDate.getTime())
+      ? ' od ' + sinceDate.toLocaleTimeString('hr-HR', { hour: '2-digit', minute: '2-digit' })
+      : '';
   const gateway = servedByGateway();
   const brand = useRestaurantBrand();
   const [pending, setPending] = useState<GuardedAction | null>(null);
@@ -39,6 +51,7 @@ export function Header() {
     // Unlink: this screen forgets who it is. A full navigation, so nothing built on the old
     // credential (the board, the socket) survives.
     clearDeviceCredential();
+    clearBoardCaches();
     useSettingsStore.getState().set({ kitchenStationId: null, locationId: '' });
     window.location.assign(appPath('/login'));
   };
@@ -60,14 +73,16 @@ export function Header() {
           </Link>
           {brand && <span className={styles.restaurantName}>{brand.name}</span>}
           <span className={styles.stationName}>
-            {stationName ? stationName : 'Kitchen Display'}
+            {stationName ? stationName : 'Kuhinjski ekran'}
           </span>
           <DemoChip />
         </div>
 
         <div className={styles.center}>
-          <span className={`${styles.conn} ${isConnected ? styles.connOn : styles.connOff}`}>
-            {isConnected ? 'Uživo' : 'Oflajn'}
+          <span
+            className={`${styles.conn} ${isConnected && !notLive ? styles.connOn : styles.connOff}`}
+          >
+            {notLive ? `Nije uživo${sinceLabel}` : isConnected ? 'Uživo' : 'Oflajn'}
           </span>
         </div>
 

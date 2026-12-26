@@ -16,6 +16,7 @@ import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
 import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import {
   GuestRequestThrottleGuard,
@@ -83,6 +84,7 @@ export class GuestOrderStatusController {
   constructor(private readonly service: GuestOrderStatusService) {}
 
   @Get(':id/status')
+  @AllowLapsedLicence()
   @RequirePermission('orders.create')
   // guest-web polls every 10s (~6/min) while the order is unfinished.
   @GuestThrottle(30, 60_000)

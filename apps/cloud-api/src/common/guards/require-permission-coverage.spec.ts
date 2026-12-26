@@ -52,6 +52,10 @@ export const ALLOWLIST: Record<string, string> = {
     "session; the location is read from the employee's row, never from the client), read by the " +
     'migration banner on cashier and kitchen screens whose roles do not hold settings.manage; ' +
     'it carries no secret and no write',
+  'GET /licence/status':
+    "the caller's OWN restaurant licence state, limits and usage, read by the till, the kitchen " +
+    'screen and the owner app whatever the role to show the expiry banner; the tenant comes ' +
+    'from the session, nothing is written, and it must keep answering when the licence has lapsed',
   'POST /auth/ws-ticket':
     'only authenticates a /ws/kds socket for kds-web and pos-web, which need different keys; ' +
     'KdsGateway checks kds.orders.view / orders.read on every subscription frame ' +

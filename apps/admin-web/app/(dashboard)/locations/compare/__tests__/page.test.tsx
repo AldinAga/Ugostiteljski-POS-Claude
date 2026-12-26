@@ -44,4 +44,10 @@ describe('locations compare table', () => {
     ).toBe('descending');
     expect(revenue.getAttribute('aria-sort')).toBe('none');
   });
+
+  it('shows money in dinars ("din."), not RSD', () => {
+    render(<LocationsComparePage />);
+    expect(screen.getByText('300,00 din.')).toBeTruthy();
+    expect(screen.queryByText(/RSD/)).toBeNull();
+  });
 });

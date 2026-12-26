@@ -263,6 +263,7 @@ describe('Devices — e2e (real app + in-memory store)', () => {
   it('POST /:id/heartbeat — accepted with the real credential, rejected with a wrong one', async () => {
     const genRes = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
       tenantId: TENANT,
+      locationId: LOCATION,
       deviceType: 'site_gateway',
     });
     const redeemRes = await httpCall(app, 'POST', `${BASE}/pairing-codes/redeem`, {
@@ -379,6 +380,35 @@ describe('Devices — e2e (real app + in-memory store)', () => {
       deviceType: 'backoffice_terminal',
     });
     expect(res.status).toBe(400);
+  });
+
+  it.each([{}, { locationId: null }, { locationId: '' }])(
+    'POST /pairing-codes — site_gateway without a usable location (%j) is a 400 and stores nothing',
+    async (extra) => {
+      const before = store._table(schema.devicePairingCodes).length;
+      const res = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
+        tenantId: TENANT,
+        deviceType: 'site_gateway',
+        ...extra,
+      });
+      expect(res.status).toBe(400);
+      expect(store._table(schema.devicePairingCodes)).toHaveLength(before);
+    }
+  );
+
+  it('POST /pairing-codes — site_gateway with the tenant location is issued, and rejected for another tenant location', async () => {
+    const ok = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
+      tenantId: TENANT,
+      locationId: LOCATION,
+      deviceType: 'site_gateway',
+    });
+    expect(ok.status).toBe(201);
+    const foreign = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
+      tenantId: TENANT,
+      locationId: '99999999-9999-4999-8999-999999999999',
+      deviceType: 'site_gateway',
+    });
+    expect(foreign.status).toBe(400);
   });
 
   it('POST /:id/revoke — revokes an active device and is idempotent', async () => {

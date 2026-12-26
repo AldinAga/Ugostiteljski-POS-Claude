@@ -1,7 +1,23 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { licenceRefusal } from '../licence/licence-refusal';
+import type { RequestLicence } from '../licence/licence-state.service';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
+import { AllowBlockedLicence } from '../../common/guards/blocked-licence.decorator';
 import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { OrderService } from './order.service';
@@ -12,6 +28,7 @@ import {
   ChangeOrderStatusDto,
   CloseOrderDto,
   CreateOrderDto,
+  ForceCloseOrderDto,
   ListOrdersDto,
   SendToKitchenDto,
   SetTipDto,
@@ -49,6 +66,8 @@ export class OrderController {
   }
 
   @Get()
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Listaj narudžbe za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista narudžbi' })
@@ -64,6 +83,8 @@ export class OrderController {
   // unchanged. Mark it only together with a table-scoped check if guest-web ever
   // needs it (guest-allowed-routes.spec.ts will demand the marker).
   @Get(':id')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Detalj narudžbe sa stavkama' })
   @ApiResponse({ status: 200, description: 'Detalj narudžbe' })
@@ -73,6 +94,21 @@ export class OrderController {
   })
   async findById(@Param('id') id: string, @Req() request: any) {
     return this.orderService.findById(id, request.tenantId);
+  }
+
+  // Split by items: what each line is worth, what is paid on it and what is left. Same
+  // permission as reading the bill itself; staff only (a guest token is refused like :id above).
+  @Get(':id/item-balances')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
+  @RequirePermission('orders.read')
+  @ApiOperation({ summary: 'Stanje plaćanja po stavkama računa (podela po stavkama)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Niz { orderItemId, lineTotalMinor, allocatedMinor, remainingMinor }',
+  })
+  async itemBalances(@Param('id', ParseUUIDPipe) id: string, @Req() request: any) {
+    return this.orderService.getItemBalances(id, request.tenantId);
   }
 
   @Post(':id/items')
@@ -128,6 +164,7 @@ export class OrderController {
   }
 
   @Patch(':id/status')
+  @AllowLapsedLicence()
   @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Promeni status narudžbe' })
   @ApiResponse({ status: 200, description: 'Status narudžbe je promenjen' })
@@ -136,12 +173,50 @@ export class OrderController {
     @Body() body: ChangeOrderStatusDto,
     @Req() request: any
   ) {
+    // orders.send (waiter, QR guest role) must not open the protected endings: cancelling needs
+    // orders.cancel_order (POST :id/cancel) and a storno has its own flow with a refund. Refused
+    // here, not rerouted, so this route cannot be a way around either.
+    if (body.status === 'cancelled' || body.status === 'voided') {
+      throw new ForbiddenException(
+        'Otkazivanje i storno ne idu preko ove rute — koristite POST /orders/:id/cancel odnosno storno tok'
+      );
+    }
+    // After a genuine licence expiry this route (the only status route marked
+    // @AllowLapsedLicence) only FINISHES an order that is already in the kitchen: the target must
+    // be a finishing status here, and the service checks the order's current status in the same
+    // transaction. Sending something new to the kitchen stays locked (402).
+    // NONE reaches here only as the parent's cancelled 'none' on the till set: also a lock.
+    const lapsed = request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE';
+    if (lapsed && !OrderController.LAPSED_FINISH_TARGETS.has(body.status)) {
+      throw OrderController.lapsedRefusal(request.licence);
+    }
     return this.orderService.changeStatus(id, body.status, {
+      lapsedFinish: lapsed,
+      licence: request.licence,
       tenantId: request.tenantId,
-      employeeId: body.employeeId,
+      // The authenticated employee, never body.employeeId: that is the caller's claim and an
+      // unknown id would fail the history FK as a 500.
+      employeeId: OrderController.principal(request),
       note: body.note,
       expectedRevision: body.expectedRevision,
     });
+  }
+
+  private static readonly LAPSED_FINISH_TARGETS = new Set([
+    'in_progress',
+    'ready',
+    'served',
+    'closed',
+  ]);
+
+  /** Same body LicenceGuard answers with for a genuine expiry (one factory: licence-refusal.ts). */
+  static lapsedRefusal(licence?: Pick<RequestLicence, 'state' | 'reason'>) {
+    return licenceRefusal(licence ?? { state: 'EXPIRED', reason: 'expired' });
+  }
+
+  private static principal(request: any): string | undefined {
+    // Same resolution PermissionGuard uses for the principal.
+    return request.employeeId ?? request.employee?.id;
   }
 
   // Ruling: taking back a line not yet sent needs only orders.add_item (whoever may add it may
@@ -187,10 +262,21 @@ export class OrderController {
     @Body() body: UpdateItemQuantityDto,
     @Req() request: any
   ) {
+    // Same ruling as voidItem: raising the quantity or editing a line not yet sent needs only
+    // orders.add_item (the guard); LOWERING one already sent is a partial void and needs
+    // orders.cancel_sent_item plus a reason. Resolved here for the AUTHENTICATED employee,
+    // enforced by OrderService inside the write.
+    const principalId = OrderController.principal(request);
+    const allowReduceSent = principalId
+      ? await this.rbacService.canAccess(request.tenantId, principalId, 'orders.cancel_sent_item')
+      : false;
     return this.orderService.updateItemQuantity(id, itemId, body.quantity, {
       tenantId: request.tenantId,
-      employeeId: body.employeeId,
+      // The principal, never body.employeeId (the caller's claim; an unknown id fails the FK).
+      employeeId: principalId,
       expectedRevision: body.expectedRevision,
+      reason: body.reason,
+      allowReduceSent,
     });
   }
 
@@ -201,21 +287,44 @@ export class OrderController {
   async cancel(@Param('id') id: string, @Body() body: CancelOrderDto, @Req() request: any) {
     return this.orderService.cancelOrder(id, {
       tenantId: request.tenantId,
-      employeeId: body.employeeId,
+      employeeId: OrderController.principal(request),
       reason: body.reason,
       expectedRevision: body.expectedRevision,
     });
   }
 
   @Post(':id/close')
+  @AllowLapsedLicence()
+  @AllowBlockedLicence()
   @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Zatvori narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je zatvorena' })
   async close(@Param('id') id: string, @Body() body: CloseOrderDto, @Req() request: any) {
+    // After a genuine expiry an existing bill is still closed (by being paid in full); the service
+    // refuses a bill that was never sent, and closing without full payment is never possible there.
     return this.orderService.closeOrder(id, {
       tenantId: request.tenantId,
-      employeeId: body.employeeId,
+      employeeId: OrderController.principal(request),
       expectedRevision: body.expectedRevision,
+      lapsedFinish: request.licence?.state === 'EXPIRED' || request.licence?.state === 'NONE',
+      licence: request.licence,
+    });
+  }
+
+  // Manager override for a bill nobody paid. Its own route so the guard asks for
+  // orders.force_close ALONE: a manager role need not hold orders.send, and a waiter's
+  // orders.send opens nothing here. Reason is mandatory; the service records it with the actor.
+  @Post(':id/force-close')
+  @HttpCode(200)
+  @RequirePermission('orders.force_close')
+  @ApiOperation({ summary: 'Prinudno zatvori neplaćenu narudžbu (menadžer, uz razlog)' })
+  @ApiResponse({ status: 200, description: 'Narudžba je zatvorena, razlog je upisan' })
+  async forceClose(@Param('id') id: string, @Body() body: ForceCloseOrderDto, @Req() request: any) {
+    return this.orderService.closeOrder(id, {
+      tenantId: request.tenantId,
+      employeeId: OrderController.principal(request),
+      expectedRevision: body.expectedRevision,
+      forceClose: { reason: body.reason },
     });
   }
 

@@ -87,6 +87,19 @@ describe('ErrorFilter', () => {
     );
   });
 
+  it('forwards `reason` only when it is a documented licence reason', () => {
+    for (const reason of ['expired', 'suspended', 'revoked', 'cancelled', 'unknown']) {
+      const { host, json } = makeHost();
+      filter.catch(new HttpException({ code: 'licence_blocked', reason }, 402), host);
+      expect(json).toHaveBeenCalledWith(expect.objectContaining({ reason }));
+    }
+    for (const reason of ['interna-poruka', '', 42, null, { a: 1 }]) {
+      const { host, json } = makeHost();
+      filter.catch(new HttpException({ code: 'licence_blocked', reason }, 402), host);
+      expect(json.mock.calls[0][0]).not.toHaveProperty('reason');
+    }
+  });
+
   it('reduces `tenants` to {id, name} strings: extra fields and malformed entries are dropped', () => {
     const { host, json } = makeHost();
 

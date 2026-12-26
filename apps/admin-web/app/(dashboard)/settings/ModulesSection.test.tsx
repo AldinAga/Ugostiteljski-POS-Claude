@@ -102,6 +102,12 @@ describe('ModuleTogglesSection', () => {
     });
   });
 
+  it('loading state is announced as status', () => {
+    modulesQuery.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+    render(<ModuleTogglesSection copy={copy} />);
+    expect(screen.getByRole('status').textContent).toContain('Učitavanje modula');
+  });
+
   it('opens history with entries', () => {
     auditQuery.mockReturnValue({
       isLoading: false,

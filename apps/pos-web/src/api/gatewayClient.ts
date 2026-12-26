@@ -5,6 +5,7 @@ import axios, {
   InternalAxiosRequestConfig,
 } from 'axios';
 import { config as appConfig } from '@/utils/config';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 import { readDeviceCredential } from '@/utils/deviceCredential';
 import { readEmployeeAssertion } from '@/utils/employeeAssertion';
 import { readApprovalAssertion } from '@/utils/approvalAssertion';
@@ -114,6 +115,15 @@ export function isDeviceUnauthorized(error: AxiosError): boolean {
   return error.response?.status === 401 && !isPairingRequest(error.config?.url);
 }
 
+/** What the response interceptor does with a failed gateway call. */
+export function handleGatewayError(error: AxiosError): void {
+  // The gateway's hard lock (423) and a licence 402 it relays both lock the till's writes.
+  useLicenceLockStore.getState().report(error);
+  if (isDeviceUnauthorized(error)) {
+    handleGatewayUnauthorized();
+  }
+}
+
 class GatewayClient {
   private instance: AxiosInstance;
 
@@ -135,9 +145,7 @@ class GatewayClient {
     this.instance.interceptors.response.use(
       (response) => response,
       (error: AxiosError) => {
-        if (isDeviceUnauthorized(error)) {
-          handleGatewayUnauthorized();
-        }
+        handleGatewayError(error);
         return Promise.reject(error);
       }
     );

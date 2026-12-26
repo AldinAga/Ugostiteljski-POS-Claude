@@ -153,13 +153,13 @@ describe('Zaposleni: Postavi PIN', () => {
   it('shows PIN_TAKEN for a new employee too, instead of the raw server text', async () => {
     createEmployee.mockRejectedValue(apiError('Conflict', 'PIN_TAKEN'));
     render(<StaffPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Novi zaposlenik' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Novi radnik' }));
     fireEvent.change(screen.getByLabelText('Ime'), { target: { value: 'Cica' } });
     fireEvent.change(screen.getByLabelText('Prezime'), { target: { value: 'Cicić' } });
-    fireEvent.change(screen.getByLabelText('Šifra zaposlenika'), { target: { value: 'EMP009' } });
+    fireEvent.change(screen.getByLabelText('Šifra radnika'), { target: { value: 'EMP009' } });
     fireEvent.change(screen.getByLabelText('PIN za POS terminal'), { target: { value: '4821' } });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Kreiraj zaposlenika' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Kreiraj radnika' }));
     });
 
     expect(screen.getByRole('alert').textContent).toContain(

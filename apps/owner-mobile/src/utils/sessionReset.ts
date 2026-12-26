@@ -16,6 +16,8 @@
  * session data" decision has one home.
  */
 
+import { flushLicenceLock, setLicenceLock } from '../licence/licenceLock';
+import { advanceSessionEpoch } from './sessionEpoch';
 import { clearSnapshots, flushSnapshots } from './snapshotCache';
 import { clearSessionScopedPreferences, flushPreferences } from './preferences';
 
@@ -35,7 +37,10 @@ import { clearSessionScopedPreferences, flushPreferences } from './preferences';
  * date range). See isSessionScopedPreference() for the reasoning.
  */
 export async function clearSessionData(): Promise<void> {
+  advanceSessionEpoch();
+  // The lock belongs to the signed-out tenant; the next account must not inherit its banner.
+  setLicenceLock(null);
   clearSnapshots();
   clearSessionScopedPreferences();
-  await Promise.all([flushSnapshots(), flushPreferences()]);
+  await Promise.all([flushSnapshots(), flushPreferences(), flushLicenceLock()]);
 }

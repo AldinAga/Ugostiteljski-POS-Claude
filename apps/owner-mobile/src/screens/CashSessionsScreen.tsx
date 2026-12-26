@@ -7,6 +7,7 @@ import { useTheme } from '../stores/ThemeContext';
 import { useBackToTop } from '../components/BackToTop';
 import { useLocationScope } from '../stores/LocationScopeContext';
 import { useResource } from '../hooks/useResource';
+import { cashKey } from '../utils/resourceKeys';
 import { LocationSwitcher } from '../components/LocationSwitcher';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import { EmptyState, ErrorState, LoadingState } from '../components/ScreenState';
@@ -107,7 +108,7 @@ export function CashSessionsScreen() {
   }, [locationIdsInScope, range]);
 
   const res = useResource<CashData>({
-    key: `cash:${scope}:${locationIdsInScope.join(',')}:${range.from}:${range.to}`,
+    key: cashKey(scope, locationIdsInScope.join(','), range.from, range.to),
     load,
     enabled: locationIdsInScope.length > 0,
     errorMessage: 'Nije moguće učitati kase.',

@@ -28,8 +28,14 @@ export function detectLang(): Lang {
   return 'sr';
 }
 
+/** Sets <html lang>, <title> and the meta description, so nothing in the head stays Serbian. */
 function applyHtmlLang(lang: Lang) {
-  if (typeof document !== 'undefined') document.documentElement.lang = lang;
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = lang;
+  document.title = translate(lang, 'meta.title');
+  document
+    .querySelector('meta[name="description"]')
+    ?.setAttribute('content', translate(lang, 'meta.description'));
 }
 
 export const useLangStore = create<{ lang: Lang }>(() => ({ lang: detectLang() }));

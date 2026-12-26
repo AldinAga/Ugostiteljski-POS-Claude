@@ -29,6 +29,7 @@ import { PaymentService } from '../payments/payment.service';
 import { OrderAdoptionService } from './order-adoption.service';
 import { FiscalMirrorService } from '../fiscal/fiscal-mirror.service';
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
+import { KdsOfflineSyncService } from './kds-offline-sync.service';
 import { APP_FILTER } from '@nestjs/core';
 import { ErrorFilter } from '../../common/filters/error.filter';
 import {
@@ -43,6 +44,7 @@ type HTTPRes = { status: number; body: any };
 const TENANT_A = '11111111-1111-4111-8111-111111111111';
 const TENANT_B = '99999999-9999-4999-8999-999999999999';
 const LOCATION_A = '22222222-2222-4222-8222-222222222222';
+const LOCATION_B = '33333333-3333-4333-8333-333333333333';
 const LOCATION_A2 = '88888888-8888-4888-8888-888888888888'; // same tenant, sibling location
 const ORDER_OWN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ORDER_SIBLING = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -246,14 +248,14 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     ...overrides,
   });
 
-  async function pairDevice(tenantId: string, locationId?: string) {
+  async function pairDevice(tenantId: string, locationId?: string, deviceType = 'site_gateway') {
     // Pairing codes are minted against `request.tenantId` (the stand-in middleware
     // below), so switch the acting tenant for the duration of this call.
     actingTenantId = tenantId;
     const gen = await httpCall(app, 'POST', `${DEVICES}/pairing-codes`, {
       tenantId,
       ...(locationId ? { locationId } : {}),
-      deviceType: 'site_gateway',
+      deviceType,
     });
     expect(gen.status).toBe(201);
     const redeem = await httpCall(app, 'POST', `${DEVICES}/pairing-codes/redeem`, {
@@ -270,7 +272,7 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     store = createStore();
     store._seed(schema.locations, [
       { id: LOCATION_A, tenantId: TENANT_A },
-      { id: '33333333-3333-4333-8333-333333333333', tenantId: TENANT_B },
+      { id: LOCATION_B, tenantId: TENANT_B },
     ]);
     store._seed(schema.devices, []);
     store._seed(schema.devicePairingCodes, []);
@@ -312,6 +314,8 @@ describe('POST /sync/events — device-credential authentication (real app + in-
         { provide: OrderAdoptionService, useValue: orderAdoption },
         // Fiscal events are covered in sync.service.spec.ts and the Postgres tier.
         { provide: FiscalMirrorService, useValue: { apply: jest.fn() } },
+        // The KDS mirror routes are covered in kds-sync-mirror.postgres.spec.ts.
+        { provide: KdsOfflineSyncService, useValue: {} },
         // The production error envelope (AppModule registers it the same way), so the wire shape
         // of a refusal is what the gateway's outbox actually classifies.
         { provide: APP_FILTER, useClass: ErrorFilter },
@@ -355,7 +359,8 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     await app.listen(0);
 
     deviceA = await pairDevice(TENANT_A, LOCATION_A);
-    deviceB = await pairDevice(TENANT_B);
+    // A gateway code needs a location now (device.service generatePairingCode).
+    deviceB = await pairDevice(TENANT_B, LOCATION_B);
   });
 
   afterAll(async () => {
@@ -431,12 +436,21 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     });
 
     it('refuses a device bound to no location (403): there is nothing to scope to', async () => {
-      const res = await httpCall(app, 'GET', `/api/v1/sync/orders/${ORDER}/snapshot`, undefined, {
-        'x-device-id': deviceB.id,
-        'x-device-credential': deviceB.credential,
-      });
-      expect(res.status).toBe(403);
-      expect(orderAdoption.getSnapshot).not.toHaveBeenCalled();
+      // A code can no longer mint such a gateway; one registered before that rule (or by hand in
+      // the database) can still exist, so the route's refusal is still owed.
+      const row = store._table(schema.devices).find((d: any) => d.id === deviceB.id);
+      const bound = row.locationId;
+      row.locationId = null;
+      try {
+        const res = await httpCall(app, 'GET', `/api/v1/sync/orders/${ORDER}/snapshot`, undefined, {
+          'x-device-id': deviceB.id,
+          'x-device-credential': deviceB.credential,
+        });
+        expect(res.status).toBe(403);
+        expect(orderAdoption.getSnapshot).not.toHaveBeenCalled();
+      } finally {
+        row.locationId = bound;
+      }
     });
 
     it('refuses (422, cloud envelope) a location-A device creating an order at location B, and creates nothing', async () => {
@@ -479,6 +493,41 @@ describe('POST /sync/events — device-credential authentication (real app + in-
       expect(res.status).toBe(400);
       expect(orderAdoption.getSnapshot).not.toHaveBeenCalled();
     });
+  });
+
+  // A till or kitchen screen no longer gets a typed pairing code (it pairs through its gateway), so
+  // the non-gateway device that still holds a cloud credential here is a print agent.
+  it('refuses a non-gateway device (print_agent) on its own valid credential with 403 and applies NO business effect', async () => {
+    const till = await pairDevice(TENANT_A, LOCATION_A, 'print_agent');
+    const res = await httpCall(app, 'POST', SYNC, orderEvent('evt-till'), {
+      'x-device-id': till.id,
+      'x-device-credential': till.credential,
+    });
+    expect(res.status).toBe(403);
+    expect(JSON.stringify(res.body)).toContain('SYNC_DEVICE_GATEWAY_ONLY');
+    expect(orderService.create).not.toHaveBeenCalled();
+
+    // The same till cannot read another till's bill, take over a QR bill, or read the KDS mirror.
+    const tillAuth = { 'x-device-id': till.id, 'x-device-credential': till.credential };
+    const ORDER = '44444444-4444-4444-8444-444444444444';
+    orderAdoption.adoptForDevice.mockClear();
+    for (const [method, path, body] of [
+      ['GET', `/api/v1/sync/orders/${ORDER}/snapshot`, undefined],
+      ['POST', `/api/v1/sync/orders/${ORDER}/adopt`, { tableId: U('t'), version: '1@x' }],
+      ['POST', `/api/v1/sync/orders/${ORDER}/release`, undefined],
+      ['GET', '/api/v1/sync/kds/mirror', undefined],
+      ['GET', '/api/v1/sync/kds/boards', undefined],
+    ] as const) {
+      const r = await httpCall(app, method, path, body, tillAuth);
+      expect([method, path, r.status]).toEqual([method, path, 403]);
+    }
+    expect(orderAdoption.adoptForDevice).not.toHaveBeenCalled();
+    // Control: the same event from the gateway of the same tenant is applied.
+    const ok = await httpCall(app, 'POST', SYNC, orderEvent('evt-till'), {
+      'x-device-id': deviceA.id,
+      'x-device-credential': deviceA.credential,
+    });
+    expect(ok.status).toBe(200);
   });
 
   it('rejects an unauthenticated delivery with 401 and applies NO business effect', async () => {

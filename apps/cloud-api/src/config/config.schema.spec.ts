@@ -208,3 +208,22 @@ describe('parseConfig — TRUST_PROXY_HOPS', () => {
     expect(() => parseConfig(baseEnv({ TRUST_PROXY_HOPS: value }))).toThrow();
   });
 });
+
+describe('parseConfig - DEMO_MAIL_ALLOWLIST', () => {
+  it('is null (demo e-mail off) when unset', () => {
+    expect(parseConfig(baseEnv()).demoMail?.allowlist).toBeNull();
+  });
+
+  it('keeps one plain address, lower-cased', () => {
+    const config = parseConfig(baseEnv({ DEMO_MAIL_ALLOWLIST: ' Owner@Example.Test ' }));
+    expect(config.demoMail?.allowlist).toBe('owner@example.test');
+  });
+
+  it.each([
+    'a@example.test,b@example.test',
+    'Name <a@example.test>',
+    'a@example.test;b@example.test',
+  ])('turns the exception off for %p instead of widening it', (value) => {
+    expect(parseConfig(baseEnv({ DEMO_MAIL_ALLOWLIST: value })).demoMail?.allowlist).toBeNull();
+  });
+});

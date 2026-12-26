@@ -52,4 +52,16 @@ export class GuestRequestsStaffController {
     const { tenantId, employeeId } = requireStaffPrincipal(request);
     return this.service.acknowledge(tenantId, id, employeeId);
   }
+
+  @Post(':id/close')
+  @RequirePermission('orders.read')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Close an acknowledged guest request (call-waiter v2, flag off by default)',
+  })
+  @ApiResponse({ status: 409, description: 'Zahtev nije u stanju za zatvaranje' })
+  async close(@Param('id', ParseUUIDPipe) id: string, @Req() request: AuthenticatedRequest) {
+    const { tenantId } = requireStaffPrincipal(request);
+    return this.service.close(tenantId, id);
+  }
 }

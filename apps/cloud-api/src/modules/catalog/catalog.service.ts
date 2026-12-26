@@ -220,6 +220,7 @@ export class CatalogService {
       basePriceMinor: number;
       currency?: string;
       isSoldByWeight?: boolean;
+      refundDisposition?: 'written_off' | 'restocked';
       kitchenStation?: string;
       preparationMinutes?: number;
       allergens?: string[];
@@ -248,6 +249,8 @@ export class CatalogService {
         basePriceMinor: data.basePriceMinor,
         currency: data.currency ?? 'RSD',
         isSoldByWeight: data.isSoldByWeight ?? false,
+        // Omitted = the column default (written_off), never an explicit guess here.
+        ...(data.refundDisposition ? { refundDisposition: data.refundDisposition } : {}),
         kitchenStation: data.kitchenStation,
         preparationMinutes: data.preparationMinutes,
         allergens: data.allergens ?? [],
@@ -415,6 +418,7 @@ export class CatalogService {
     'basePriceMinor',
     'currency',
     'isSoldByWeight',
+    'refundDisposition',
     'kitchenStation',
     'preparationMinutes',
     'allergens',

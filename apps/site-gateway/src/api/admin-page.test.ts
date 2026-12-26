@@ -111,6 +111,78 @@ describe('cloud status: honest badge and one next step', () => {
     expect(d.message?.text).toMatch(/zaključan/i);
   });
 
+  it('a wrong device clock says so in Serbian with a fix, and does not claim the connection is down', () => {
+    const d = describeCloudStatus(
+      status({ licence: { ...activated, clockWrong: true, clockSkewSeconds: 600 } })
+    );
+    expect(d.badge).toEqual({ text: 'Sat uređaja nije tačan', kind: 'warn' });
+    expect(d.message?.text).toMatch(/Podesite tačno vreme na uređaju/);
+    expect(d.message?.text).not.toMatch(/nije dostupan|nema veze/i);
+    expect(d.details).toContainEqual(['Odstupanje sata (uređaj minus Centralni admin)', '10 min']);
+  });
+
+  it('clock_rollback with a wrong clock: the clock IS the reason, so the clock message leads', () => {
+    const d = describeCloudStatus(
+      status({
+        licence: {
+          ...activated,
+          state: 'INVALID',
+          reason: 'clock_rollback',
+          clockWrong: true,
+          clockSkewSeconds: -1800,
+        },
+      })
+    );
+    expect(d.badge).toEqual({ text: 'Sat uređaja nije tačan', kind: 'err' });
+    expect(d.message?.text).toMatch(/Podesite tačno vreme na uređaju/);
+  });
+
+  // The lock reason must not be hidden behind the clock: an expired or revoked licence stays
+  // "Zaključan" with its reason, and the clock is added as a second sentence.
+  it.each([
+    ['expired', { state: 'EXPIRED' }, /Licenca je istekla/],
+    [
+      'suspended (the card sees it as expired)',
+      { state: 'EXPIRED', reason: null },
+      /Licenca je istekla/,
+    ],
+    [
+      'revoked',
+      { state: 'INVALID', reason: 'installation_revoked' },
+      /Licenca nije važeća \(installation_revoked\)/,
+    ],
+    ['invalid for another reason', { state: 'INVALID', reason: 'bad_signature' }, /bad_signature/],
+  ])(
+    '%s licence + wrong clock: still "Zaključan" with the reason, plus the clock sentence',
+    (_n, lic, reasonText) => {
+      const d = describeCloudStatus(
+        status({ licence: { ...activated, ...lic, clockWrong: true, clockSkewSeconds: 600 } })
+      );
+      expect(d.badge).toEqual({ text: 'Zaključan', kind: 'err' });
+      expect(d.message?.text).toMatch(reasonText);
+      expect(d.message?.text).toMatch(/sat uređaja nije tačan/i);
+      expect(d.message?.text).toMatch(/Podesite tačno vreme na uređaju/);
+    }
+  );
+
+  it('a licence in grace + wrong clock keeps its grace warning and adds the clock sentence', () => {
+    const d = describeCloudStatus(
+      status({ licence: { ...activated, state: 'GRACE', clockWrong: true, clockSkewSeconds: 600 } })
+    );
+    expect(d.badge).toEqual({ text: 'Licenca ističe', kind: 'warn' });
+    expect(d.message?.text).toMatch(/prelaznom periodu/);
+    expect(d.message?.text).toMatch(/Podesite tačno vreme na uređaju/);
+  });
+
+  it('without the clock flag the lock messages carry no clock sentence', () => {
+    const d = describeCloudStatus(status({ licence: { ...activated, state: 'EXPIRED' } }));
+    expect(d.message?.text).not.toMatch(/sat uređaja/i);
+  });
+  it('without the clock flag the card is unchanged', () => {
+    const d = describeCloudStatus(status({ licence: { ...activated, clockWrong: false } }));
+    expect(d.badge).toEqual({ text: 'Povezan', kind: 'ok' });
+  });
+
   it('an EXPIRED licence is also "Zaključan", never a success badge', () => {
     const d = describeCloudStatus(status({ licence: { ...activated, state: 'EXPIRED' } }));
     expect(d.badge).toEqual({ text: 'Zaključan', kind: 'err' });
@@ -213,8 +285,39 @@ describe('the served page', () => {
     expect(js).not.toMatch(/setCloudMsg\('Unesite/);
   });
 
+  it('shows the allow-list warning only when the status carries one', async () => {
+    const html = await get('/admin');
+    expect(html).toMatch(/id="cloud-lock-warning"[^>]*\shidden/);
+    const js = await get('/admin/app.js');
+    expect(js).toContain('s.hardLockAllowlistWarning');
+    expect(js).toMatch(/lockWarn\.hidden = !s\.hardLockAllowlistWarning/);
+  });
+
+  it('the held list says that a held payment keeps later rows of the same order waiting (#369)', async () => {
+    const html = await get('/admin');
+    expect(html).toContain(
+      'Zadržana uplata (ili porudžbina) zadržava i kasnije događaje iste porudžbine'
+    );
+    expect(html).toContain('druge porudžbine nisu zaustavljene');
+    // The pre-#369 sentence claimed payments of the same order were not stopped.
+    expect(html).not.toContain('Uplate iste porudžbine nisu zaustavljene');
+  });
+
   it('serves a script that parses', async () => {
     const js = await get('/admin/app.js');
+    expect(() => new Function(js)).not.toThrow();
+  });
+
+  it('shows unfinished snapshot requests next to the held list, and the script reads them from /api/outbox/failed', async () => {
+    const html = await get('/admin');
+    expect(html).toContain('id="snapshot-wrap"');
+    expect(html).toContain('id="snapshot-list"');
+    expect(html.indexOf('id="held-wrap"')).toBeLessThan(html.indexOf('id="snapshot-wrap"'));
+    expect(html).toContain('ovaj gateway se ne može povezati sa drugim restoranom');
+
+    const js = await get('/admin/app.js');
+    expect(js).toContain('data.snapshotRequests');
+    expect(js).toContain("$('snapshot-wrap').hidden = !(snapshots.count > 0)");
     expect(() => new Function(js)).not.toThrow();
   });
 

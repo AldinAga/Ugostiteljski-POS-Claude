@@ -73,6 +73,33 @@ function makeReadyItem(overrides: Partial<BoardOrder['readyItems'][number]> = {}
   };
 }
 
+describe('order number on the card', () => {
+  it('shows #61 when the board sends the number as a number', () => {
+    render(<OrderCard order={makeOrder({ orderNumber: 61 })} />);
+    expect(screen.getByText('#61')).toBeInTheDocument();
+  });
+
+  it('shows #61 when the board sends the number as a string', () => {
+    render(<OrderCard order={makeOrder({ orderNumber: '61' })} />);
+    expect(screen.getByText('#61')).toBeInTheDocument();
+  });
+});
+
+describe('table on the card', () => {
+  it('shows the table name the board sends', () => {
+    render(<OrderCard order={makeOrder({ tableName: 'Sto 4', guestCount: 12 })} />);
+    expect(screen.getByText('Sto 4')).toBeInTheDocument();
+  });
+
+  it('without a table name invents no table from the guest count', () => {
+    const { container } = render(
+      <OrderCard order={makeOrder({ tableName: null, guestCount: 12 })} />
+    );
+    expect(container).not.toHaveTextContent(/Sto\b/);
+    expect(container).not.toHaveTextContent('12');
+  });
+});
+
 describe('OrderCard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -155,5 +182,17 @@ describe('OrderCard', () => {
     render(<OrderCard order={order} />);
 
     expect(screen.getAllByRole('button')).toHaveLength(1); // samo bump dugme za item-1
+  });
+
+  it('gives each bump button the product name, so identical buttons can be told apart', () => {
+    const order = makeOrder({
+      items: [
+        makeActiveItem({ id: 'a', productName: 'Pica' }),
+        makeActiveItem({ id: 'b', productName: 'Salata' }),
+      ],
+    });
+    render(<OrderCard order={order} />);
+    expect(screen.getByRole('button', { name: 'Start stavku Pica' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start stavku Salata' })).toBeInTheDocument();
   });
 });

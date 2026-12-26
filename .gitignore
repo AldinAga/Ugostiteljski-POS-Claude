@@ -89,3 +89,7 @@ apps/cloud-api/.env.local
 # run-cases.mjs's control-suite scratch dir — a crashed run can leave one
 # behind; it is always removed in the finally block on a clean exit.
 .claude/hooks/.scratch-*
+
+# Lighthouse CI output (apps/guest-web)
+apps/guest-web/.lighthouseci/
+apps/guest-web/lighthouse/results/

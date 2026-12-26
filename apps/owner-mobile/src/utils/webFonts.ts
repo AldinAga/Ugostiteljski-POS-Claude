@@ -47,3 +47,10 @@ export function installWebFonts(): void {
     `#root :where(div,span,input,textarea,button):not([class*="r-fontFamily"]){font-family:${FONT_FAMILY};}`;
   document.head.appendChild(style);
 }
+
+/** Web only: Expo's generated page has no lang and a generic title, so screen readers pick the wrong voice. */
+export function installWebDocument(): void {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+  document.documentElement.lang = 'sr';
+  document.title = 'Ugostiteljski POS - Vlasnik';
+}

@@ -91,7 +91,8 @@ export async function resolveRequiredSecrets(logger: Pick<Logger, 'log' | 'error
     }
   }
 
-  const requiredKeys = appEnv === 'production' ? REQUIRED_IN_PRODUCTION : ALWAYS_REQUIRED;
+  const isProduction = appEnv === 'production' || process.env.NODE_ENV === 'production';
+  const requiredKeys = isProduction ? REQUIRED_IN_PRODUCTION : ALWAYS_REQUIRED;
   const missing = [...requiredKeys].filter((key) => !process.env[key]);
 
   if (missing.length > 0) {

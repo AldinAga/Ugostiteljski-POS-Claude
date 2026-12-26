@@ -1,4 +1,5 @@
 import { PaymentService } from './payment.service';
+import * as itemBalances from '../orders/item-balances';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and as drizzleAnd, eq as drizzleEq } from 'drizzle-orm';
@@ -50,6 +51,22 @@ describe('PaymentService', () => {
     tipMinor: 0,
     tableId: 'table-1',
   };
+
+  // The harness cannot evaluate the joined per-line balance queries (split by items). They, and
+  // every refusal built on them, run on real Postgres in test/postgres/split-by-items.postgres.spec.ts.
+  let balancesSpy: jest.SpyInstance;
+  let overAllocatedSpy: jest.SpyInstance;
+  beforeEach(() => {
+    balancesSpy = jest.spyOn(itemBalances, 'loadItemBalances').mockResolvedValue([
+      { orderItemId: 'item-1', lineTotalMinor: 500, allocatedMinor: 0, remainingMinor: 500 },
+      { orderItemId: 'item-2', lineTotalMinor: 500, allocatedMinor: 0, remainingMinor: 500 },
+    ]);
+    overAllocatedSpy = jest.spyOn(itemBalances, 'assertLineStaysCovered').mockResolvedValue();
+  });
+  afterEach(() => {
+    balancesSpy.mockRestore();
+    overAllocatedSpy.mockRestore();
+  });
 
   beforeEach(() => {
     db = {
@@ -232,6 +249,7 @@ describe('PaymentService', () => {
       db.select.mockReturnValueOnce(makeSelectLimit([order]));
       db.select.mockReturnValueOnce(makeSelectLimit([payment]));
       db.select.mockReturnValueOnce(makeSelectWhere([]));
+      db.update.mockReturnValueOnce(makeUpdateReturning([{ id: 'order-1' }])); // allocation claim
       db.update.mockReturnValueOnce(makeUpdateReturning([{ ...order, paidMinor: 500 }])); // claim
       db.insert.mockReturnValueOnce(makeInsertReturning([payment])); // payments
       const allocInsert = makeInsertVoid();

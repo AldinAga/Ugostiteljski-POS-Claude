@@ -53,4 +53,37 @@ describe('admin ApiClient session headers', () => {
       status: 409,
     });
   });
+
+  it.each([
+    ['subscription_expired', /Licenca je istekla. Ova radnja nije dostupna/],
+    ['no_entitlement', /Nema aktivne licence\. Za aktivaciju/],
+  ])('turns a 402 %s into Serbian text and keeps code/status', async (code, text) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 402,
+        json: async () => ({ statusCode: 402, message: 'Payment Required', code }),
+      })
+    );
+    await expect(apiClient.patch('/settings', {})).rejects.toMatchObject({
+      message: expect.stringMatching(text),
+      code,
+      status: 402,
+    });
+  });
+
+  it('shows the block text for a 402 with an unknown code, not the server text', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 402,
+        json: async () => ({ message: 'Drugo', code: 'other' }),
+      })
+    );
+    await expect(apiClient.patch('/settings', {})).rejects.toMatchObject({
+      message: 'Licenca je blokirana. Obratite se podršci.',
+    });
+  });
 });

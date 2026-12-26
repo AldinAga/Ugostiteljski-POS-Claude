@@ -4,7 +4,9 @@ import type { IncomingMessage } from 'http';
 import type { WebSocket } from 'ws';
 import { AuthTokenService } from '../auth/auth-token.service';
 import { RbacService } from '../auth/rbac.service';
+import { SessionFreshnessService } from '../auth/session-freshness.service';
 import { KdsService } from './kds.service';
+import { LicenceStateService } from '../licence/licence-state.service';
 import { KdsEventsService, KdsOrderReadyEvent } from './kds-events.service';
 import { PROXY_IDENTITY_HEADER, ProxyIdentityService } from '../../common/auth';
 import { GuestRequestsEventsService } from '../guest-requests/guest-requests-events.service';
@@ -69,7 +71,9 @@ function cacheKey(state: ClientState, permission: string): string {
   const principal = principalOf(state);
   const who =
     principal.kind === 'employee' ? principal.employeeId : `terminal:${principal.terminalId}`;
-  return `${state.tenantId}:${who}:${permission}`;
+  // The session's issue time is part of the key: a socket whose session was ended must not write
+  // its refusal over the answer of a fresh socket of the same employee, nor read its answer.
+  return `${state.tenantId}:${who}:${state.tokenIat ?? ''}:${permission}`;
 }
 
 function resolveAuthTimeoutMs(): number {
@@ -81,6 +85,12 @@ interface ClientState {
   tenantId: string;
   /** Set for an employee socket; absent for a kitchen screen (see SocketPrincipal). */
   employeeId?: string;
+  /**
+   * Issue time (seconds) of the access token or ws-ticket this socket authenticated with. Kept so
+   * a re-check can tell the socket's session ended with a later PIN, role or deactivation change.
+   * Absent for a kitchen screen (no employee) and for a token without an iat.
+   */
+  tokenIat?: number;
   /** Set only for a kitchen screen authenticated through its gateway. */
   principal?: Extract<SocketPrincipal, { kind: 'kdsTerminal' }>;
   locationId?: string;
@@ -179,10 +189,34 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     private readonly proxyIdentity: ProxyIdentityService,
     private readonly guestRequestEvents: GuestRequestsEventsService,
     private readonly rbacService: RbacService,
+    // The WS path does not pass through LicenceGuard, so it asks the same source itself.
+    private readonly licenceState: LicenceStateService,
     // Only a kitchen-screen socket needs it (to see a revocation); absent, such a socket is
     // refused every permission rather than trusted blindly.
-    @Optional() @Inject('DRIZZLE_DB') private readonly db?: any
+    @Optional() @Inject('DRIZZLE_DB') private readonly db?: any,
+    // The WS path does not pass through JwtAuthGuard either, so a staff access token is checked
+    // here against the employee's last PIN, role or active-flag change.
+    @Optional() private readonly sessions?: SessionFreshnessService
   ) {}
+
+  /** True for a staff access token issued before the employee's last credential change. */
+  private async isStaleStaffToken(decoded: AccessTokenPayload | null): Promise<boolean> {
+    if (!decoded || decoded.guestTableId || !this.sessions) return false;
+    return this.sessions.isStale(decoded.tenantId, decoded.employeeId, decoded.iat);
+  }
+
+  /**
+   * What a socket of this tenant may be shown: the REST board is behind LicenceGuard, the
+   * WebSocket is not, so the same rule is applied here. A genuine expiry keeps the board readable
+   * but without the SLA claim (a write that also sends push/email); suspended, revoked and
+   * never-licensed tenants get nothing. The service is required (not @Optional): a missing wiring must fail at start-up, never open the board.
+   */
+  private async boardAccess(tenantId: string): Promise<'full' | 'readonly' | 'denied'> {
+    const licence = await this.licenceState.getForTenant(tenantId);
+    if (licence.state === 'VALID' || licence.state === 'GRACE') return 'full';
+    if (licence.state === 'EXPIRED' && licence.lapsedReadable === true) return 'readonly';
+    return 'denied';
+  }
 
   /**
    * The WS twin of PermissionGuard. A valid token (either mode) only proves who
@@ -217,9 +251,24 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       allowed =
         KDS_TERMINAL_PERMISSIONS.includes(permission) &&
         (await this.kdsTerminalStillActive(state, principal, client));
+    } else if (
+      state.tokenIat !== undefined &&
+      !state.isGuest &&
+      this.sessions &&
+      (await this.sessions.isStale(state.tenantId, principal.employeeId, state.tokenIat))
+    ) {
+      // The PIN, role or active flag changed after this socket signed in: end it, not just mute it.
+      this.logger.warn('KDS WS closed: session predates the last credential change');
+      if (client) {
+        this.clients.delete(client);
+        client.close(1008, 'unauthorized');
+      }
+      allowed = false;
     } else {
       allowed = await this.rbacService.canAccess(state.tenantId, principal.employeeId, permission);
     }
+    // Keys now carry the session issue time, so they multiply with every reconnect: bound the map.
+    if (this.permissionCache.size >= 10_000) this.permissionCache.clear();
     this.permissionCache.set(cacheKey(state, permission), { allowed, at: Date.now() });
     return allowed;
   }
@@ -311,9 +360,13 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     if (token) {
       // Legacy `query` mode — unchanged: a token on the URL is verified at
       // handshake time and a bad one is rejected right here, before any frame.
-      const decoded =
-        this.authTokenService.verifyAccessToken(token) ??
-        (await this.authTokenService.verifyWsTicket(token));
+      const access = this.authTokenService.verifyAccessToken(token);
+      if (await this.isStaleStaffToken(access)) {
+        this.logger.warn('KDS WS handshake rejected: token predates the last credential change');
+        client.close(1008, 'unauthorized');
+        return;
+      }
+      const decoded = access ?? (await this.authTokenService.verifyWsTicket(token));
       if (!decoded) {
         this.logger.warn('KDS WS handshake rejected: invalid token');
         client.close(1008, 'unauthorized');
@@ -404,6 +457,12 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
         typeof payload.token === 'string'
           ? this.authTokenService.verifyAccessToken(payload.token)
           : null;
+      if (await this.isStaleStaffToken(access)) {
+        this.logger.warn('KDS WS closed: token predates the last credential change');
+        this.clearPending(client);
+        client.close(1008, 'unauthorized');
+        return;
+      }
       const decoded =
         access ??
         (typeof payload.token === 'string'
@@ -473,10 +532,16 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   private async sendSnapshot(client: WebSocket, state: ClientState): Promise<void> {
     if (!state.locationId || !state.stationId) return;
     try {
+      const access = await this.boardAccess(state.tenantId);
+      if (access === 'denied') {
+        this.logger.warn('KDS snapshot refused: the licence does not allow reading the board');
+        return;
+      }
       const board = await this.kdsService.getBoard({
         locationId: state.locationId,
         stationId: state.stationId,
         tenantId: state.tenantId,
+        ...(access === 'readonly' ? { readOnly: true } : {}),
       });
       this.sendTo(client, 'board:sync', board);
     } catch (err) {
@@ -503,6 +568,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     return {
       tenantId: decoded.tenantId,
       employeeId: decoded.employeeId,
+      ...('iat' in decoded && typeof decoded.iat === 'number' ? { tokenIat: decoded.iat } : {}),
       isGuest: 'guestTableId' in decoded && typeof decoded.guestTableId === 'string',
     };
   }
@@ -536,10 +602,13 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
 
     let board: unknown;
     try {
+      const access = await this.boardAccess(event.tenantId);
+      if (access === 'denied') return;
       board = await this.kdsService.getBoard({
         locationId: event.locationId,
         stationId: event.stationId,
         tenantId: event.tenantId,
+        ...(access === 'readonly' ? { readOnly: true } : {}),
       });
     } catch (err) {
       this.logger.warn(`KDS broadcast getBoard failed: ${(err as Error)?.message ?? err}`);

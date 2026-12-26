@@ -4,6 +4,9 @@ import { gatewayClient } from '@/api/gatewayClient';
 import { getActiveTenantId } from '@/utils/tenant';
 import { extractErrorMessage } from '@/utils/errors';
 import { newIdempotencyKey } from '@/utils/idempotency';
+import { licenceLockMessage, licenceLockOf } from '@/utils/licenceLock';
+import { cacheLocationId, cachedLocationId } from '@/utils/venueCache';
+import { useLicenceLockStore } from './licenceLock';
 import { publishCustomerDisplaySnapshot } from '@/utils/customerDisplayChannel';
 import type { SelectedModifier } from '@/utils/modifierSelection';
 import type { Product } from './catalog';
@@ -168,6 +171,10 @@ let tableLookup: Promise<void> | null = null;
 const OPEN_ORDER_STATUSES = new Set(['open', 'sent', 'in_progress', 'ready', 'served']);
 
 const TABLE_LOOKUP_ERROR = 'Neuspešno učitavanje otvorenog računa za sto. Pokušajte ponovo.';
+const LOCKED_LOOKUP_NOTICE =
+  'Račun ovog stola se ne može proveriti dok je licenca zaključana. Ako je sto zauzet, račun koji je gost otvorio preko QR menija se ne vidi.';
+const LOCKED_LOCAL_BILL_NOTICE =
+  'Prikazan je račun ovog stola sa kase. Dok je licenca zaključana ne vidi se račun koji je gost otvorio preko QR menija.';
 const QR_ORDER_OFFLINE_ERROR = 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.';
 
 /** An open bill at the table as cloud-api lists it (GET /orders by table). */
@@ -299,9 +306,17 @@ export const useCartStore = create<CartState>((set, get) => {
         if (!first) {
           throw new Error('Nema aktivne lokacije za ovaj tenant. Obratite se menadžeru.');
         }
+        cacheLocationId(first.id);
         set({ locationId: first.id, isResolvingLocation: false });
         return first.id;
       } catch (err) {
+        // A locked licence refuses GET /locations (402) although the terminal's location has not
+        // changed; the last one it saw keeps the table screen and the open bills reachable.
+        const cachedId = licenceLockOf(err) ? cachedLocationId() : null;
+        if (cachedId) {
+          set({ locationId: cachedId, isResolvingLocation: false });
+          return cachedId;
+        }
         const message = extractErrorMessage(err, 'Neuspešno učitavanje lokacije.');
         set({ isResolvingLocation: false, error: message });
         throw err instanceof Error ? err : new Error(message);
@@ -356,12 +371,21 @@ export const useCartStore = create<CartState>((set, get) => {
             setIfCurrent(generation, { ...mapOrder(localBills[0]), isLoadingOrder: false });
             if (generation === cartGeneration) tableLookupPending = false;
             const localIds = new Set(localBills.map((b) => b.id));
-            // Offline this simply finds nothing; the local bills are already on screen.
+            // Offline this simply finds nothing; the local bills are already on screen. A locked
+            // licence is different: the cloud REFUSED, so a QR bill may exist that is not shown,
+            // and the cashier is told instead of seeing a complete-looking table.
+            let cloudRefused = false;
             const cloudOnly = await openCloudBills(get, tableId)
               .then((bills) => bills.filter((b) => !localIds.has(b.id)))
-              .catch(() => [] as CloudBill[]);
+              .catch((err) => {
+                cloudRefused = licenceLockOf(err) !== null;
+                return [] as CloudBill[];
+              });
             const choices = [...localBills.map(localChoice), ...cloudOnly.map(cloudChoice)];
-            setIfCurrent(generation, { billChoices: choices.length > 1 ? choices : [] });
+            setIfCurrent(generation, {
+              billChoices: choices.length > 1 ? choices : [],
+              ...(cloudRefused ? { error: LOCKED_LOCAL_BILL_NOTICE } : {}),
+            });
             return;
           }
 
@@ -397,6 +421,15 @@ export const useCartStore = create<CartState>((set, get) => {
           }
           if (generation === cartGeneration) tableLookupPending = false;
         } catch (err) {
+          // A locked licence refuses the cloud half of the lookup (402). The lookup is NOT done:
+          // tableLookupPending stays true, so once the licence is renewed the first item retries
+          // it and finds a QR bill that only the cloud knows, instead of opening a second bill.
+          // The cashier is told, because an occupied table whose bill only the cloud holds would
+          // otherwise look empty.
+          if (licenceLockOf(err)) {
+            setIfCurrent(generation, { isLoadingOrder: false, error: LOCKED_LOOKUP_NOTICE });
+            return;
+          }
           // tableLookupPending deliberately stays true: until the lookup succeeds, ensureOrder
           // retries it rather than opening a second bill for a table that already has one.
           setIfCurrent(generation, {
@@ -546,6 +579,13 @@ export const useCartStore = create<CartState>((set, get) => {
       options?: { modifiers?: SelectedModifier[]; note?: string }
     ) => {
       const generation = cartGeneration;
+      // A locked licence takes no new items (the gateway would answer 423 anyway). Refusing here
+      // keeps the request, and the order ensureOrder would open for it, from being made at all.
+      const lock = useLicenceLockStore.getState().lock;
+      if (lock) {
+        setIfCurrent(generation, { error: licenceLockMessage(lock) });
+        return false;
+      }
       setIfCurrent(generation, { isAddingItem: true, error: null });
       try {
         const { orderId } = await get().ensureOrder(employeeId);
@@ -565,6 +605,10 @@ export const useCartStore = create<CartState>((set, get) => {
           // Omitted (not sent empty) for plain items so their request is byte-for-byte unchanged.
           ...(options?.modifiers?.length ? { modifiers: options.modifiers } : {}),
           ...(options?.note ? { note: options.note } : {}),
+          // The station code lets the gateway route the item to its own kitchen board while the
+          // WAN is down (it holds no catalog to look the product up in). Online, cloud-api would
+          // fall back to the product's station anyway; offline nothing else fills it in.
+          ...(product.kitchenStation ? { kitchenStation: product.kitchenStation } : {}),
         });
         const mapped = mapOrder(order);
         setIfCurrent(generation, {

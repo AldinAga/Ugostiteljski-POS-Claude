@@ -5,6 +5,7 @@ import axios, {
   InternalAxiosRequestConfig,
 } from 'axios';
 import { config as appConfig } from '@/utils/config';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 import { getActiveTenantId } from '@/utils/tenant';
 import { readDeviceCredential } from '@/utils/deviceCredential';
 import {
@@ -73,6 +74,9 @@ export function withDeviceHeaders<T extends InternalAxiosRequestConfig>(config: 
  * says nothing about the till, so the credential stays.
  */
 export function handleApiError(error: AxiosError): void {
+  // A locked licence (402) says nothing about the session or the till: remember it so the
+  // screens can offer only what the lock still allows, and carry on to the checks below.
+  useLicenceLockStore.getState().report(error);
   // By code, at any status: the gateway answers an unlinked till with a 503.
   if (servedByGateway() && isDeviceRejectionBody(error.response?.data)) {
     handleDeviceRejection(error.response?.data);

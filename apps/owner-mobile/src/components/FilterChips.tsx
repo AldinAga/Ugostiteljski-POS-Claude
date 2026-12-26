@@ -48,7 +48,7 @@ export function FilterChips<T extends string>({
               styles.chip,
               {
                 backgroundColor: isSelected ? theme.colors.primary : theme.colors.surface,
-                borderColor: isSelected ? theme.colors.primary : theme.colors.border,
+                borderColor: isSelected ? theme.colors.primary : theme.colors.inputBorder, // 3:1 outline (WCAG 1.4.11); border is decorative
               },
             ]}
             onPress={() => onSelect(option.value)}

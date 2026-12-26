@@ -28,7 +28,7 @@ it('every order form control has an accessible name', () => {
   for (const name of [
     'Dobavljač',
     'Skladište',
-    'Artikl, stavka 1',
+    'Artikal, stavka 1',
     'Količina, stavka 1',
     'Cena po jedinici (minor), stavka 1',
     'Napomena',
@@ -45,6 +45,6 @@ it('tabs expose the selected state and have 40px targets', () => {
   expect(screen.getByRole('button', { name: 'Prijemnice' }).getAttribute('aria-pressed')).toBe(
     'false'
   );
-  expect(tab.className).toContain('min-h-10');
-  expect(screen.getByRole('button', { name: 'Dodaj stavku' }).className).toContain('min-h-10');
+  expect(tab.className).toContain('min-h-11');
+  expect(screen.getByRole('button', { name: 'Dodaj stavku' }).className).toContain('min-h-11');
 });

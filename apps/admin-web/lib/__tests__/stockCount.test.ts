@@ -32,7 +32,7 @@ describe('stockCountErrorMessage', () => {
   it('tells a missing product from a missing count on set-line, and wrong state on start', () => {
     const product = Object.assign(new Error('Inventory product not found'), { status: 404 });
     const count = Object.assign(new Error('Stock count not found'), { status: 404 });
-    expect(stockCountErrorMessage(product, 'line')).toMatch(/Artikl/);
+    expect(stockCountErrorMessage(product, 'line')).toMatch(/Artikal/);
     expect(stockCountErrorMessage(count, 'line')).toMatch(/Popis nije pronađen/);
     expect(stockCountErrorMessage(count, 'start')).toMatch(/više nije u stanju/);
   });

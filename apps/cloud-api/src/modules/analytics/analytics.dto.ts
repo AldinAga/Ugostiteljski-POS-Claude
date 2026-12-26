@@ -92,6 +92,13 @@ export class AnalyticsRangeDto {
   to?: string;
 }
 
+/** Margin from the immutable COGS snapshot: the common filters plus how to group the rows. */
+export class CogsMarginQueryDto extends AnalyticsRangeDto {
+  @ApiProperty({ enum: ['product', 'cash-session', 'location', 'period'] })
+  @IsIn(['product', 'cash-session', 'location', 'period'])
+  groupBy!: 'product' | 'cash-session' | 'location' | 'period';
+}
+
 /**
  * Zajednička validacija opsega datuma za izveštaje kojima je opseg OBAVEZAN
  * (cash/KDS, za razliku od postojećih sales izveštaja gde je opcion): oba

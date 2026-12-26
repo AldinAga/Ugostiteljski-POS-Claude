@@ -45,6 +45,8 @@ export interface JobResult<T = unknown> {
   success: boolean;
   data?: T;
   error?: string;
+  /** Set when the job was deliberately not run, with the reason; `success` is then still true. */
+  skipped?: string;
   processed_at: string;
   duration_ms: number;
 }

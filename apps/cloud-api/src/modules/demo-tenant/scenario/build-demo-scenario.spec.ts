@@ -156,6 +156,23 @@ describe('buildDemoScenario', () => {
     }
   });
 
+  it('has a split bill whose shares cover every line exactly, in integer minor units', () => {
+    const { order, shares } = buildDemoScenario(NOW, SEED).splitBill;
+    expect(order.items.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(shares.map((s) => s.method))).toEqual(new Set(['CASH', 'CARD']));
+    for (const it of order.items) {
+      const paid = shares
+        .flatMap((s) => s.allocations)
+        .filter((a) => a.itemKey === it.key)
+        .reduce((sum, a) => sum + a.amountMinor, 0);
+      expect(paid).toBe(it.totals.totalMinor);
+    }
+    for (const a of shares.flatMap((s) => s.allocations)) {
+      expect(Number.isInteger(a.amountMinor) && a.amountMinor > 0).toBe(true);
+    }
+    expect(order.payments).toEqual([]);
+  });
+
   it('has exactly 3 inventory items below their reorder level', () => {
     const below = buildDemoScenario(NOW, SEED).inventory.items.filter(
       (i) => i.onHand < i.reorderLevel

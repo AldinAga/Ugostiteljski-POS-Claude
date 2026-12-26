@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useKDSStore } from '@/stores/kdsStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useWebSocket } from '@/hooks/useWebSocket';
@@ -8,7 +8,14 @@ import { WS_MESSAGE_TYPES } from '@/utils/constants';
 import { logger } from '@/utils/logger';
 import { proxiedWsUrl } from '@/utils/sessionAuth';
 import { playNewOrderSound, installAudioUnlock } from '@/utils/sound';
+import { cloudFailureMessage, isConnectionOutage } from '@/utils/deviceRejected';
 import { BoardResponse } from '@/types/kds';
+import {
+  isGatewayLock,
+  isHardLock,
+  licenceLockOf,
+  LICENCE_LOCK_POLL_INTERVAL_MS,
+} from '@/utils/licenceLock';
 
 // Real KdsGateway endpoint — shares cloud-api's HTTP port (see
 // apps/cloud-api/src/main.ts: app.useWebSocketAdapter(new WsAdapter(app)))
@@ -16,7 +23,7 @@ import { BoardResponse } from '@/types/kds';
 const WS_URL = proxiedWsUrl();
 
 /** Polling cadence used while the WebSocket is down (fallback safety net kicks in fast). */
-const FALLBACK_POLL_INTERVAL_MS = 3000;
+export const FALLBACK_POLL_INTERVAL_MS = 3000;
 
 /**
  * Sinkronizuje KDS board za trenutnu stanicu.
@@ -29,12 +36,14 @@ const FALLBACK_POLL_INTERVAL_MS = 3000;
  *   na FALLBACK_POLL_INTERVAL_MS dok se veza ne vrati.
  * - Zvučni signal za pridošle narudžbe (ako je uključen u postavkama).
  */
-export function useBoardSync(): void {
+export function useBoardSync(): { readRefused: boolean } {
   const stationId = useKDSStore((s) => s.stationId);
   const locationId = useKDSStore((s) => s.locationId);
   const wsConnected = useKDSStore((s) => s.wsConnected);
   const setBoard = useKDSStore((s) => s.setBoard);
   const setError = useKDSStore((s) => s.setError);
+  // Keyed on the read itself, not the licence flag: a refused bump must not throttle a board that still loads.
+  const [readRefused, setReadRefused] = useState(false);
   const autoRefreshInterval = useSettingsStore((s) => s.autoRefreshInterval);
   const soundEnabled = useSettingsStore((s) => s.soundEnabled);
 
@@ -50,20 +59,76 @@ export function useBoardSync(): void {
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
 
+  // Bumped by every WS snapshot. A REST answer that was requested before one is older than it.
+  const snapshotSeqRef = useRef(0);
+  // Reads in flight. Only the poll waits for them: a hung gateway (10 s timeout) under the 3 s
+  // fallback poll stacked four reads. Station change, refresh and WS triggers still read at once.
+  const readsInFlight = useRef(0);
+
+  // A served gateway read (this board, or Expo's feed) lifts a gateway lock, so leaving the station
+  // screen lifts it too: a screen whose reads are not refused would keep it for good. The next 423
+  // sets it again.
+  useEffect(() => {
+    useKDSStore.getState().addStationMount(1);
+    return () => {
+      useKDSStore.getState().addStationMount(-1);
+      useKDSStore.getState().liftGatewayLock();
+    };
+  }, []);
+
   const fetchBoard = useCallback(async () => {
     const sid = stationIdRef.current;
     const lid = locationIdRef.current;
     if (!sid || !lid) return;
+    const seq = snapshotSeqRef.current;
+    readsInFlight.current += 1;
     try {
       const board = await boardApi.get(lid, sid);
+      if (seq !== snapshotSeqRef.current) return;
+      // A gateway lock is the gateway's verdict, so only its own served board lifts it, to the lock
+      // that board reports (a plain expiry keeps 'expired'). First, or a hard lock drops the board.
+      useKDSStore.getState().liftGatewayLock(board.licenceLock);
       setBoardRef.current(board);
+      setReadRefused(false);
+      useKDSStore.getState().setReadFailed(false);
+      useKDSStore.getState().recheckLicenceIfLocked();
     } catch (err) {
+      const store = useKDSStore.getState();
+      const lock = licenceLockOf(err);
+      // Locked first, so a hard lock does not bring back the saved board (restoreCachedBoard refuses).
+      // A 423 that lands after unmount locks as the cloud's: no board read is left to lift it.
+      if (lock) store.lockLicence(lock, isGatewayLock(err) && store.stationMounts > 0);
+      // Nothing live loaded yet (a restart): the last saved snapshot, labelled, beats an empty board.
+      if (store.orders.length === 0 && store.lastUpdatedAt === null) store.restoreCachedBoard();
+      if (lock) {
+        // Not an outage: the cloud refuses reads, so stop the 3 s retry loop. What is on screen stays
+        // under an expiry; a block has already emptied it (kdsStore lockState).
+        setReadRefused(true);
+        // The cloud answers: an earlier outage message is no longer true.
+        setErrorRef.current(null);
+        store.setReadFailed(false);
+        // The chip is hidden while only the lock explains things, but isConnected stays honest: a dead
+        // WS is a dead feed, so once a real error returns the chip says "Bez veze", not "Povezano".
+        if (!store.wsConnected) store.setConnected(false);
+        return;
+      }
       logger.warn('Učitavanje board-a nije uspjelo', err);
-      setErrorRef.current('Nije moguće učitati narudžbe. Pokušavamo ponovno…');
+      // A real outage after a lock: the error below brings the chip and the alarm back, poll goes fast.
+      setReadRefused(false);
+      store.setReadFailed(true);
+      // Same wording as Expo: a lost link says so, any other failure keeps the generic retry text.
+      setErrorRef.current(
+        cloudFailureMessage(err) ??
+          (isConnectionOutage(err)
+            ? 'Nema veze sa serverom.'
+            : 'Nije moguće učitati narudžbe. Pokušavamo ponovno…')
+      );
       // With the WS down the poll is the only feed. Its earlier success left isConnected true, so
       // without this the header would say "Povezano" over a board that can no longer refresh.
       // With the WS delivering, a failed safety-net poll says nothing about freshness.
       if (!useKDSStore.getState().wsConnected) useKDSStore.getState().setConnected(false);
+    } finally {
+      readsInFlight.current -= 1;
     }
   }, []);
 
@@ -95,17 +160,37 @@ export function useBoardSync(): void {
   // Polling: slow safety net while WS is up, fast fallback while it's down.
   const pollInterval = !active
     ? null
-    : wsConnected
-      ? autoRefreshInterval
-      : FALLBACK_POLL_INTERVAL_MS;
+    : readRefused
+      ? LICENCE_LOCK_POLL_INTERVAL_MS
+      : wsConnected
+        ? autoRefreshInterval
+        : FALLBACK_POLL_INTERVAL_MS;
   useInterval(() => {
-    if (active) void fetchBoard();
+    if (active && readsInFlight.current === 0) void fetchBoard();
   }, pollInterval);
 
   // Inicijalno učitavanje pri promjeni stanice.
   useEffect(() => {
     if (active) void fetchBoard();
   }, [active, fetchBoard, stationId, locationId]);
+
+  // A lifted block left an empty board: read now, not after the slow lock poll, which would leave
+  // "no orders" (and an armed loss alarm) on screen for up to a minute.
+  const blocked = useKDSStore((s) => isHardLock(s.licenceLocked));
+  const wasBlocked = useRef(blocked);
+  useEffect(() => {
+    if (wasBlocked.current && !blocked && active) void fetchBoard();
+    wasBlocked.current = blocked;
+  }, [blocked, active, fetchBoard]);
+
+  // A bump with an unknown result (504) asks for one read now; the read itself never asks again.
+  const refreshSeq = useKDSStore((s) => s.boardRefreshSeq);
+  const seenRefreshSeq = useRef(refreshSeq);
+  useEffect(() => {
+    if (refreshSeq === seenRefreshSeq.current) return;
+    seenRefreshSeq.current = refreshSeq;
+    if (active) void fetchBoard();
+  }, [refreshSeq, active, fetchBoard]);
 
   // Reaguj na WS poruke i lokalne board promjene.
   useEffect(() => {
@@ -117,6 +202,7 @@ export function useBoardSync(): void {
       switch (detail.type) {
         case WS_MESSAGE_TYPES.BOARD_SYNC:
         case WS_MESSAGE_TYPES.ORDERS_SYNC:
+          snapshotSeqRef.current += 1;
           setBoardRef.current(detail.payload as BoardResponse);
           break;
         case WS_MESSAGE_TYPES.ORDER_UPDATED:
@@ -147,4 +233,6 @@ export function useBoardSync(): void {
       if (refetchTimer) clearTimeout(refetchTimer);
     };
   }, [fetchBoard]);
+
+  return { readRefused };
 }

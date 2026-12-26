@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import { useLocations } from '@/hooks';
 import { useSaveStornoThreshold, useStornoThreshold } from '@/hooks/useStornoThreshold';
@@ -53,7 +54,7 @@ export function StornoThresholdSection() {
             id="storno-location"
             value={locationId}
             onChange={(e) => setPicked(e.target.value)}
-            className="min-h-10 max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            className="min-h-11 max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
           >
             {locations.map((loc) => (
               <option key={loc.id} value={loc.id}>
@@ -71,9 +72,11 @@ export function StornoThresholdSection() {
       ) : !locationId ? (
         <p className="py-4 text-sm text-gray-600 dark:text-gray-300">Nema lokacija.</p>
       ) : query.isError ? (
-        <p role="alert" className="text-sm text-red-700 dark:text-red-400">
-          {describeStornoError(query.error)}
-        </p>
+        <QueryErrorNotice error={query.error}>
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+            {describeStornoError(query.error)}
+          </p>
+        </QueryErrorNotice>
       ) : query.data ? (
         <ThresholdForm key={locationId} data={query.data} />
       ) : null}
@@ -153,9 +156,11 @@ function ThresholdForm({ data }: { data: StornoThreshold }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
           readOnly={!canEdit}
-          aria-describedby="storno-threshold-hint"
+          aria-describedby={
+            error ? 'storno-threshold-error storno-threshold-hint' : 'storno-threshold-hint'
+          }
           aria-invalid={error ? true : undefined}
-          className="min-h-10 max-w-xs rounded border px-3 py-2 text-sm read-only:bg-gray-100 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:read-only:bg-gray-800"
+          className="min-h-11 max-w-xs rounded border px-3 py-2 text-sm read-only:bg-gray-100 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:read-only:bg-gray-800"
         />
         <span id="storno-threshold-hint" className="mt-1 text-xs text-gray-600 dark:text-gray-300">
           Primer: 1.500,00. Prag 0 znači da svaki storno traži šefa.
@@ -163,20 +168,24 @@ function ThresholdForm({ data }: { data: StornoThreshold }) {
       </div>
 
       {error && (
-        <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+        <p
+          id="storno-threshold-error"
+          role="alert"
+          className="text-sm text-red-700 dark:text-red-400"
+        >
           {error}
         </p>
       )}
 
       {canEdit ? (
         <div>
-          <button type="submit" disabled={save.isPending} className="btn-primary min-h-10">
+          <button type="submit" disabled={save.isPending} className="btn-primary min-h-11">
             {save.isPending ? 'Slanje…' : 'Sačuvaj prag'}
           </button>
         </div>
       ) : (
         <p className="text-sm text-gray-600 dark:text-gray-300">
-          Za izmenu je potrebno ovlaštenje <code>settings.manage</code>.
+          Za izmenu je potrebno ovlašćenje <code>settings.manage</code>.
         </p>
       )}
     </form>

@@ -4,12 +4,15 @@ import {
   Injectable,
   Inject,
   NotFoundException,
+  Optional,
   OnModuleInit,
 } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, sql } from 'drizzle-orm';
 import * as crypto from 'node:crypto';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
+import { lockEmployeeRow, markCredentialsChanged, revokeEmployeeKeys } from './mcp-key-revocation';
+import { SessionFreshnessService } from './session-freshness.service';
 import { isValidPin, PIN_LOOKUP_KEY, pinLookup } from '../../common/auth/pin-lookup';
 
 const PIN_INDEX = 'employees_pin_lookup_tenant_idx';
@@ -49,7 +52,9 @@ export class EmployeeService implements OnModuleInit {
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
     private readonly passwordHasher: PasswordHasherService,
-    @Inject(PIN_LOOKUP_KEY) private readonly pinLookupKey: string
+    @Inject(PIN_LOOKUP_KEY) private readonly pinLookupKey: string,
+    // Optional: only used to drop a cached "this token is fresh" answer right after a local write.
+    @Optional() private readonly sessions?: SessionFreshnessService
   ) {}
 
   async create(data: {
@@ -108,25 +113,40 @@ export class EmployeeService implements OnModuleInit {
     tenantId: string,
     employeeId: string,
     pin: string,
-    exec: any = this.db
+    exec: any = this.db,
+    // The first-run wizard gives the owner their very first PIN right after activation: nothing was
+    // reset, so the session that is doing it must not be ended. Every other caller ends sessions.
+    options: { keepSessions?: boolean } = {}
   ): Promise<void> {
     if (!isValidPin(pin)) throw pinFormatError();
     const pinHash = await this.passwordHasher.hash(pin);
-    let rows: Array<{ id: string }>;
-    try {
-      rows = await exec
+    const write = async (tx: any) => {
+      // Revoke first, write second: if the PIN write is refused (taken, not found) the whole
+      // transaction rolls back and the keys are still alive, which is what the tests prove.
+      await lockEmployeeRow(tx, tenantId, employeeId);
+      await revokeEmployeeKeys(tx, tenantId, employeeId);
+      const rows: Array<{ id: string }> = await tx
         .update(schema.employees)
         .set({
           pinHash,
           pinLookup: pinLookup(this.pinLookupKey, tenantId, pin),
           updatedAt: new Date(),
+          // Access tokens issued before this moment stop working (JwtAuthGuard), so a token
+          // stolen before the reset cannot outlive it. Same statement as the PIN itself.
+          ...(options.keepSessions ? {} : { credentialsChangedAt: new Date() }),
         })
         .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)))
         .returning({ id: schema.employees.id });
+      if (!rows.length) throw new NotFoundException('Employee not found');
+    };
+    try {
+      if (exec === this.db) await this.db.transaction(write);
+      else await write(exec);
+      this.sessions?.forget(tenantId, employeeId);
     } catch (err) {
+      if (err instanceof NotFoundException) throw err;
       return rethrowPinTaken(err);
     }
-    if (!rows.length) throw new NotFoundException('Employee not found');
   }
 
   /**
@@ -178,9 +198,12 @@ export class EmployeeService implements OnModuleInit {
   async findActiveInActiveTenant(
     tenantId: string,
     employeeId: string
-  ): Promise<{ locationId: string | null } | null> {
+  ): Promise<{ locationId: string | null; credentialsChangedAt: Date | null } | null> {
     const [row] = await this.db
-      .select({ locationId: schema.employees.locationId })
+      .select({
+        locationId: schema.employees.locationId,
+        credentialsChangedAt: schema.employees.credentialsChangedAt,
+      })
       .from(schema.employees)
       .innerJoin(schema.tenants, eq(schema.tenants.id, schema.employees.tenantId))
       .where(
@@ -192,7 +215,12 @@ export class EmployeeService implements OnModuleInit {
         )
       )
       .limit(1);
-    return row ? { locationId: row.locationId ?? null } : null;
+    return row
+      ? {
+          locationId: row.locationId ?? null,
+          credentialsChangedAt: row.credentialsChangedAt ?? null,
+        }
+      : null;
   }
 
   async findById(id: string, tenantId: string) {
@@ -260,26 +288,45 @@ export class EmployeeService implements OnModuleInit {
     }>,
     tenantId: string
   ) {
-    const [employee] = await this.db
-      .update(schema.employees)
-      // A deactivated employee gives up their PIN in the same statement (see delete()).
-      .set({ ...data, ...(data.isActive === false ? NO_PIN : {}), updatedAt: new Date() })
-      .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
-      .returning();
-    if (!employee) throw new NotFoundException('Employee not found');
+    const employee = await this.db.transaction(async (tx: any) => {
+      await lockEmployeeRow(tx, tenantId, id); // serialise with key creation, like the other changes
+      const [row] = await tx
+        .update(schema.employees)
+        // A deactivated employee gives up their PIN in the same statement (see delete()).
+        .set({
+          ...data,
+          ...(data.isActive === false ? { ...NO_PIN, credentialsChangedAt: new Date() } : {}),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
+        .returning();
+      if (!row) throw new NotFoundException('Employee not found');
+      if (data.isActive === false) await revokeEmployeeKeys(tx, tenantId, id);
+      return row;
+    });
+    this.sessions?.forget(tenantId, id);
     return employee;
   }
 
   async delete(id: string, tenantId: string) {
-    const updated = await this.db
-      .update(schema.employees)
-      // pin_lookup is unique per restaurant, so a leaver who keeps theirs would hold a PIN nobody
-      // else can ever be given. Cleared together with the flag: one statement, no window in which
-      // an inactive employee still owns a PIN.
-      .set({ isActive: false, ...NO_PIN, updatedAt: new Date() })
-      .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
-      .returning({ id: schema.employees.id });
-    if (!updated.length) throw new NotFoundException('Employee not found');
+    await this.db.transaction(async (tx: any) => {
+      const updated = await tx
+        .update(schema.employees)
+        // pin_lookup is unique per restaurant, so a leaver who keeps theirs would hold a PIN nobody
+        // else can ever be given. Cleared together with the flag: one statement, no window in which
+        // an inactive employee still owns a PIN.
+        .set({
+          isActive: false,
+          ...NO_PIN,
+          credentialsChangedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
+        .returning({ id: schema.employees.id });
+      if (!updated.length) throw new NotFoundException('Employee not found');
+      await revokeEmployeeKeys(tx, tenantId, id);
+    });
+    this.sessions?.forget(tenantId, id);
   }
 
   async assignRole(employeeId: string, roleId: string, tenantId: string) {
@@ -290,28 +337,48 @@ export class EmployeeService implements OnModuleInit {
     // the employee let a tenant admin bind ANOTHER tenant's role onto their own
     // staff, which `getRoles` then disclosed by name.
     await this.ensureRoleBelongsToTenant(roleId, tenantId);
-    await this.db
-      .insert(schema.employeeRoles)
-      .values({
-        employeeId,
-        roleId,
-        assignedAt: new Date(),
-      })
-      .onConflictDoNothing({
-        target: [schema.employeeRoles.employeeId, schema.employeeRoles.roleId],
-      });
+    await this.db.transaction(async (tx: any) => {
+      await lockEmployeeRow(tx, tenantId, employeeId); // serialise with key creation
+      const inserted = await tx
+        .insert(schema.employeeRoles)
+        .values({
+          employeeId,
+          roleId,
+          assignedAt: new Date(),
+        })
+        .onConflictDoNothing({
+          target: [schema.employeeRoles.employeeId, schema.employeeRoles.roleId],
+        })
+        .returning({ roleId: schema.employeeRoles.roleId });
+      // Granting a role the employee already holds changes nothing: no session, key or offline
+      // assertion should end because of it.
+      if (!inserted.length) return;
+      // A key was issued under the standing the employee had; a role change ends it, and so does
+      // every access token issued before it.
+      await revokeEmployeeKeys(tx, tenantId, employeeId);
+      await markCredentialsChanged(tx, tenantId, employeeId);
+    });
+    this.sessions?.forget(tenantId, employeeId);
   }
 
   async revokeRole(employeeId: string, roleId: string, tenantId: string) {
     await this.ensureEmployee(employeeId, tenantId);
-    await this.db
-      .delete(schema.employeeRoles)
-      .where(
-        and(
-          eq(schema.employeeRoles.employeeId, employeeId),
-          eq(schema.employeeRoles.roleId, roleId)
+    await this.db.transaction(async (tx: any) => {
+      await lockEmployeeRow(tx, tenantId, employeeId); // serialise with key creation
+      const removed = await tx
+        .delete(schema.employeeRoles)
+        .where(
+          and(
+            eq(schema.employeeRoles.employeeId, employeeId),
+            eq(schema.employeeRoles.roleId, roleId)
+          )
         )
-      );
+        .returning({ roleId: schema.employeeRoles.roleId });
+      if (!removed.length) return; // the employee never held it: nothing changed
+      await revokeEmployeeKeys(tx, tenantId, employeeId);
+      await markCredentialsChanged(tx, tenantId, employeeId);
+    });
+    this.sessions?.forget(tenantId, employeeId);
   }
 
   /**

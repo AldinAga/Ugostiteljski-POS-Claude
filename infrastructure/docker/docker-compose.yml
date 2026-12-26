@@ -119,6 +119,8 @@ services:
       JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
       # Required, 32+ characters, no default; create once and never change (see .env.example).
       PIN_LOOKUP_KEY: ${PIN_LOOKUP_KEY:?PIN_LOOKUP_KEY must be set in .env}
+      # The one address a demo tenant may e-mail. Empty = demos send no e-mail.
+      DEMO_MAIL_ALLOWLIST: ${DEMO_MAIL_ALLOWLIST:-}
       # CSRF tokens use domain-separated HMAC inputs, so the intentional
       # application fallback to JWT_SECRET is safe. Set this only when
       # independent CSRF-secret rotation is desired.
@@ -147,6 +149,9 @@ services:
       # Shared secret for cloud-worker -> cloud-api scheduled triggers
       # (POST /internal/jobs/*). Empty = those routes answer 503.
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
+      # Own secret of internal/demo-tenants (server-to-server from the Centralni admin BFF).
+      # Shorter than 32 characters or empty = those routes answer 503.
+      DEMO_ADMIN_TOKEN: ${DEMO_ADMIN_TOKEN:-}
       # Parent link (Centralni admin). Empty = link not configured, nothing syncs.
       CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
       CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
@@ -210,6 +215,8 @@ services:
       # default noop provider. Defaults match config/index.ts, so an
       # unconfigured stack boots exactly as before.
       WEBHOOK_PROVIDER: ${WEBHOOK_PROVIDER:-noop}
+      # Same value as cloud-api's: the worker re-checks demo tenants per job.
+      DEMO_MAIL_ALLOWLIST: ${DEMO_MAIL_ALLOWLIST:-}
       WEBHOOK_REQUEST_TIMEOUT_MS: ${WEBHOOK_REQUEST_TIMEOUT_MS:-10000}
       # Daily owner summary trigger. Empty values make the job fail loudly
       # (UnrecoverableError) rather than report a run that did nothing.
@@ -250,6 +257,9 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      # Dev only: the standalone server sets NODE_ENV=production itself, and the start gate
+      # (apps/admin-web/lib/productionGuard.ts) refuses http without this switch.
+      ADMIN_WEB_ALLOW_INSECURE_STAGING: 'true'
       PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?PROXY_IDENTITY_ADMIN_WEB must be set in .env}
     networks:
       - ugpos-net

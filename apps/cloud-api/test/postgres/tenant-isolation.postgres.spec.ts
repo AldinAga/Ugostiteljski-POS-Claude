@@ -489,7 +489,10 @@ describe('Tenant isolation — real SQL', () => {
 
     it('does not change item quantity on another tenant order', async () => {
       await expect(
-        orders.updateItemQuantity(b.orderId, b.orderItemId, 99, { tenantId: a.tenantId })
+        orders.updateItemQuantity(b.orderId, b.orderItemId, 99, {
+          tenantId: a.tenantId,
+          allowReduceSent: false,
+        })
       ).rejects.toBeInstanceOf(NotFoundException);
 
       expect((await itemRow(b.orderItemId)).quantity).toBe(2);

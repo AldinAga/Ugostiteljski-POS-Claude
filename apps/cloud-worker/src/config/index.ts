@@ -1,5 +1,7 @@
 import { config } from 'dotenv';
+import { parseDemoMailAllowlist } from '@pos/contracts';
 import { z } from 'zod';
+import { assertNoDemoMailInProduction } from './production-guard.js';
 
 // Load environment variables
 config();
@@ -150,7 +152,20 @@ export const envSchema = z
 /**
  * Parsed environment configuration
  */
+// After dotenv has filled process.env and before anything is parsed: a production worker with a demo
+// mail allowlist stops here with a message that names the variable.
+assertNoDemoMailInProduction(process.env);
+
 export const env = envSchema.parse(process.env);
+
+/**
+ * The one address a demo tenant may e-mail (DEMO_MAIL_ALLOWLIST), validated and canonicalised
+ * by the same function cloud-api uses. `allowlist` is null when unset or invalid; `problem`
+ * carries the reason for NotificationWorker to log at startup (this module cannot log: the
+ * logger imports it).
+ */
+const demoMail = parseDemoMailAllowlist(process.env.DEMO_MAIL_ALLOWLIST);
+export const demoMailConfig = { allowlist: demoMail.address, problem: demoMail.problem };
 
 /**
  * Parse a REDIS_URL into ioredis connection options.

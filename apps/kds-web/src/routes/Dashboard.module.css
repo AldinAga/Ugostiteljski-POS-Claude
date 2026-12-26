@@ -116,6 +116,7 @@
 
 .expoLink {
   align-self: flex-start;
+  margin-bottom: var(--spacing-lg);
   display: inline-flex;
   align-items: center;
   min-height: 64px;

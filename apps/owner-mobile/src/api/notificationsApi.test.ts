@@ -236,3 +236,23 @@ describe('isEmptyDailySummary', () => {
     expect(isEmptyDailySummary(makeItem({ payload: { orders: 0, revenueMinor: 0 } }))).toBe(false);
   });
 });
+
+describe('notification rules API', () => {
+  beforeEach(() => {
+    get.mockReset();
+    patch.mockReset();
+  });
+
+  it('GETs /notification-rules', async () => {
+    get.mockResolvedValue([]);
+    await notificationsApi.listRules();
+    expect(get).toHaveBeenCalledWith('/notification-rules');
+  });
+
+  it('PATCHes /notification-rules/:ruleId with the body untouched', async () => {
+    patch.mockResolvedValue({});
+    const body = { enabled: true, conditions: { field: 'amountMinor', op: 'gte', value: 320000 } };
+    await notificationsApi.updateRule('rule/1', body);
+    expect(patch).toHaveBeenCalledWith('/notification-rules/rule%2F1', body);
+  });
+});

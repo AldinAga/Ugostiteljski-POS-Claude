@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { getLicenceLock, setLicenceLock } from '../licence/licenceLock';
 import { createAuthFlow, NoTenantsError, type AuthFlowDeps } from './authFlow';
 
 const SESSION = {
@@ -103,5 +104,15 @@ describe('authFlow.logout', () => {
     (deps.unregisterPush as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('keychain'));
     await expect(flow.logout()).resolves.toBeUndefined();
     expect(deps.clearSession).toHaveBeenCalled();
+  });
+});
+
+describe('authFlow licence lock', () => {
+  it('drops the previous tenant licence lock when another tenant signs in', async () => {
+    const { flow } = setup(TWO);
+    await flow.login('a@b.rs', 'pw');
+    setLicenceLock('subscription_expired');
+    await flow.loginToTenant('t2');
+    expect(getLicenceLock()).toBeNull();
   });
 });

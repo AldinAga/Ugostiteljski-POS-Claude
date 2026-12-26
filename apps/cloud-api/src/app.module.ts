@@ -23,6 +23,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { OwnerModule } from './modules/owner/owner.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { ParentLinkModule } from './modules/parent-link/parent-link.module';
+import { DemoTenantModule } from './modules/demo-tenant/demo-tenant.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { TelemetryModule } from './modules/telemetry/telemetry.module';
@@ -42,6 +43,7 @@ import { IdempotencyInterceptor } from './common/idempotency/idempotency.interce
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { UpdatesModule } from './modules/updates/updates.module';
 import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
+import { defaultRequestBody } from './common/middleware/default-request-body.middleware';
 import {
   CsrfInterceptor,
   GatewayTerminalGuard,
@@ -101,6 +103,7 @@ import { TerminalAwareThrottlerGuard } from './common/guards/terminal-aware-thro
     OwnerModule,
     OnboardingModule,
     ParentLinkModule,
+    DemoTenantModule,
     DevicesModule,
     SyncModule,
     // Client crash-report ingest (docs/crash-reporting.md). Always
@@ -193,7 +196,12 @@ import { TerminalAwareThrottlerGuard } from './common/guards/terminal-aware-thro
 export class AppModule {
   configure(consumer: any) {
     consumer
-      .apply(CorrelationIdMiddleware, RequestLoggingMiddleware, MetricsMiddleware)
-      .forRoutes('*');
+      .apply(
+        CorrelationIdMiddleware,
+        RequestLoggingMiddleware,
+        MetricsMiddleware,
+        defaultRequestBody
+      )
+      .forRoutes('{*splat}'); // Express 5 names its wildcard; a bare '*' only works through a startup auto-convert
   }
 }

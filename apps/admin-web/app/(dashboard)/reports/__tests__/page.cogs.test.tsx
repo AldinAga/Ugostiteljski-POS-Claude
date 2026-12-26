@@ -9,6 +9,10 @@ vi.mock('@/lib/cogsFlag', () => ({
   },
 }));
 
+vi.mock('@/hooks/useMarginReport', () => ({
+  useCogsReport: () => ({ status: 'loading' }),
+}));
+
 const idle = { data: undefined, isLoading: false, isError: false };
 
 vi.mock('@/stores/auth-store', () => ({
@@ -54,11 +58,11 @@ describe('Reports page — "Marža" (COGS) tab behind the flag', () => {
     expect(document.getElementById('reports-panel-cogs')).toBeNull();
   });
 
-  it('shows the tab with the honest "unavailable" state when the flag is on', () => {
+  it('shows the tab with the panel when the flag is on', () => {
     flag.on = true;
     render(<ReportsPage />);
     fireEvent.click(screen.getByRole('tab', { name: 'Marža' }));
     expect(document.getElementById('reports-panel-cogs')).not.toBeNull();
-    expect(screen.getByText(/još nije dostupan/)).toBeTruthy();
+    expect(screen.getByText('Učitavanje…')).toBeTruthy();
   });
 });

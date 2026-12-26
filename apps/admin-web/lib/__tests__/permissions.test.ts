@@ -91,6 +91,7 @@ describe('PERMISSIONS catalog', () => {
     'kds.orders.view',
     'inventory.stock.read',
     'pos.tables.manage',
+    'orders.read',
   ]);
 
   it('labels every fail-closed read key in Serbian', () => {

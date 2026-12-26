@@ -1,10 +1,15 @@
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { HeaderBackButton } from '../components/HeaderBackButton';
 import { MainTabNavigator } from './MainTabNavigator';
 import { InventoryScreen } from '../screens/InventoryScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { CashSessionsScreen } from '../screens/CashSessionsScreen';
 import { CashSessionDetailScreen } from '../screens/CashSessionDetailScreen';
+import { CogsMarginScreen } from '../screens/CogsMarginScreen';
+import { LicenseScreen } from '../screens/LicenseScreen';
+import { config } from '../utils/config';
+import { useLicenceStatusPoll } from '../licence/useLicenceStatusPoll';
 import { useTheme } from '../stores/ThemeContext';
 import { LocationScopeProvider } from '../stores/LocationScopeContext';
 import { MainStackParamList } from '../types';
@@ -21,6 +26,7 @@ const Stack = createNativeStackNavigator<MainStackParamList>();
  */
 export function MainNavigator() {
   const { theme } = useTheme();
+  useLicenceStatusPoll();
 
   return (
     <LocationScopeProvider>
@@ -29,6 +35,7 @@ export function MainNavigator() {
           headerStyle: { backgroundColor: theme.colors.surface },
           headerTintColor: theme.colors.text,
           headerTitleStyle: { color: theme.colors.text },
+          headerLeft: () => <HeaderBackButton />,
         }}
       >
         <Stack.Screen name="Tabs" component={MainTabNavigator} options={{ headerShown: false }} />
@@ -37,6 +44,20 @@ export function MainNavigator() {
           component={InventoryScreen}
           options={{ title: 'Zalihe', headerBackTitle: 'Nazad' }}
         />
+        {config.features.cogsMargin ? (
+          <Stack.Screen
+            name="CogsMargin"
+            component={CogsMarginScreen}
+            options={{ title: 'Marža (COGS)', headerBackTitle: 'Nazad' }}
+          />
+        ) : null}
+        {config.features.license ? (
+          <Stack.Screen
+            name="License"
+            component={LicenseScreen}
+            options={{ title: 'Licenca i pretplata', headerBackTitle: 'Nazad' }}
+          />
+        ) : null}
         <Stack.Screen
           name="Profile"
           component={ProfileScreen}

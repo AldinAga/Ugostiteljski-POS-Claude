@@ -3,6 +3,7 @@ import {
   assignedGroupIds,
   diffGroupIds,
   groupRule,
+  minorToInput,
   modifierErrorMessage,
   parseGroupForm,
   parsePriceDeltaMinor,
@@ -71,5 +72,14 @@ describe('pomoćne funkcije', () => {
   it('pravilo grupe za neograničeno', () => {
     expect(groupRule({ minSelect: 1, maxSelect: null })).toBe('najmanje 1, bez gornje granice');
     expect(groupRule({ minSelect: 1, maxSelect: 3 })).toBe('1–3');
+  });
+});
+
+describe('minorToInput', () => {
+  it('prikazuje cenu sa zarezom bez tačke za hiljade, celobrojnom matematikom', () => {
+    expect(minorToInput(250)).toBe('2,50');
+    expect(minorToInput(123450)).toBe('1234,50');
+    expect(minorToInput(-150)).toBe('-1,50');
+    expect(minorToInput(5)).toBe('0,05');
   });
 });

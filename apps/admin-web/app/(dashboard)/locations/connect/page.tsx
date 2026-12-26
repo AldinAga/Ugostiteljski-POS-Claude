@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import Link from 'next/link';
 import {
   Check,
@@ -441,9 +442,15 @@ export default function ConnectRestaurantPage() {
             </div>
 
             {locationsQuery.isLoading ? (
-              <p className="flex items-center gap-2 text-sm text-gray-500">
+              <p className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Učitavam lokacije…
               </p>
+            ) : locationsQuery.isError ? (
+              <QueryErrorNotice error={locationsQuery.error}>
+                <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+                  Nije moguće učitati lokacije.
+                </p>
+              </QueryErrorNotice>
             ) : locations.length === 0 ? (
               <p className="text-sm text-gray-600 dark:text-gray-300">
                 Još nema aktivnih lokacija.{' '}
@@ -482,7 +489,9 @@ export default function ConnectRestaurantPage() {
                         <span className="block truncate font-medium text-gray-900 dark:text-white">
                           {loc.name}
                         </span>
-                        <span className="block text-xs text-gray-500">{loc.code}</span>
+                        <span className="block text-xs text-gray-500 dark:text-gray-400">
+                          {loc.code}
+                        </span>
                       </span>
                     </button>
                   );
@@ -615,7 +624,7 @@ export default function ConnectRestaurantPage() {
                     setClaimedHost(null);
                     setTyped('');
                   }}
-                  className="inline-flex min-h-10 items-center font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 dark:text-primary-300"
+                  className="inline-flex min-h-11 items-center font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 dark:text-primary-300"
                 >
                   Unesite drugi kod
                 </button>
@@ -624,7 +633,7 @@ export default function ConnectRestaurantPage() {
                 type="button"
                 onClick={createCode}
                 disabled={generate.isPending}
-                className="inline-flex min-h-10 items-center font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-60 dark:text-primary-300"
+                className="inline-flex min-h-11 items-center font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-60 dark:text-primary-300"
               >
                 Gateway ne prikazuje kod?
               </button>
@@ -648,9 +657,13 @@ export default function ConnectRestaurantPage() {
                 {formatCode(issued.code)}
               </p>
               {expired ? (
-                <p className="text-sm font-medium text-red-600">Kod je istekao.</p>
+                <p role="status" className="text-sm font-medium text-red-600 dark:text-red-400">
+                  Kod je istekao.
+                </p>
               ) : (
-                <p className="text-sm tabular-nums text-gray-500">Važi još {gatewayLeft}</p>
+                <p className="text-sm tabular-nums text-gray-500 dark:text-gray-400">
+                  Važi još {gatewayLeft}
+                </p>
               )}
               <div className="mt-4 flex justify-center gap-2">
                 {expired ? (
@@ -665,7 +678,7 @@ export default function ConnectRestaurantPage() {
                   <button
                     type="button"
                     onClick={copyCode}
-                    className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
                   >
                     {copied ? (
                       <Check className="h-4 w-4 text-emerald-600" aria-hidden />
@@ -692,7 +705,7 @@ export default function ConnectRestaurantPage() {
                   <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
                     Izaberite gateway
                   </h3>
-                  <p className="text-xs text-gray-500">
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
                     Oznaka mora da se poklapa sa oznakom na stranici gateway-a.
                   </p>
                   <ul className="grid gap-2 sm:grid-cols-2">
@@ -824,7 +837,7 @@ export default function ConnectRestaurantPage() {
                         </span>
                         <div>
                           <p className="font-medium text-gray-900 dark:text-white">{t.name}</p>
-                          <p className="text-xs text-gray-500">
+                          <p className="text-xs text-gray-500 dark:text-gray-400">
                             {t.deviceType === 'kds' ? 'Kuhinjski ekran' : 'Kasa'}
                             {t.stationName ? ` · ${t.stationName}` : ''}
                           </p>
@@ -836,7 +849,7 @@ export default function ConnectRestaurantPage() {
                           type="button"
                           onClick={() => setConfirm({ kind: 'device', id: t.id })}
                           aria-label={`Ukloni uređaj ${t.name}`}
-                          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:hover:bg-red-950/30"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden /> Ukloni uređaj
                         </button>
@@ -899,7 +912,7 @@ export default function ConnectRestaurantPage() {
               <button
                 type="button"
                 onClick={restart}
-                className="min-h-10 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
+                className="min-h-11 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
               >
                 Poveži još jedan restoran
               </button>
@@ -978,7 +991,7 @@ function ConfirmBar({
         <button
           type="button"
           onClick={onCancel}
-          className="min-h-10 rounded-lg border border-red-200 px-3 py-1.5 font-medium transition hover:bg-white/60 dark:border-red-900"
+          className="min-h-11 rounded-lg border border-red-200 px-3 py-1.5 font-medium transition hover:bg-white/60 dark:border-red-900"
         >
           Otkaži
         </button>
@@ -986,7 +999,7 @@ function ConfirmBar({
           type="button"
           disabled={busy}
           onClick={onConfirm}
-          className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-red-600 px-3 py-1.5 font-medium text-white transition hover:bg-red-700 disabled:opacity-60"
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-red-600 px-3 py-1.5 font-medium text-white transition hover:bg-red-700 disabled:opacity-60"
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
           Potvrdi

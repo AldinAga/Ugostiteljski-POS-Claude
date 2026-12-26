@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "clean": "rm -rf .next dist node_modules",
     "test:browser": "playwright test",
+    "e2e:staging": "playwright test",
     "test:browser:typecheck": "tsc -p e2e/tsconfig.json --noEmit"
   },
   "dependencies": {
@@ -40,15 +41,15 @@
     "@types/react-dom": "^19.3.0",
     "@typescript-eslint/eslint-plugin": "^8.0.0",
     "@typescript-eslint/parser": "^8.0.0",
-    "@vitejs/plugin-react": "^4.3.0",
-    "autoprefixer": "^10.4.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "autoprefixer": "^10.7.1",
     "eslint": "^8.57.0",
     "eslint-config-next": "^15.5.24",
-    "jsdom": "^24.0.0",
+    "jsdom": "^29.1.1",
     "postcss": "^8.4.0",
     "tailwindcss": "^3.4.0",
     "typescript": "^5.5.3",
-    "vitest": "^1.6.0"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=18.0.0"

@@ -1,7 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useCreateStockCount, useStockCounts } from '@/hooks';
+import { licenceErrorText } from '@/lib/licenceError';
 import type { StockCount, Warehouse } from '@/types';
 import StockCountScreen from './StockCountScreen';
 
@@ -64,7 +66,7 @@ export default function StockCountsTab({
             <select
               value={warehouseId}
               onChange={(e) => setWarehouseId(e.target.value)}
-              className="min-h-10 rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-11 rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
             >
               <option value="">Izaberite skladište</option>
               {warehouses.map((w) => (
@@ -76,20 +78,31 @@ export default function StockCountsTab({
           </label>
           <button
             type="submit"
-            className="btn-primary min-h-10"
+            className="btn-primary min-h-11"
             disabled={!warehouseId || create.isPending}
           >
             Pokreni popis
           </button>
         </form>
       )}
-      {error && (
+      {/* A refused list read and a refused start carry the same licence text: show it once. */}
+      {error && error !== (counts.isError ? licenceErrorText(counts.error, null) : null) && (
         <p role="alert" className="text-red-700 dark:text-red-300">
           {error}
         </p>
       )}
-      {(counts.data ?? []).length === 0 ? (
-        <p className="text-center text-gray-500">Nema popisa zaliha.</p>
+      {counts.isLoading ? (
+        <p role="status" className="text-center text-gray-600 dark:text-gray-300">
+          Učitavanje…
+        </p>
+      ) : counts.isError ? (
+        <QueryErrorNotice error={counts.error}>
+          <p role="alert" className="text-center text-red-700 dark:text-red-300">
+            Nije moguće učitati popise zaliha.
+          </p>
+        </QueryErrorNotice>
+      ) : (counts.data ?? []).length === 0 ? (
+        <p className="text-center text-gray-600 dark:text-gray-300">Nema popisa zaliha.</p>
       ) : (
         <ul className="space-y-2">
           {(counts.data ?? []).map((c) => (
@@ -102,7 +115,8 @@ export default function StockCountsTab({
               </span>
               <button
                 type="button"
-                className="rounded border px-3 py-1 min-h-10 dark:border-gray-600"
+                aria-label={`Otvori popis: ${nameOf(c.warehouseId)}`}
+                className="rounded border px-3 py-1 min-h-11 dark:border-gray-600"
                 onClick={() => setOpen(c)}
               >
                 Otvori

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { clearBoardCaches } from '@/utils/clearBoardCaches';
 import { takePairingNotice } from '@/utils/deviceRejected';
 import {
   clearDeviceCredential,
@@ -99,6 +100,7 @@ export const usePairingStore = create<PairingState>((set) => ({
 
   unpair: () => {
     clearDeviceCredential();
+    clearBoardCaches();
     set({ error: null, errorKind: null });
   },
 
@@ -111,6 +113,7 @@ export function hasUsablePairing(): boolean {
   if (stored && !stored.tenantId) {
     // A pairing without a tenant could only guess a restaurant. Ask to be approved again.
     clearDeviceCredential();
+    clearBoardCaches();
     return false;
   }
   return stored !== null;

@@ -146,6 +146,62 @@ function orderTotals(items: DemoOrderItem[]) {
   return totals;
 }
 
+/**
+ * Four guests, one bill: the first pays cash for the pasta, the water and half of the cevapi;
+ * the second pays the other half of the cevapi by card; the third pays the dessert by card.
+ * One line shared by two payments is the case that shows why allocations are per line.
+ */
+function buildSplitBill(
+  rng: Rng,
+  now: Date,
+  orderNumber: number,
+  tableKey: string
+): DemoScenario['splitBill'] {
+  const key = `o${orderNumber}`;
+  const items = ['P-MARG', 'G-CEVAP', 'D-TIRA', 'B-WATER'].map((sku, idx) =>
+    buildItem(rng, key, idx, sku, 'served')
+  );
+  const [pasta, cevapi, dessert, water] = items;
+  const half = Math.floor(cevapi.totals.totalMinor / 2);
+  const line = (it: DemoOrderItem, amountMinor = it.totals.totalMinor) => ({
+    itemKey: it.key,
+    amountMinor,
+  });
+  return {
+    order: {
+      key,
+      orderNumber,
+      tableKey,
+      employeeKey: 'waiter',
+      status: 'sent',
+      band: 'open',
+      guestCount: 4,
+      openedAt: new Date(now.getTime() - 50 * MINUTE),
+      closedAt: null,
+      items,
+      totals: orderTotals(items),
+      payments: [],
+    },
+    shares: [
+      {
+        method: 'CASH',
+        reference: null,
+        allocations: [line(pasta), line(water), line(cevapi, half)],
+      },
+      {
+        method: 'CARD',
+        reference: `AUTH-${String(100000 + orderNumber * 7919).slice(-6)}`,
+        allocations: [line(cevapi, cevapi.totals.totalMinor - half)],
+      },
+      {
+        method: 'CARD',
+        reference: `AUTH-${String(100000 + orderNumber * 7919 + 1).slice(-6)}`,
+        allocations: [line(dessert)],
+      },
+    ],
+  };
+}
+
 export function buildDemoScenario(
   now: Date,
   rngSeed: number,
@@ -293,6 +349,9 @@ export function buildDemoScenario(
     },
   ];
 
+  // Drawn last, so every order above is identical to what the seed produced before this bill existed.
+  const splitBill = buildSplitBill(rng, now, ++orderNumber, allTables[allTables.length - 1]);
+
   // Deep copy at the boundary: the menu constants are module-level singletons,
   // and a caller (the writer, a test) mutating the returned scenario must never
   // change what the next build — for another tenant — produces.
@@ -310,6 +369,7 @@ export function buildDemoScenario(
     stations: DEMO_STATIONS,
     areas: DEMO_AREAS,
     orders,
+    splitBill,
     cashSessions,
     productionTickets,
     guestRequests,

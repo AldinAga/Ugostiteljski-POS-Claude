@@ -19,6 +19,27 @@ export function formatMinorAmount(minor: number | null | undefined): string {
   return `${value < 0 ? '-' : ''}${whole},${para}`;
 }
 
+/** 123400 -> "1.234,00 din."; unknown (null/undefined/NaN) -> "—", never 0. */
+export function formatDin(minor: number | null | undefined): string {
+  if (minor === null || minor === undefined || !Number.isFinite(minor)) return '—';
+  return `${formatMinorAmount(minor)} din.`;
+}
+
+/** RSD is shown as "din.", any other currency keeps its code. */
+export function formatMoney(minor: number | null | undefined, currency = 'RSD'): string {
+  return currency === 'RSD' ? formatDin(minor) : formatMinorMoney(minor, currency);
+}
+
+/**
+ * Editable text for a price field, no grouping: 123450 -> "1234,50". Integer math.
+ * Unknown (null/undefined/NaN) is an empty field, never "0,00": a form prefilled with
+ * zero could be saved as a real price of zero.
+ */
+export function formatMinorInput(minor: number | null | undefined): string {
+  if (minor === null || minor === undefined || !Number.isFinite(minor)) return '';
+  return formatMinorAmount(minor).replace(/\./g, '');
+}
+
 /** 123400 -> "1.234,00 RSD". */
 export function formatMinorMoney(minor: number | null | undefined, currency = 'RSD'): string {
   return `${formatMinorAmount(minor)} ${currency}`;

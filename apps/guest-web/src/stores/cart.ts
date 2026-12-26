@@ -1,9 +1,12 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
+import { isServiceUnavailable } from '@/api/unavailable';
+import { isRateLimited, retryAfterMs } from '@/api/rateLimit';
 import { useSessionStore } from '@/stores/session';
-import { t, useLangStore } from '@/i18n';
+import { t, useLangStore, type MessageKey } from '@/i18n';
 import { clearLastOrder, loadLastOrder, saveLastOrder } from '@/stores/lastOrder';
 import { newIdempotencyKey } from '@/utils/idempotency';
+import { cartSource, loadAttempt, loadCart, saveAttempt, saveCart } from '@/stores/cartPersist';
 import type { Product } from '@/stores/catalog';
 import { modifierDeltaMinor, type CartModifier } from '@/utils/modifierSelection';
 
@@ -26,6 +29,12 @@ interface CartState {
   items: GuestCartItem[];
   isSubmitting: boolean;
   error: string | null;
+  /** Set when `error` is one of our own sentences, so the view re-translates it on a language switch. */
+  errorKey: MessageKey | null;
+  /** The server refused ordering (licence/module): sending again cannot work, so the button locks. */
+  orderLocked: boolean;
+  /** A 429 just happened: the send button stays locked for Retry-After so taps cannot loop. */
+  rateLimited: boolean;
   lastOrderId: string | null;
 
   addProduct: (product: Product, options?: { modifiers?: CartModifier[]; note?: string }) => void;
@@ -48,12 +57,41 @@ function serverMessage(err: unknown): string | undefined {
   return typeof message === 'string' && message.trim() ? message : undefined;
 }
 
+/**
+ * One order attempt: the keys and progress are reused by every retry of the SAME cart, so a
+ * timeout followed by a retry replays the server's cached create/send instead of opening a
+ * second order. add-item has no server key, so `added` stops a retry from adding lines twice.
+ * Kept in memory only: after a reload the guest starts a fresh attempt (shortcut: a reload
+ * between create and send can leave one orphan order; upgrade by persisting the attempt).
+ */
+interface Attempt {
+  sig: string;
+  createKey: string;
+  sendKey: string;
+  /** One durable id per cart line: add-item is deduped by it on the server, so a lost response is safe to retry. */
+  itemIds: string[];
+  orderId: string | null;
+  added: number;
+}
+let attempt: Attempt | null = null;
+let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
+
+// Any change to the cart (lines, quantity, note, modifiers) yields a new signature, hence a new attempt.
+const cartSignature = (items: GuestCartItem[]) =>
+  JSON.stringify(items.map((i) => [i.id, i.productId, i.quantity, i.note, i.modifiers]));
+
+// Every change to the attempt is mirrored to sessionStorage, so a reload cannot lose its keys.
+const persistAttempt = () => saveAttempt(cartSource(useSessionStore.getState().session), attempt);
+
 export const useCartStore = create<CartState>((set, get) => ({
-  items: [],
+  items: loadCart(cartSource(useSessionStore.getState().session)),
   isSubmitting: false,
   error: null,
+  errorKey: null,
+  orderLocked: false,
+  rateLimited: false,
   // Restored after a reload so /poslato keeps tracking the order; null for another session.
-  lastOrderId: loadLastOrder(useSessionStore.getState().session?.accessToken),
+  lastOrderId: loadLastOrder(cartSource(useSessionStore.getState().session)),
 
   // Tapping a product tile adds one, or increments the existing line for that product --
   // merged by productId so the cart reads as "2x Espresso," not two separate 1x lines, the
@@ -115,7 +153,7 @@ export const useCartStore = create<CartState>((set, get) => ({
     }));
   },
 
-  clearError: () => set({ error: null }),
+  clearError: () => set({ error: null, errorKey: null }),
 
   // Three calls in sequence (create -> add each item -> send to kitchen), same shape as
   // pos-web's own order flow -- the difference is this hits cloud-api directly rather than
@@ -131,25 +169,49 @@ export const useCartStore = create<CartState>((set, get) => ({
   // doesn't expect it would be harmless, but matching the server's actual contract exactly
   // (not "every write gets a key, just in case") is the point.
   submitOrder: async () => {
+    // One request chain in flight; a double tap must not start a second one.
+    if (get().isSubmitting || get().rateLimited) return;
     const { items } = get();
     const session = useSessionStore.getState().session;
     if (!session || items.length === 0) return;
 
-    set({ isSubmitting: true, error: null });
-    try {
-      const order = await apiClient.post<OrderCreateResponse>(
-        '/orders',
-        {
-          locationId: session.locationId,
-          tableId: session.tableId,
-          type: 'dine_in',
-          employeeId: session.employeeId,
-        },
-        { headers: { 'Idempotency-Key': newIdempotencyKey() } }
-      );
+    const sig = cartSignature(items);
+    attempt ??= loadAttempt(cartSource(session));
+    if (!attempt || attempt.sig !== sig) {
+      attempt = {
+        sig,
+        createKey: newIdempotencyKey(),
+        sendKey: newIdempotencyKey(),
+        itemIds: items.map(() => newIdempotencyKey()),
+        orderId: null,
+        added: 0,
+      };
+    }
+    persistAttempt();
+    const a = attempt;
 
-      for (const item of items) {
-        await apiClient.post(`/orders/${order.id}/items`, {
+    set({ isSubmitting: true, error: null, errorKey: null });
+    try {
+      if (!a.orderId) {
+        const order = await apiClient.post<OrderCreateResponse>(
+          '/orders',
+          {
+            locationId: session.locationId,
+            tableId: session.tableId,
+            type: 'dine_in',
+            employeeId: session.employeeId,
+          },
+          { headers: { 'Idempotency-Key': a.createKey } }
+        );
+        a.orderId = order.id;
+        persistAttempt();
+      }
+      const orderId = a.orderId;
+
+      const firstLine = a.added; // a.added grows inside the loop
+      for (const [index, item] of items.slice(firstLine).entries()) {
+        await apiClient.post(`/orders/${orderId}/items`, {
+          id: a.itemIds[firstLine + index],
           productId: item.productId,
           productName: item.productName,
           quantity: item.quantity,
@@ -158,37 +220,119 @@ export const useCartStore = create<CartState>((set, get) => ({
           ...(item.note.trim() ? { note: item.note.trim() } : {}),
           employeeId: session.employeeId,
         });
+        a.added += 1;
+        persistAttempt();
       }
 
       await apiClient.post(
-        `/orders/${order.id}/send-to-kitchen`,
+        `/orders/${orderId}/send-to-kitchen`,
         { employeeId: session.employeeId },
-        { headers: { 'Idempotency-Key': newIdempotencyKey() } }
+        { headers: { 'Idempotency-Key': a.sendKey } }
       );
 
-      saveLastOrder(order.id, session.accessToken);
-      set({ items: [], isSubmitting: false, lastOrderId: order.id });
+      attempt = null;
+      persistAttempt();
+      const source = cartSource(session);
+      if (source) saveLastOrder(orderId, source);
+      set({ items: [], isSubmitting: false, lastOrderId: orderId });
     } catch (err) {
       // The server's own (Serbian) sentence when it gave one -- e.g. „Porudžbinu sada vodi
       // konobar — pozovite konobara“ once a till has taken the table over; the "Pozovi
       // konobara" button keeps working. Axios's own English text is never shown to a guest.
       // The server's sentences are Serbian only and carry no code to map, so other languages get
       // the generic text rather than a Serbian sentence in the middle of an English page.
-      const fromServer = useLangStore.getState().lang === 'sr' ? serverMessage(err) : undefined;
-      set({ isSubmitting: false, error: fromServer ?? t('cart.submitFailed') });
+      if (isServiceUnavailable(err)) {
+        // Not retryable and the server text is a technical English sentence: say so plainly.
+        set({
+          isSubmitting: false,
+          error: t('unavailable.order'),
+          errorKey: 'unavailable.order',
+          orderLocked: true,
+        });
+        return;
+      }
+      // 429: nothing was created or changed; keep the attempt so the retry replays the same keys.
+      if (isRateLimited(err)) {
+        clearTimeout(rateLimitTimer);
+        rateLimitTimer = setTimeout(() => set({ rateLimited: false }), retryAfterMs(err));
+        set({
+          isSubmitting: false,
+          rateLimited: true,
+          error: t('order.retry.rateLimited'),
+          errorKey: 'order.retry.rateLimited',
+        });
+        return;
+      }
+      // 409: the order itself is dead (bill already paid, taken over by a till, ...). Resuming it
+      // after a reload would keep the guest on it with an unchanged cart, so the next tap starts
+      // a fresh order; the cart stays.
+      if ((err as { response?: { status?: number } } | null)?.response?.status === 409) {
+        attempt = null;
+        persistAttempt();
+      }
+      const httpStatus = (err as { response?: { status?: number } } | null)?.response?.status;
+      // Only a 4xx carries a sentence meant for the guest. A 5xx body is Nest's English default
+      // ("Internal server error") or a proxy page, so it never reaches the screen.
+      const fromServer =
+        useLangStore.getState().lang === 'sr' && !(httpStatus && httpStatus >= 500)
+          ? serverMessage(err)
+          : undefined;
+      // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
+      // and say a retry is safe. Same keys go out next time.
+      const noResponse = !(err as { response?: unknown } | null)?.response;
+      const errorKey: MessageKey = noResponse
+        ? 'order.retry.network'
+        : httpStatus && httpStatus >= 500
+          ? 'order.retry.server'
+          : 'cart.submitFailed';
+      set({
+        isSubmitting: false,
+        error: fromServer ?? t(errorKey),
+        errorKey: fromServer ? null : errorKey,
+      });
     }
   },
 
   reset: () => {
+    clearTimeout(rateLimitTimer);
+    attempt = null;
+    persistAttempt();
     clearLastOrder();
-    set({ items: [], error: null, lastOrderId: null });
+    set({
+      items: [],
+      error: null,
+      errorKey: null,
+      orderLocked: false,
+      rateLimited: false,
+      lastOrderId: null,
+    });
   },
 }));
+
+const CLEAN_REFUSAL = { error: null, errorKey: null, orderLocked: false } as const;
 
 // The session ended (401, re-scan, other table): the remembered order is not this guest's any more.
 useSessionStore.subscribe((state) => {
   if (!state.session) {
     clearLastOrder();
-    useCartStore.setState({ lastOrderId: null });
+    useCartStore.setState({ lastOrderId: null, items: [], ...CLEAN_REFUSAL });
+    attempt = null;
+    saveAttempt(null, null);
+  } else {
+    // A different table/tenant gets an empty cart; the same one gets its saved lines back.
+    // A new session may belong to a restaurant whose licence is back, so a refusal does not carry over.
+    useCartStore.setState({
+      items: loadCart(cartSource(state.session)),
+      // Same table in this tab: the guest scanned again and keeps their own unfinished order;
+      // another table or tenant starts clean.
+      lastOrderId: loadLastOrder(cartSource(state.session)),
+      ...CLEAN_REFUSAL,
+    });
   }
+});
+
+// Persist the cart per table/tenant so a reload or a dropped connection never loses it.
+useCartStore.subscribe((state, prev) => {
+  if (state.items !== prev.items)
+    saveCart(cartSource(useSessionStore.getState().session), state.items);
 });

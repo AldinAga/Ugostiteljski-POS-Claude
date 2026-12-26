@@ -1,13 +1,15 @@
 import { createGateway } from './core/gateway.js';
-import { loadConfig } from './config/index.js';
+import { loadConfig, parseFiscalProduction, parseSplitByItem } from './config/index.js';
 import { resolveGatewaySecrets } from './bootstrap/resolve-secrets.js';
 import { createLogger } from './core/logger.js';
 import { createDatabase } from './database/connection.js';
 import { registerHealthRoutes } from './api/health.js';
+import { registerBackupRoutes } from './api/backup-routes.js';
 import { registerApiRoutes } from './api/routes.js';
 import { registerAdminPage } from './api/admin-page.js';
 import { registerStickerPage } from './api/sticker-page.js';
 import { baseLinkInput, registerCloudLinkRoutes } from './api/cloud-link-routes.js';
+import { logHardLockAllowlist } from './components/hard-lock-allowlist-check.js';
 import os from 'node:os';
 import {
   applyCloudLink,
@@ -21,12 +23,18 @@ import {
 } from './bootstrap/cloud-link.js';
 import { registerMetricsRoutes } from './api/metrics-routes.js';
 import { gatewayHelmetOptions, registerAppHosting } from './api/app-hosting.js';
+import { gatewayCorsOptions } from './api/cors-options.js';
 import { registerCloudProxy } from './api/cloud-proxy.js';
 import { registerLocalWebSocket } from './api/websocket.js';
 import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
+import { FiscalLocationState } from './components/fiscal/fiscal-location-state.js';
+import {
+  HttpProviderModeClient,
+  ProviderModePuller,
+} from './components/fiscal/fiscal-provider-mode.js';
 import { AnnounceWorker } from './components/announce-worker.js';
 import { ClaimWatcher } from './components/claim-watcher.js';
 import { dockerAddressWarning, lanUrls, routeAddress } from './components/lan-urls.js';
@@ -39,11 +47,20 @@ import {
 } from './components/terminal-report.js';
 import { UpdateWorker, defaultInstallsRoot, hasTrustedPublicKey } from './update/update-worker.js';
 import { InboxProcessor } from './components/inbox-processor.js';
-import { HardLockManager, hardLockAllowlist } from './components/hard-lock.js';
+import {
+  HardLockManager,
+  hardLockAllowlist,
+  installHardLock,
+  locationPrinterLookup,
+  startLockTimer,
+  paidOrderLookup,
+} from './components/hard-lock.js';
 import { LicenceStore } from './licensing/licence-store.js';
 import { LicenceClient } from './licensing/licence-client.js';
-import { LicenceManager, parseRootKeySet } from './licensing/licence-manager.js';
+import { LicenceManager, loadRootKeySet } from './licensing/licence-manager.js';
 import { TrustedClock } from './licensing/trusted-clock.js';
+import { LocalKdsService } from './components/kds/local-kds.service.js';
+import { createKdsSyncHooks } from './components/kds/kds-sync-hooks.js';
 import { DevicePairingService } from './components/device-pairing.js';
 import { HttpTerminalClaimClient } from './components/cloud-terminal-claim.js';
 import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
@@ -70,6 +87,7 @@ import { FiscalizationService } from './components/fiscal/fiscalization.service.
 import { HttpStornoThresholdClient } from './components/fiscal/storno-threshold-client.js';
 import { StornoThresholdPuller } from './components/fiscal/storno-threshold-puller.js';
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
+import { fiscalServiceOptions } from './components/fiscal/fiscal-lock-wiring.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
 import { PairingRequestStore } from './components/pairing-requests.js';
@@ -134,12 +152,13 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
 
   // The licence: this gateway is an on-prem installation of Centralni admin (phase 2). It runs
   // on the stored signed licence offline; the parent only refreshes it.
-  let rootKeySet = null;
-  try {
-    rootKeySet = parseRootKeySet(config.CENTRAL_ADMIN_ROOT_KEYSET);
-  } catch (err) {
-    logger.error((err as Error).message);
-  }
+  const { keySet: rootKeySet, error: rootKeySetError } = loadRootKeySet(
+    config.CENTRAL_ADMIN_ROOT_KEYSET
+  );
+  if (rootKeySetError) logger.error(rootKeySetError);
+  // The operator can compare this with the key set shown at Centralni admin (out of band).
+  if (rootKeySet)
+    logger.info({ issuedAt: rootKeySet.issued_at }, 'CENTRAL_ADMIN_ROOT_KEYSET pinned');
   if (!rootKeySet) {
     logger.warn(
       'CENTRAL_ADMIN_ROOT_KEYSET is not set or invalid: no licence can be verified, the gateway stays hard-locked'
@@ -167,6 +186,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     store: licenceStore,
     client: licenceClient,
     rootKeySet,
+    rootKeySetError,
     logger,
     version: config.UPDATE_CURRENT_VERSION ?? '0.0.0',
     safeModeAllowed: hardLockAllowlist(config),
@@ -181,7 +201,22 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       }
     },
   });
-  const hardLockManager = new HardLockManager(config, { licence, clock: trustedClock }, logger);
+  logHardLockAllowlist(config, logger);
+  const hardLockManager = new HardLockManager(
+    config,
+    {
+      licence,
+      clock: trustedClock,
+      db,
+      // A receipt may be printed while locked only for a bill of this location that is paid.
+      isPaidOrder: paidOrderLookup(db),
+      isLocationPrinter: locationPrinterLookup(db),
+    },
+    logger
+  );
+  // The lock is evaluated only on demand, so without this a quiet till would never record when
+  // it was last unlocked (lockedAt is built from that). Once at start, then every 30 s.
+  const stopLockTimer = startLockTimer(hardLockManager);
   // Pairing requests and their decisions travel on this gateway's own cloud identity (the relay
   // below). Unlinked: no client, so nothing is relayed and nobody can approve in the cloud.
   const cloudTerminalClient =
@@ -195,7 +230,18 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   const devicePairing = new DevicePairingService(config, db, logger);
   const moduleAccess = new ModuleAccessResolver(config, licence);
   const printQueue = new PrintQueueService(db, logger);
-  const fiscalService = new FiscalizationService(db, logger);
+  const fiscalProduction = parseFiscalProduction(config.FISCAL_PRODUCTION);
+  // Fail-open flag: say so at every start, so a production server that forgot it is visible.
+  if (!fiscalProduction) {
+    logger.warn(
+      'Zaštita od mock profila ISKLJUČENA (FISCAL_PRODUCTION nije 1): mock fiskalni profil može da izdaje MOCK- račune. Na produkcionom serveru ovo mora biti uključeno.'
+    );
+  }
+  const fiscalService = new FiscalizationService(
+    db,
+    logger,
+    fiscalServiceOptions(hardLockManager, fiscalProduction, () => trustedClock.getTrustedNow())
+  );
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
   });
@@ -246,21 +292,16 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
   });
 
-  // Hard-lock middleware (before business routes; health/pairing exempt inside)
-  gateway.addHook('onRequest', async (request, reply) => {
-    await hardLockManager.hardLockMiddleware(request as any, reply as any);
-    if (reply.sent) return;
-  });
+  // Hard lock (before business routes; health/pairing exempt inside): route table on onRequest,
+  // the print body on preHandler. One function, shared with the tests.
+  installHardLock(gateway, hardLockManager);
 
   // After the hard lock, so a locked gateway also stops handing out kitchen-socket tickets.
   registerWsTicketRoute(gateway, wsTickets);
   registerDeviceSelfRoute(gateway);
 
   await gateway.register(helmet, gatewayHelmetOptions());
-  await gateway.register(cors, {
-    origin: config.corsOrigins,
-    credentials: true,
-  });
+  await gateway.register(cors, gatewayCorsOptions(config.corsOrigins));
   // @fastify/websocket lives in its own scope with the gateway's `/ws` route: at the root its
   // onRoute hook rewrapped the proxy's /ws/kds route and closed every kitchen socket (see
   // registerLocalWebSocket).
@@ -269,7 +310,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // wired up with devicePairing here.
   await registerLocalWebSocket(gateway, logger);
 
-  registerHealthRoutes(gateway, config, hardLockManager, devicePairing);
+  // snapshotWorker is created further down; its status is only read per request, after listen().
+  const backup = () => snapshotWorker.status();
+  registerHealthRoutes(gateway, config, hardLockManager, devicePairing, fiscalService, backup);
   // One instance: the approved credential it holds lives in its memory, so the routes and the
   // relay that fills it must share it.
   const pairingRequests = new PairingRequestStore(db);
@@ -311,7 +354,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   });
 
   registerPrintRoutes(gateway, printQueue, logger);
-  registerFiscalRoutes(gateway, fiscalService, logger, employeeVerifier);
+  registerFiscalRoutes(gateway, fiscalService, logger, employeeVerifier, {
+    splitByItem: parseSplitByItem(config.FISCAL_SPLIT_BY_ITEM),
+  });
   registerOrderRoutes(gateway, localOrderService, logger, employeeVerifier, cloudOrders);
   registerMetricsRoutes(gateway, metricsService);
 
@@ -335,6 +380,18 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       offlineLinkMisses: (deviceId) => offlineLinkMisses(db, deviceId),
       // A replaced gateway answers its terminals itself and never forwards its dead credential.
       linkRevoked: () => getLinkState(config.dataDir, db) === 'revoked',
+      // The kitchen board and bump are answered here first (offline kitchen, local KDS plan).
+      // serveLocalWhilePending is left off ON PURPOSE: with it on, the gateway's own board (which
+      // only knows orders sent from here) would replace the cloud's while changes are unsynced,
+      // and a QR or other-device ticket would vanish from the screen. Instead the cloud's board is
+      // overlaid with the local bumps it has not heard yet (api/kds-local-routes.ts).
+      localKds: {
+        service: new LocalKdsService(db, logger, {
+          now: () => trustedClock.getTrustedNow(),
+          floorMs: () => trustedClock.getFloorMs(),
+        }),
+        getLicenceState: () => hardLockManager.getHardLockState(),
+      },
     });
   } else {
     // Not paired with the cloud yet: there is no identity to forward, so no proxy rather than one
@@ -344,7 +401,11 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     );
   }
 
+  const kdsSyncHooks = createKdsSyncHooks({ db, logger, cloudOrders });
   const outboxWorker = new OutboxWorker(db, logger, {
+    onSyncAnswer: kdsSyncHooks.onSyncAnswer,
+    onSnapshotRequired: kdsSyncHooks.onSnapshotRequired,
+    isFinalRejection: kdsSyncHooks.isFinalRejection,
     syncEndpointUrl: config.syncEndpointUrl,
     gatewayId: config.SITE_ID ?? config.DEVICE_ID ?? 'unknown',
     tenantId: config.TENANT_ID,
@@ -367,6 +428,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     intervalMs: config.SNAPSHOT_INTERVAL_MS,
     retentionCount: config.SNAPSHOT_RETENTION_COUNT,
   });
+  registerBackupRoutes(gateway, snapshotWorker);
 
   // The LAN address handed to tills goes first when it is the one on the route to the cloud: a
   // Docker bridge or a VPN sorts before the shop LAN and would send a till nowhere. Refreshed now
@@ -436,6 +498,21 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
           store: fiscalService,
           logger,
           tenantId: config.TENANT_ID,
+        })
+      : null;
+
+  // Demo or live, as the cloud sees this gateway's location. Without it a real fiscal profile is
+  // never used (FiscalizationService holds the document), so it runs whenever the link works.
+  const providerModePuller =
+    config.DEVICE_ID && config.DEVICE_CREDENTIAL && getLinkState(config.dataDir, db) !== 'revoked'
+      ? new ProviderModePuller({
+          client: new HttpProviderModeClient({
+            baseUrl: config.cloudApiBaseUrl,
+            deviceId: config.DEVICE_ID,
+            deviceCredential: config.DEVICE_CREDENTIAL,
+          }),
+          state: new FiscalLocationState(db),
+          logger,
         })
       : null;
 
@@ -524,6 +601,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   } else {
     logger.warn('Pairing request relay not started: the gateway is not linked to the cloud');
   }
+  providerModePuller?.start();
   if (stornoThresholdPuller) {
     stornoThresholdPuller.start();
   } else {
@@ -547,6 +625,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
     gateway,
     connections,
     stops: [
+      { name: 'hard-lock-timer', run: () => stopLockTimer() },
       { name: 'licence', run: () => licence.stop() },
       { name: 'outbox-worker', run: () => outboxWorker.stop() },
       { name: 'inbox-processor', run: () => inboxProcessor.stop() },
@@ -556,6 +635,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       { name: 'heartbeat-worker', run: () => heartbeatWorker?.stop() },
       { name: 'pairing-request-relay', run: () => pairingRequestRelay?.stop() },
       { name: 'storno-threshold-puller', run: () => stornoThresholdPuller?.stop() },
+      { name: 'fiscal-provider-mode-puller', run: () => providerModePuller?.stop() },
       { name: 'announce-worker', run: () => announceWorker?.stop() },
       { name: 'claim-watcher', run: () => claimWatcher?.stop() },
       { name: 'update-worker', run: () => updateWorker?.stop() },

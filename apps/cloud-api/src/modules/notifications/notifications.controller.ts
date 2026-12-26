@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { NotificationsService } from './notifications.service';
@@ -82,6 +83,7 @@ export class NotificationsController {
     return this.notificationsService.listWebhookEndpoints(request.tenantId);
   }
 
+  @RejectApiKey() // points outbound traffic at a URL and returns a signing secret
   @Post('notification-webhook-endpoints')
   @RequirePermission('notifications.rules.manage')
   @ApiOperation({
@@ -92,6 +94,7 @@ export class NotificationsController {
     return this.notificationsService.createWebhookEndpoint(request.tenantId, dto);
   }
 
+  @RejectApiKey()
   @Patch('notification-webhook-endpoints/:id')
   @RequirePermission('notifications.rules.manage')
   @ApiOperation({
@@ -127,6 +130,7 @@ export class NotificationsController {
     return this.notificationsService.setPreference(request.tenantId, request.employeeId, dto);
   }
 
+  @RejectApiKey()
   @Post('notifications/push-tokens')
   @RequirePermission('notifications.manage_preferences')
   @ApiOperation({ summary: 'Register/rotate a push token for the current employee/device (§49)' })
@@ -137,8 +141,13 @@ export class NotificationsController {
   @Get('notifications/push-tokens')
   @RequirePermission('notifications.manage_preferences')
   @ApiOperation({ summary: "List the current employee's active push tokens" })
-  listPushTokens(@Req() request: any) {
-    return this.notificationsService.listPushTokens(request.tenantId, request.employeeId);
+  async listPushTokens(@Req() request: any) {
+    const rows = await this.notificationsService.listPushTokens(
+      request.tenantId,
+      request.employeeId
+    );
+    // The token is the secret that lets anyone push to that phone; an automation key sees the rest.
+    return request.authMethod === 'mcp' ? rows.map(({ token, ...rest }: any) => rest) : rows;
   }
 
   @Delete('notifications/push-tokens/:tokenId')

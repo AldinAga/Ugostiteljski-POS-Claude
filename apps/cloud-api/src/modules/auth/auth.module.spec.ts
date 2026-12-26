@@ -4,6 +4,7 @@
 describe('AuthModule bootstrap (fail-closed JWT_SECRET check)', () => {
   const originalSecret = process.env.JWT_SECRET;
   const originalAppEnv = process.env.APP_ENV;
+  const originalNodeEnv = process.env.NODE_ENV;
 
   afterEach(() => {
     if (originalSecret === undefined) {
@@ -16,7 +17,17 @@ describe('AuthModule bootstrap (fail-closed JWT_SECRET check)', () => {
     } else {
       process.env.APP_ENV = originalAppEnv;
     }
+    process.env.NODE_ENV = originalNodeEnv;
     jest.resetModules();
+  });
+
+  it('refuses to import with NODE_ENV=production alone (no APP_ENV) and no JWT_SECRET', async () => {
+    delete process.env.JWT_SECRET;
+    delete process.env.APP_ENV;
+    process.env.NODE_ENV = 'production';
+    jest.resetModules();
+
+    await expect(import('./auth.module')).rejects.toThrow(/JWT_SECRET/);
   });
 
   it('refuses to import with APP_ENV=production and no JWT_SECRET set', async () => {

@@ -5,6 +5,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { FloorPlan } from './FloorPlan';
 import type { VenueTable } from '@/stores';
 
+// Staff text follows the device language; pin Serbian so these assertions are deterministic.
+Object.defineProperty(navigator, 'language', { value: 'sr-RS', configurable: true });
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const table = (id: string, number: number): VenueTable => ({

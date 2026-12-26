@@ -6,6 +6,8 @@ import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
 import { GuestQrTokenService } from '../../common/guest-qr-token.service';
 import { AuthTokenService } from '../auth/auth-token.service';
+import { LicenceStateService } from '../licence/licence-state.service';
+import { guestLicenceRefusal, guestLockedOut } from '../licence/licence-refusal';
 
 // One dining visit, not a staff shift -- JWT_ACCESS_TTL_SECONDS (the default every other
 // access token uses) is tuned for the latter and would log a table out mid-meal.
@@ -51,7 +53,8 @@ export class GuestService {
   constructor(
     @Inject(DRIZZLE_DB) private readonly db: NodePgDatabase<typeof schema>,
     private readonly guestQrToken: GuestQrTokenService,
-    private readonly authTokens: AuthTokenService
+    private readonly authTokens: AuthTokenService,
+    private readonly licence: LicenceStateService
   ) {}
 
   async redeemTableToken(token: string): Promise<GuestSession> {
@@ -80,6 +83,12 @@ export class GuestService {
 
     if (!row || !row.tableActive || !row.areaActive) {
       throw new NotFoundException('Sto nije pronađen.');
+    }
+
+    // A blocked or missing licence issues no session (a genuine expiry still does: the guest
+    // reads the menu). Checked before anything is created for the tenant.
+    if (guestLockedOut(await this.licence.getForTenant(row.tenantId))) {
+      throw guestLicenceRefusal();
     }
 
     const guestEmployeeId = await this.getOrCreateGuestEmployee(row.tenantId);

@@ -1,0 +1,11 @@
+{
+  "issued_at": "2026-12-24T00:43:00.403Z",
+  "keys": [
+    {
+      "key_id": "sig-20261224004300-Q23U3T",
+      "public_key": "8D0eh8rRV0-wwaN8XLq2FsWEIOURfFikFKn7Dh7w4CA",
+      "active_from": "2026-12-24T00:43:00.403Z",
+      "active_until": null
+    }
+  ]
+}

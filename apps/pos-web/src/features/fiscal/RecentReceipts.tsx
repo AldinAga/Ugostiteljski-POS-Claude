@@ -6,10 +6,12 @@ import {
   type FiscalComplianceMode,
   type FiscalDocumentListItem,
 } from '@/services/fiscal';
+import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
 import { AdvanceDialog, type AdvanceDraft } from './AdvanceDialog';
 import { CashOutAction } from './CashOutAction';
+import { readAdvanceDraft, releaseAdvanceDraft, writeAdvanceDraft } from './advanceDraftStorage';
 import { CopyDialog } from './CopyDialog';
 import {
   FISCAL_PERMISSIONS,
@@ -76,7 +78,9 @@ export function RecentReceipts({
   // Attempts whose outcome is unknown, kept across close/reopen so the cashier is warned instead of
   // tapping again into a possible duplicate. In memory only: a reload re-reads the list anyway.
   const [unknownKeys, setUnknownKeys] = useState<ReadonlySet<string>>(new Set());
-  const [advanceDraft, setAdvanceDraft] = useState<AdvanceDraft | null>(null);
+  const [advanceDraft, setAdvanceDraft] = useState<AdvanceDraft | null>(() =>
+    readAdvanceDraft(locationId)
+  );
 
   const canRefund = hasPermission(permissions, FISCAL_PERMISSIONS.refund);
   const canCopy = hasPermission(permissions, FISCAL_PERMISSIONS.copy);
@@ -86,6 +90,18 @@ export function RecentReceipts({
     try {
       const list = await listRecentFiscalDocuments();
       setDocuments({ state: 'ready', documents: list });
+      // A sale the till warned about (UnfiscalizedSaleBanner) that now has its receipt: the
+      // warning would only invite a second, manual one.
+      for (const sale of useUnfiscalizedStore.getState().sales) {
+        const issued = list.some(
+          (d) =>
+            d.order_id === sale.orderId &&
+            d.status === 'succeeded' &&
+            d.invoice_type !== 'Advance' &&
+            d.transaction_type === 'Sale'
+        );
+        if (issued) useUnfiscalizedStore.getState().dismiss(sale.orderId);
+      }
       return list;
     } catch {
       setDocuments({ state: 'unavailable' });
@@ -120,9 +136,26 @@ export function RecentReceipts({
     if (changed) void load();
   }
 
+  // After a reload the location arrives late (first null): read the stored draft once it is known.
+  useEffect(() => {
+    if (locationId) setAdvanceDraft(readAdvanceDraft(locationId));
+  }, [locationId]);
+
+  function keepAdvanceDraft(draft: AdvanceDraft) {
+    writeAdvanceDraft(locationId, draft);
+    setAdvanceDraft(draft);
+  }
+
+  function releaseDraft(key: string) {
+    releaseAdvanceDraft(locationId, key);
+    setAdvanceDraft((current) => (current?.key === key ? null : current));
+  }
+
   function closeAdvance(unresolved: AdvanceDraft | null) {
     setActive(null);
-    setAdvanceDraft(unresolved);
+    // The stored draft is written and released by the dialog; closing only reflects an unresolved
+    // one (a null here must not wipe a draft another advance has stored meanwhile).
+    if (unresolved) setAdvanceDraft(unresolved);
     void load();
   }
 
@@ -235,9 +268,22 @@ export function RecentReceipts({
   return (
     <section className="fiscal-recent" aria-label="Nedavni računi">
       {canAdvance && (
-        <TouchButton variant="primary" size="md" onClick={() => setActive({ kind: 'advance' })}>
+        // Without a location there is nowhere to keep the advance key (and the request would go out
+        // without one): wait for it, which is a moment after a reload.
+        <TouchButton
+          variant="primary"
+          size="md"
+          disabled={!locationId}
+          onClick={() => setActive({ kind: 'advance' })}
+        >
           Novi avans
         </TouchButton>
+      )}
+      {advanceDraft && active?.kind !== 'advance' && (
+        <p className="banner banner--warning" role="status">
+          Jedan avans nije potvrđen i možda je već izdat. Otvorite „Novi avans“ da pošaljete isti
+          zahtev (neće nastati drugi avans).
+        </p>
       )}
       {renderBody()}
 
@@ -270,6 +316,8 @@ export function RecentReceipts({
           locationId={locationId}
           employeeId={employeeId}
           initial={advanceDraft ?? undefined}
+          onDraft={keepAdvanceDraft}
+          onRelease={releaseDraft}
           onClose={closeAdvance}
         />
       )}

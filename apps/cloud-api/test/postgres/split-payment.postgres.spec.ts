@@ -34,12 +34,37 @@ describe('Split payment (PaymentService) on Postgres', () => {
   let db: Awaited<ReturnType<typeof getPostgresTestDb>>;
   let payments: PaymentService;
 
+  let ingestSpy: jest.SpyInstance;
+  const realIngest = SyncService.prototype.ingestEvent;
+
   beforeAll(async () => {
     db = await getPostgresTestDb();
     payments = new PaymentService(db);
+    // A device bound to no location may only create orders. These specs are about void and
+    // payment semantics, so a call without a device location gets the location of the event's
+    // own order (as a till of that location would have); a fourth argument is passed through.
+    ingestSpy = jest.spyOn(SyncService.prototype, 'ingestEvent').mockImplementation(async function (
+      this: SyncService,
+      ...args: any[]
+    ) {
+      if (args.length < 4) {
+        const dto = args[2];
+        const orderId = dto?.payload?.clientOrderId ?? dto?.aggregateId;
+        const [order] = /^[0-9a-f-]{36}$/i.test(orderId ?? '')
+          ? await db
+              .select({ locationId: schema.orders.locationId })
+              .from(schema.orders)
+              .where(eq(schema.orders.id, orderId))
+              .limit(1)
+          : [];
+        args[3] = order?.locationId ?? dto?.payload?.locationId ?? crypto.randomUUID();
+      }
+      return (realIngest as any).apply(this, args);
+    });
   });
 
   afterAll(async () => {
+    ingestSpy.mockRestore();
     await closePostgresTestDb();
   });
 
@@ -879,7 +904,10 @@ describe('Split payment (PaymentService) on Postgres', () => {
       const orders = new OrderService(db);
       await payments.capturePayment({ ...s, amountMinor: 10000 });
       await expect(
-        orders.updateItemQuantity(s.orderId, s.itemIds[1], 3, { tenantId: s.tenantId })
+        orders.updateItemQuantity(s.orderId, s.itemIds[1], 3, {
+          tenantId: s.tenantId,
+          allowReduceSent: false,
+        })
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(await readOrder(s.orderId)).toMatchObject({ status: 'closed', totalMinor: 10000 });
     });

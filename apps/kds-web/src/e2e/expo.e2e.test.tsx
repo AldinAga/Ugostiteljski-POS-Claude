@@ -5,6 +5,7 @@ import { AxiosError, type AxiosAdapter, type InternalAxiosRequestConfig } from '
 import client from '@/api/client';
 import { Expo } from '@/routes/Expo';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useKDSStore } from '@/stores/kdsStore';
 import type { ExpoOrder, ExpoResponse, ExpoStation, ExpoStationStatus } from '@/types/kds';
 
 // Only the network is faked: the real axios client (with its interceptors), expoApi,
@@ -14,8 +15,15 @@ let replies: Reply[] = [];
 let last: Reply = { orders: [] };
 const requests: InternalAxiosRequestConfig[] = [];
 const originalAdapter = client.defaults.adapter;
+let licenceState = 'VALID';
+let statusReads = 0;
 
 const adapter: AxiosAdapter = async (config) => {
+  // The licence banner reads this on mount; it is not a poll, so it must not skew the request counts.
+  if (config.url === '/licence/status') {
+    statusReads += 1;
+    return { data: { state: licenceState }, status: 200, statusText: 'OK', headers: {}, config };
+  }
   requests.push(config);
   const reply = replies.length > 0 ? replies.shift()! : last;
   last = reply;
@@ -73,6 +81,9 @@ beforeEach(() => {
   last = { orders: [] };
   client.defaults.adapter = adapter;
   useSettingsStore.setState({ locationId: 'loc-1', fullscreen: false });
+  useKDSStore.setState({ licenceLocked: null });
+  licenceState = 'VALID';
+  statusReads = 0;
 });
 
 afterEach(() => {
@@ -82,6 +93,55 @@ afterEach(() => {
 });
 
 describe('Expo screen (e2e over a faked network)', () => {
+  it('under an expired licence with a live board the banner promises reading, politely, and a renewal lifts it within a minute', async () => {
+    // The early re-read is paced on the monotonic clock, so fake it too (a second
+    // useFakeTimers call without useRealTimers keeps the first configuration).
+    vi.useRealTimers();
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
+    });
+    vi.setSystemTime(new Date('2026-12-08T10:10:00Z'));
+    licenceState = 'EXPIRED';
+    replies = [{ orders: [order('1')] }];
+    renderExpo();
+    await flush();
+    expect(statusReads).toBe(1);
+    const banner = screen.getByTestId('licence-banner');
+    expect(banner).toHaveTextContent(
+      /^Licenca je istekla\. Postojeće narudžbe možete pregledati i završavati; nove narudžbe i izmene su zaključane\.$/
+    );
+    expect(banner).toHaveAttribute('role', 'status');
+    expect(banner).toHaveAttribute('aria-live', 'polite');
+
+    // Polls succeed every 3 s under the lock; they ask for a status re-read at most once a minute.
+    await tick(60_000 - 3000);
+    expect(statusReads).toBe(1);
+
+    licenceState = 'VALID';
+    await tick(3000);
+    expect(statusReads).toBe(2);
+    expect(banner).toHaveTextContent(/^$/);
+  });
+
+  it('a refused expo read under an expired licence promises nothing', async () => {
+    licenceState = 'EXPIRED';
+    client.defaults.adapter = async (config) => {
+      if (config.url === '/licence/status') return adapter(config);
+      throw new AxiosError('Payment Required', 'ERR_BAD_REQUEST', config, null, {
+        status: 402,
+        statusText: 'Payment Required',
+        headers: {},
+        config,
+        data: { statusCode: 402, code: 'subscription_expired' },
+      });
+    };
+    renderExpo();
+    await flush();
+    expect(screen.getByTestId('licence-banner')).toHaveTextContent(
+      /^Licenca je istekla\. Obratite se podršci\.$/
+    );
+  });
+
   it('shows every station of an order as a chip with its Serbian status', async () => {
     replies = [
       {
@@ -156,9 +216,11 @@ describe('Expo screen (e2e over a faked network)', () => {
     expect(screen.queryByText('SVE SPREMNO')).not.toBeInTheDocument();
     expect(within(card('Sto 7')).getByText('U pripremi')).toBeInTheDocument();
 
+    expect(screen.queryByText(/^Spremno za izdavanje/)).toBeNull();
     await tick(3000);
 
     expect(card('Sto 7')).toHaveAttribute('data-all-ready', 'true');
+    expect(screen.getByText('Spremno za izdavanje: #7, Sto 7')).toHaveAttribute('role', 'status');
     expect(within(card('Sto 7')).getByText('SVE SPREMNO')).toBeInTheDocument();
     expect(within(card('Sto 7')).queryByText('U pripremi')).not.toBeInTheDocument();
   });
@@ -203,7 +265,7 @@ describe('Expo screen (e2e over a faked network)', () => {
     const original = adapter;
     client.defaults.adapter = async (config) => {
       const next = replies[0];
-      if (next instanceof Error) {
+      if (config.url !== '/licence/status' && next instanceof Error) {
         replies.shift();
         requests.push(config);
         throw next;
@@ -215,12 +277,12 @@ describe('Expo screen (e2e over a faked network)', () => {
     expect(screen.getByText('Povezano')).toBeInTheDocument();
 
     await tick(3000);
-    expect(screen.getByRole('alert')).toHaveTextContent('Nema veze sa serverom.');
+    expect(screen.getByText('Nema veze sa serverom.')).toHaveAttribute('role', 'alert');
     expect(screen.getByText('Sto 1')).toBeInTheDocument();
     expect(screen.getByText('Bez veze')).toBeInTheDocument();
 
     await tick(3000);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nema veze sa serverom.')).not.toBeInTheDocument();
     expect(screen.queryByText('Sto 1')).not.toBeInTheDocument();
     expect(screen.getByText('Sto 2')).toBeInTheDocument();
     expect(screen.getByText('Povezano')).toBeInTheDocument();

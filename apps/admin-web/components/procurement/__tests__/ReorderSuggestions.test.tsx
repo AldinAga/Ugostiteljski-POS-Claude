@@ -42,6 +42,13 @@ function setup(canCreate = true) {
 }
 
 describe('ReorderSuggestions', () => {
+  it('kolona cene nema izmišljenu valutu', () => {
+    setup();
+    expect(screen.getByRole('columnheader', { name: 'Cena' })).toBeTruthy();
+    expect(screen.queryByText(/RSD/)).toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Artikal' })).toBeTruthy();
+  });
+
   it('creates a draft from the selected row with suggested qty and prefilled price', async () => {
     mutateAsync.mockResolvedValue({ orderNumber: 4 });
     setup();
@@ -69,5 +76,12 @@ describe('ReorderSuggestions', () => {
   it('hides editing controls without the create permission', () => {
     setup(false);
     expect(screen.queryByLabelText('Izaberi Brašno')).toBeNull();
+  });
+
+  it('tabela ima ime i zaglavlja sa scope', () => {
+    setup();
+    expect(screen.getByRole('table', { name: 'Artikli ispod minimalne zalihe' })).toBeTruthy();
+    for (const h of screen.getAllByRole('columnheader'))
+      expect(h.getAttribute('scope')).toBe('col');
   });
 });

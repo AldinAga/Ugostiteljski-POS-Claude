@@ -6,6 +6,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from '../stores/ThemeContext';
 import { useAuth } from '../stores/AuthContext';
 import { AuthStackParamList } from '../types';
+import { useBackToTop } from '../components/BackToTop';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'TenantPicker'>;
 
@@ -13,6 +14,7 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'TenantPicker'>;
 export function TenantPickerScreen({ route, navigation }: Props) {
   const { theme } = useTheme();
   const { loginToTenant, cancelTenantPick } = useAuth();
+  const { scrollProps, button } = useBackToTop();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,6 +53,7 @@ export function TenantPickerScreen({ route, navigation }: Props) {
         </Text>
       ) : null}
       <FlatList
+        {...scrollProps}
         data={route.params.tenants}
         keyExtractor={(t) => t.tenantId}
         contentContainerStyle={styles.list}
@@ -95,6 +98,7 @@ export function TenantPickerScreen({ route, navigation }: Props) {
       >
         <Text style={[styles.backText, { color: theme.colors.accentText }]}>Nazad</Text>
       </Pressable>
+      {button}
     </SafeAreaView>
   );
 }

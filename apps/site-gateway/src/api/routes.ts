@@ -4,17 +4,21 @@ import type Database from 'better-sqlite3';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
-import type { HardLockManager } from '../components/hard-lock.js';
+import { isHardLockOwnedKey, type HardLockManager } from '../components/hard-lock.js';
 import type { DevicePairingService } from '../components/device-pairing.js';
 import type { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import {
   getOutboxStatus,
   listFailedOutbox,
+  listHeldOutbox,
+  listPendingSnapshotRequests,
   listStuckOutboxHeads,
   requeueFailedOutbox,
   skipOutboxEvent,
 } from '../components/outbox-status.js';
+import { getOutboxOverview } from '../components/outbox-overview.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
+import { PROTECTED_CONFIG_KEYS } from '../licensing/licence-store.js';
 import type { PairingRequestStore } from '../components/pairing-requests.js';
 import { requireEmployee, type EmployeeAssertionVerifier } from '../core/employee-assertion.js';
 
@@ -254,6 +258,15 @@ export function registerApiRoutes(
       const { key } = request.params as { key: string };
       const { value } = request.body as { value: unknown };
 
+      // Keys the gateway itself maintains (e.g. the revocation-verdict counter) are not for tills.
+      if (PROTECTED_CONFIG_KEYS.includes(key)) {
+        return reply.status(403).send({ error: 'This config key is managed by the gateway' });
+      }
+      // The hard lock owns these rows: writing one while unlocked would plant a lockedAt for later.
+      if (isHardLockOwnedKey(key)) {
+        return reply.status(403).send({ error: 'This key is managed by the gateway' });
+      }
+
       db.prepare(
         `INSERT INTO local_config (key, value)
        VALUES (?, ?)
@@ -269,13 +282,21 @@ export function registerApiRoutes(
   // Outbox status
   gateway.get('/api/outbox/status', async (_request, reply) => {
     const status = getOutboxStatus(db);
+    // Unfinished snapshot requests block re-pairing like an undelivered row (hasUnsyncedEvents),
+    // so the count and the order ids (never payloads or tokens) are reported here too.
+    const snapshots = listPendingSnapshotRequests(db, 50);
 
     return reply.send({
       pending: status.pending,
       failed: status.failed,
       retrying: status.retrying,
+      stuck: status.stuck,
+      held: status.held,
+      quarantined: status.quarantined,
       oldestPendingCreatedAt: status.oldestPendingCreatedAt,
       oldestPendingAgeSeconds: status.oldestPendingAgeSeconds,
+      pendingSnapshotRequests: snapshots.count,
+      pendingSnapshotOrderIds: [...new Set(snapshots.requests.map((r) => r.orderId))],
     });
   });
 
@@ -286,7 +307,15 @@ export function registerApiRoutes(
       status: getOutboxStatus(db),
       failed: listFailedOutbox(db),
       stuck: listStuckOutboxHeads(db),
+      held: listHeldOutbox(db),
+      snapshotRequests: listPendingSnapshotRequests(db),
     });
+  });
+
+  // What is stuck and why, grouped (counts by state, reasons, oldest ages). Read-only, no
+  // payloads. Admin token ONLY, like /failed. Not on the blocked-lock read list: 423 when blocked.
+  gateway.get('/api/outbox/overview', async (_request, reply) => {
+    return reply.send(getOutboxOverview(db));
   });
 
   // Escape hatch for a stuck head: dead-letters that one event so its order's later events
@@ -369,6 +398,8 @@ export function registerApiRoutes(
         activationError: licence.activationError,
         lastRefreshAt: licence.lastRefreshAt,
         lastRefreshError: licence.lastRefreshError,
+        clockWrong: licence.clockWrong,
+        clockSkewSeconds: licence.clockSkewSeconds,
       },
       hardLock: {
         isLocked: hl.isLocked,

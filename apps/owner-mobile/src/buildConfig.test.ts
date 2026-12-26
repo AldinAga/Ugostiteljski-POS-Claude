@@ -1,6 +1,7 @@
 import { describe, expect, it, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { assertProductionConfig } from './utils/productionConfig';
 
 const root = join(__dirname, '..');
 
@@ -15,6 +16,30 @@ describe('eas.json', () => {
   });
   it('production builds a store app bundle', () => {
     expect(eas.build.production.android.buildType).toBe('app-bundle');
+  });
+});
+
+describe('eas.json produkcijski API', () => {
+  const eas = JSON.parse(readFileSync(join(root, 'eas.json'), 'utf8'));
+  it.each(['preview', 'production'])(
+    '%s EXPO_PUBLIC_API_URL prolazi assertProductionConfig',
+    (profile) => {
+      const url = eas.build[profile].env.EXPO_PUBLIC_API_URL;
+      expect(() =>
+        assertProductionConfig(
+          {
+            EAS_BUILD_PROFILE: 'production',
+            EXPO_PUBLIC_API_URL: url,
+            EXPO_PUBLIC_EAS_PROJECT_ID: '11111111-2222-3333-4444-555555555555',
+          },
+          url
+        )
+      ).not.toThrow();
+      expect(url).toBe('https://api-pos.ald1n.com/api/v1');
+    }
+  );
+  it('eas.json ne sadrži tuđ domen ugostiteljskipos', () => {
+    expect(readFileSync(join(root, 'eas.json'), 'utf8')).not.toMatch(/ugostiteljskipos/i);
   });
 });
 
@@ -52,5 +77,20 @@ describe('app.config.ts', () => {
   it('does not depend on the unused ui-mobile package', () => {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
     expect(pkg.dependencies['@ugostiteljski/ui-mobile']).toBeUndefined();
+  });
+});
+
+describe('app.config.ts u produkciji', () => {
+  const saved = { ...process.env };
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+  it('pada kada API URL nije podešen (nema localhost fallback-a)', async () => {
+    process.env.EXPO_PUBLIC_APP_ENV = 'production';
+    delete process.env.EXPO_PUBLIC_API_URL;
+    process.env.EXPO_PUBLIC_EAS_PROJECT_ID = '11111111-2222-3333-4444-555555555555';
+    const mod = await import('../app.config');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(() => mod.default({ config: {} } as any)).toThrow(/EXPO_PUBLIC_API_URL/);
   });
 });

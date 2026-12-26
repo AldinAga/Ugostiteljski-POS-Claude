@@ -221,3 +221,17 @@ button {
   font-size: var(--font-size-md);
   cursor: pointer;
 }
+
+/*
+ * Every hover/press transition in the stylesheets (header, station, settings,
+ * dashboard, login, ticket buttons) is dropped here in one place. Keyframe
+ * animations are handled next to their rules because some are safety signals.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}

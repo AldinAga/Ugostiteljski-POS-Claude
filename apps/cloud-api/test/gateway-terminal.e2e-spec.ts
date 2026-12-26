@@ -225,6 +225,7 @@ async function connectKitchenSocket(w: World, terminal: FakeDeviceRow, getBoard:
     new ProxyIdentityService(new ConfigService({})),
     new GuestRequestsEventsService(),
     w.rbac as any,
+    { getForTenant: jest.fn(async () => ({ state: 'VALID', modules: new Set() })) } as any,
     liveDb(w, terminal)
   );
   const socket: any = { readyState: 1, send: jest.fn(), close: jest.fn(), on: jest.fn() };
@@ -386,6 +387,7 @@ describe('gateway terminals (e2e through the global guard chain)', () => {
         new ProxyIdentityService(new ConfigService({})),
         new GuestRequestsEventsService(),
         w.rbac as any,
+        { getForTenant: jest.fn(async () => ({ state: 'VALID', modules: new Set() })) } as any,
         liveDb(w, w.kdsT1)
       );
       const socket: any = { readyState: 1, send: jest.fn(), close: jest.fn(), on: jest.fn() };

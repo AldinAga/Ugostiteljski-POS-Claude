@@ -10,6 +10,16 @@ import { Platform } from 'react-native';
 import { AuthTokens } from '../types';
 import { config } from '../utils/config';
 import { withAuthHeaders } from './authHeaders';
+import {
+  licenceLockCode,
+  licenceLockReason,
+  licenceRaiseEpoch,
+  lockFromReason,
+  raiseLicenceLock,
+  setLicenceLock,
+} from '../licence/licenceLock';
+import { normalizeReason } from '../licence/reasonTexts';
+import { sessionEpoch } from '../utils/sessionEpoch';
 
 // Web storage polyfill - use a safe approach that works in all environments
 const webStorage = {
@@ -31,6 +41,74 @@ interface ApiRequestConfig extends AxiosRequestConfig {
 
 type TokenGetter = () => Promise<AuthTokens | null>;
 type OnAuthFailure = () => void;
+
+/**
+ * Response-error policy. Only a 401 ends the session. A licence refusal (402 with a
+ * licence code) is recorded for the banner and rejected like any error: it neither signs out nor
+ * touches the snapshot cache, so already-loaded reports stay readable.
+ */
+export function handleResponseError(error: unknown, onAuthFailure: OnAuthFailure | null): void {
+  const err = error as {
+    response?: { status?: number };
+    config?: { sessionEpoch?: number };
+  } | null;
+  const status = err?.response?.status;
+  const lock = licenceLockCode(error);
+  // A refusal to a request sent before the last sign-out belongs to the old session.
+  const sent = err?.config?.sessionEpoch;
+  if (lock && (sent === undefined || sent === sessionEpoch()))
+    raiseLicenceLock(lock, licenceLockReason(error));
+  if (status === 401) {
+    setLicenceLock(null);
+    onAuthFailure?.();
+  }
+}
+
+/** Remembers which session a request was sent in, so a late answer can be recognised as stale. */
+export function stampSessionEpoch<T extends object>(
+  requestConfig: T
+): T & { sessionEpoch: number; raiseEpoch: number } {
+  return Object.assign(requestConfig, {
+    sessionEpoch: sessionEpoch(),
+    raiseEpoch: licenceRaiseEpoch(),
+  });
+}
+
+const MUTATIONS = new Set(['post', 'put', 'patch', 'delete']);
+
+/**
+ * Lifts the banner only on proof that the licence works, never on a mere 2xx: after expiry reads
+ * stay 200 while writes get 402, and GET /licence/status answers 200 with state EXPIRED.
+ * Proof is a 2xx mutation (the guard refuses writes first) or a licence state of VALID or GRACE.
+ * /auth is exempt from the guard, so it proves nothing. An answer to a request from an earlier
+ * session (sign-out, other tenant) proves nothing about this one. A /licence/status answer to a
+ * request sent before the latest 402 lock-raise is ignored: the 402 is newer evidence than the answer.
+ */
+export function handleResponseSuccess(response: {
+  config?: { url?: string; method?: string; sessionEpoch?: number; raiseEpoch?: number };
+  data?: unknown;
+}): void {
+  const cfg = response.config;
+  if (cfg?.sessionEpoch !== undefined && cfg.sessionEpoch !== sessionEpoch()) return;
+  const url = String(cfg?.url ?? '');
+  if (url.startsWith('/licence/status')) {
+    if (cfg?.raiseEpoch !== undefined && cfg.raiseEpoch !== licenceRaiseEpoch()) return;
+    const body = response.data as { state?: unknown; reason?: unknown } | null | undefined;
+    const state = body?.state;
+    if (state === 'VALID' || state === 'GRACE') setLicenceLock(null);
+    // The backend sends EXPIRED for suspended and revoked too, so only the server's reason can say
+    // which one this is. Unlike a 402 (raiseLicenceLock never weakens a lock), a current status
+    // answer is authoritative and may ease a lock, e.g. suspended, then only expired. No reason
+    // means unconfirmed. Dates and the phone clock are never evidence.
+    else if (state === 'EXPIRED')
+      setLicenceLock(lockFromReason(body?.reason), normalizeReason(body?.reason));
+    // NONE (never licensed or cancelled) is the same full lock as a 402 no_entitlement.
+    else if (state === 'NONE') setLicenceLock('no_entitlement');
+    return;
+  }
+  if (url.startsWith('/auth')) return;
+  if (MUTATIONS.has(String(cfg?.method ?? '').toLowerCase())) setLicenceLock(null);
+}
 
 class ApiClient {
   private instance: AxiosInstance;
@@ -84,6 +162,7 @@ class ApiClient {
   private initializeInterceptors() {
     this.instance.interceptors.request.use(
       async (requestConfig: InternalAxiosRequestConfig) => {
+        stampSessionEpoch(requestConfig);
         try {
           const tokens = await this.readStoredTokens();
           return withAuthHeaders(requestConfig, tokens);
@@ -96,18 +175,17 @@ class ApiClient {
     );
 
     this.instance.interceptors.response.use(
-      (response) => response,
+      (response) => {
+        handleResponseSuccess(response);
+        return response;
+      },
       async (error: unknown) => {
-        const axiosError = error as { config?: ApiRequestConfig; response?: { status: number } };
-
         // A 401 ends the session. There is no silent-refresh path: cloud-api
         // exposes no POST /auth/refresh and returns no refresh token from
         // POST /auth/login, so the previous retry-with-refreshed-token branch
         // could only ever hit a nonexistent route and fail. The user is sent
         // back to the login screen instead.
-        if (axiosError.response?.status === 401) {
-          this.onAuthFailure?.();
-        }
+        handleResponseError(error, this.onAuthFailure);
 
         return Promise.reject(error);
       }

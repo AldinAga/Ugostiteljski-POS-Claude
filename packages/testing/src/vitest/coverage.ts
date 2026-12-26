@@ -1,4 +1,4 @@
-import type { CoverageOptions } from 'vitest';
+import type { CoverageOptions } from 'vitest/node';
 
 /**
  * Default coverage configuration applied to every test run via the base config.
@@ -22,7 +22,8 @@ export const coverageConfig: CoverageOptions = {
     '**/dist/**',
     '**/node_modules/**',
   ],
-  all: true,
+  // vitest 4 removed `coverage.all`: every file matched by `include` is now reported, which is what
+  // `all: true` did in 3.
   thresholds: {
     statements: 70,
     branches: 60,

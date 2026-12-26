@@ -275,6 +275,10 @@ CREATE TABLE IF NOT EXISTS fiscal_documents (
   -- a copy inherit the original's). NULL = unknown (rows older than v25 are NOT backfilled from
   -- request_payload: the till treats NULL as "do not assume cash").
   payments TEXT,
+  -- v28 (B3 skeleton): which per-guest receipt of a split bill this is, 1-based; 0 = the ordinary
+  -- single receipt of the order, which is every row that exists today. Nothing writes a non-zero
+  -- value yet: issuing split receipts waits for the accountant (draft B3, question 6).
+  split_index INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   completed_at TEXT
 );
@@ -290,7 +294,7 @@ CREATE INDEX IF NOT EXISTS idx_fiscal_documents_next_attempt ON fiscal_documents
 -- Copy is an explicit, separately-audited re-issue (mirrors print_jobs.is_reprint) and is
 -- exempt from this constraint.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_fiscal_documents_original_unique
-  ON fiscal_documents(tenant_id, location_id, order_id, transaction_type)
+  ON fiscal_documents(tenant_id, location_id, order_id, transaction_type, split_index)
   WHERE invoice_type != 'Copy'
     AND NOT (transaction_type = 'Refund' AND status = 'failed_terminal');
 
@@ -424,7 +428,7 @@ CREATE TABLE IF NOT EXISTS local_payments (
 CREATE INDEX IF NOT EXISTS idx_local_payments_order ON local_payments(local_order_id);
 CREATE INDEX IF NOT EXISTS idx_local_payments_created ON local_payments(created_at);
 
--- v27: split by item. A payment may be allocated to order items (one payment, many items; one
+-- v32: split by item. A payment may be allocated to order items (one payment, many items; one
 -- item, many payments when guests share it). The allocations of a payment sum to its amount and
 -- an item is never allocated past its line total -- both enforced in recordPayment's transaction.
 -- Rows of a voided payment stay for audit and stop counting (joins filter on status = 'captured').
@@ -485,4 +489,128 @@ CREATE TABLE IF NOT EXISTS pairing_unapplied_owed (
   reason TEXT NOT NULL CHECK (reason IN ('not_applied', 'lost')),
   cloud_device_id TEXT,
   created_at TEXT NOT NULL
+);
+
+-- v27: what the cloud last said about this gateway, demo or live. A demo gateway is forced onto
+-- the mock fiscal provider and never sent to a real one. The single row is written only from the
+-- cloud's provider-mode answer; no row means "not confirmed", which also keeps the real provider
+-- away. New table, so no ALTER step is needed.
+CREATE TABLE IF NOT EXISTS fiscal_provider_mode (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  is_demo INTEGER NOT NULL CHECK (is_demo IN (0, 1)),
+  confirmed_at TEXT NOT NULL
+);
+
+-- v29: the gateway's own kitchen state, so a kitchen screen keeps working with the cloud down
+-- (docs/superpowers/specs/2026-12-22-gateway-local-kds-plan.md). One row per sent order item.
+-- `item_id` is the local_order_items.id, which is also the cloud order_items.id and BoardItem.id.
+-- `local_revision` is the ITEM revision: it grows by one on every status change and is what a
+-- bump's idempotency key and its guarded UPDATE are based on. `pending_sync` stays 1 until the
+-- cloud has acknowledged the change. Status only moves forward (queued < preparing < ready), the
+-- CHECK keeps a bad write from storing a status the board cannot show. New tables, so there is no
+-- ALTER step in migrate.ts.
+CREATE TABLE IF NOT EXISTS local_kds_items (
+  tenant_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  local_order_id TEXT NOT NULL,
+  station_id TEXT,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'preparing', 'ready', 'cancelled')),
+  local_revision INTEGER NOT NULL DEFAULT 1,
+  cloud_revision INTEGER,
+  pending_sync INTEGER NOT NULL DEFAULT 0 CHECK (pending_sync IN (0, 1)),
+  sent_at TEXT NOT NULL, -- ISO UTC from the trusted clock
+  started_at TEXT,
+  ready_at TEXT,
+  cancelled_at TEXT,
+  cancelled_by TEXT CHECK (cancelled_by IS NULL OR cancelled_by IN ('local', 'cloud')),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_local_kds_items_board ON local_kds_items(tenant_id, location_id, status);
+CREATE INDEX IF NOT EXISTS idx_local_kds_items_order ON local_kds_items(tenant_id, local_order_id);
+
+-- v29: one row per accepted local bump: the audit trail, the place the cloud's answer is written
+-- to, and the second line of defence for idempotency. The unique index is the business key
+-- tenant + device + item + target status + base revision, so the same tap can never produce two
+-- events even if the guarded UPDATE in front of it were ever bypassed. `id` is the outbox row id,
+-- which is the eventId the cloud dedupes on.
+CREATE TABLE IF NOT EXISTS kds_bump_log (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  from_status TEXT NOT NULL,
+  to_status TEXT NOT NULL,
+  base_revision INTEGER NOT NULL,
+  new_revision INTEGER NOT NULL,
+  dedupe_key TEXT NOT NULL,
+  employee_id TEXT,
+  occurred_at TEXT NOT NULL, -- ISO UTC from the trusted clock
+  sync_result TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kds_bump_log_key
+  ON kds_bump_log(tenant_id, device_id, item_id, to_status, base_revision);
+CREATE INDEX IF NOT EXISTS idx_kds_bump_log_item ON kds_bump_log(tenant_id, item_id);
+
+-- v30: a copy of the CLOUD kitchen board, written whenever the cloud answers a board request, so a
+-- kitchen screen still shows the orders the cloud had (QR guest orders, a till that works through
+-- the cloud) after the connection drops. Separate from local_kds_items on purpose: those rows are
+-- the gateway's own, carry bumps and outbox events, and must never be overwritten by a cloud copy.
+-- The key is tenant + location + station_key, where station_key is the board's `stationId` query
+-- exactly as the screen sent it ('' = no filter), so the local board of a screen shows what the
+-- cloud board of the SAME screen showed. Rows are replaced as a whole on every good answer, so a
+-- row that left the cloud board leaves the mirror. New tables, so there is no ALTER step.
+CREATE TABLE IF NOT EXISTS kds_cloud_mirror_state (
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  station_key TEXT NOT NULL,
+  last_synced_at TEXT NOT NULL, -- ISO UTC of the last good cloud board answer for this key
+  PRIMARY KEY (tenant_id, location_id, station_key)
+);
+
+CREATE TABLE IF NOT EXISTS kds_cloud_mirror_orders (
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  station_key TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  order_json TEXT NOT NULL, -- allow-listed board fields only (number, type, table, note), no guest data
+  PRIMARY KEY (tenant_id, location_id, station_key, order_id)
+);
+
+CREATE TABLE IF NOT EXISTS kds_cloud_mirror_items (
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  station_key TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('sent', 'preparing', 'ready')),
+  item_json TEXT NOT NULL, -- allow-listed board fields only (name, quantity, note, modifiers)
+  sent_at TEXT NOT NULL,
+  ready_at TEXT,
+  PRIMARY KEY (tenant_id, location_id, station_key, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_kds_cloud_mirror_items_item
+  ON kds_cloud_mirror_items(tenant_id, location_id, item_id);
+CREATE INDEX IF NOT EXISTS idx_kds_cloud_mirror_items_order
+  ON kds_cloud_mirror_items(tenant_id, location_id, station_key, order_id);
+
+-- v31: the last good cloud answer to GET /kds/stations, so a kitchen screen can still choose its
+-- station when the cloud is unreachable. One row per tenant, location and the query's
+-- includeInactive flag ('0' or '1'): the active-only list must never be served for a request that
+-- asked for the inactive stations too. The body is the allow-listed station array as JSON, written
+-- only from a 200 that parses as an array of stations. New table, so there is no ALTER step.
+CREATE TABLE IF NOT EXISTS kds_cloud_mirror_stations (
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  include_inactive TEXT NOT NULL CHECK (include_inactive IN ('0', '1')),
+  stations_json TEXT NOT NULL,
+  last_synced_at TEXT NOT NULL, -- ISO UTC of the last good cloud answer
+  PRIMARY KEY (tenant_id, location_id, include_inactive)
 );

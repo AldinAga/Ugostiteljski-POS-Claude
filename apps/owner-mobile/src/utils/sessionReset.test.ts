@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { getLicenceLock, setLicenceLock } from '../licence/licenceLock';
 import { clearSessionData } from './sessionReset';
 import {
   __setSnapshotStorage,
@@ -16,6 +17,12 @@ import {
   setPreference,
 } from './preferences';
 import type { DurableStore } from './durableStore';
+
+// Keš ističe posle MAX_SNAPSHOT_AGE_MS; fiksni sat drži ovde zadate male timestamp-ove svežim.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(1_700_000_100_000);
+});
 
 /**
  * Shared-tablet privacy: employee A signs out, employee B signs in, and B must
@@ -137,6 +144,12 @@ describe('clearSessionData', () => {
 
     expect(getPreference('alerts.severity', 'all')).toBe('critical');
     expect(getPreference('reports.range', '7d')).toBe('30d');
+  });
+
+  it('clears the licence lock so the next account does not inherit the banner', async () => {
+    setLicenceLock('subscription_expired');
+    await clearSessionData();
+    expect(getLicenceLock()).toBeNull();
   });
 
   it('is safe to call with nothing cached (first launch, repeated sign-outs)', async () => {

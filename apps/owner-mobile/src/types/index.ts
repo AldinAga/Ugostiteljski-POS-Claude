@@ -134,7 +134,9 @@ export type MainTabParamList = {
 export type MainStackParamList = {
   Tabs: undefined;
   Inventory: undefined;
+  CogsMargin: undefined;
   Profile: undefined;
+  License: undefined;
   CashSessions: undefined;
   CashSessionDetail: { row: import('../api/cashApi').CashSessionRow; locationName: string };
 };

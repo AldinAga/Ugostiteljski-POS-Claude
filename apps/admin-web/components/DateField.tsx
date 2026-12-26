@@ -158,7 +158,7 @@ export default function DateField({
           type="button"
           onClick={openPicker}
           aria-label="Otvori kalendar"
-          className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded text-gray-500 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-gray-400 dark:hover:text-white dark:focus-visible:ring-primary-500"
+          className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded text-gray-500 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-gray-400 dark:hover:text-white dark:focus-visible:ring-primary-500"
         >
           <CalendarDays className="h-4 w-4" aria-hidden />
         </button>

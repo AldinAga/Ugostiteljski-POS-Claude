@@ -4,6 +4,7 @@ import { Throttle } from '@nestjs/throttler';
 import { IsIn } from 'class-validator';
 import type { Response } from 'express';
 import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
+import { AllowLapsedLicence } from '../../common/guards/lapsed-licence.decorator';
 import { GuestRequestThrottleGuard, GuestThrottle } from './guest-request-throttle.guard';
 import { AuthenticatedRequest, requireGuestTable } from './guest-principal';
 import { GuestRequestsService } from './guest-requests.service';
@@ -67,6 +68,7 @@ export class GuestRequestsGuestController {
   }
 
   @Get()
+  @AllowLapsedLicence()
   @RequirePermission('orders.create')
   // Polling runs every 15s (~4/min) from pos-web's/guest client's own refresh
   // loop; 30/min per table leaves headroom without opening the door to a

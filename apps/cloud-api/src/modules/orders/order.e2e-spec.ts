@@ -442,7 +442,8 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
   const rbac = {
     canAccess: jest.fn(
       async (_tenantId: string, employeeId: string, permission: string) =>
-        employeeId === MANAGER && permission === 'orders.discount'
+        employeeId === MANAGER &&
+        (permission === 'orders.discount' || permission === 'orders.force_close')
     ),
   };
 
@@ -763,22 +764,82 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     expect(stale.status).toBe(409);
   });
 
-  it('PATCH /orders/:id/status — zatvara narudžbu i oslobađa sto', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, {
-      status: 'closed',
-      employeeId: EMPLOYEE,
-      note: 'Račun plaćen',
-    });
-    expect(res.status).toBe(200);
-    expect(res.body.status).toBe('closed');
-    expect(res.body.closedAt).toBeDefined();
+  describe('zatvaranje neplaćenog računa', () => {
+    const orderRow = () => store._table(schema.orders).find((o: Row) => o.id === orderId);
+    const tableRow = () => store._table(schema.tables).find((t: Row) => t.id === TABLE);
 
-    const table = store._table(schema.tables).find((t: Row) => t.id === TABLE);
-    expect(table.status).toBe('available');
+    it('PATCH status → closed i POST /close na neplaćen račun → 409, ništa se ne menja', async () => {
+      expect(orderRow().totalMinor).toBeGreaterThan(0);
+      expect(orderRow().paidMinor).toBe(0);
+
+      const viaStatus = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, {
+        status: 'closed',
+        employeeId: EMPLOYEE,
+        note: 'Račun plaćen',
+      });
+      const viaClose = await httpCall(app, 'POST', `${BASE}/${orderId}/close`, {});
+
+      expect(viaStatus.status).toBe(409);
+      expect(viaClose.status).toBe(409);
+      expect(orderRow().status).not.toBe('closed');
+      expect(tableRow().status).toBe('occupied');
+    });
+
+    it.each(['cancelled', 'voided'])(
+      'PATCH status → %s je odbijen na ovoj ruti (403), račun ostaje netaknut',
+      async (status) => {
+        const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status });
+        expect(res.status).toBe(403);
+        expect(orderRow().status).not.toBe(status);
+      }
+    );
+
+    it('PATCH status: nepoznat status (nije u enumu) → 400 na validaciji', async () => {
+      const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status: 'bogus' });
+      expect(res.status).toBe(400);
+    });
+
+    it('POST /force-close: bez razloga → 400, ništa se ne menja', async () => {
+      for (const body of [{}, { reason: '' }]) {
+        const res = await httpCall(app, 'POST', `${BASE}/${orderId}/force-close`, body, {
+          'x-test-employee-id': MANAGER,
+        });
+        expect(res.status).toBe(400);
+      }
+      expect(orderRow().status).not.toBe('closed');
+    });
+
+    it('body.employeeId se ne koristi kao glumac: nepoznat UUID u telu ne daje 500', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/${orderId}/close`, { employeeId: UNKNOWN });
+      expect(res.status).toBe(409);
+    });
+
+    it('POST /force-close — menadžer sa razlogom zatvara račun, oslobađa sto, beleži audit', async () => {
+      const res = await httpCall(
+        app,
+        'POST',
+        `${BASE}/${orderId}/force-close`,
+        { reason: 'gost otišao bez plaćanja' },
+        { 'x-test-employee-id': MANAGER }
+      );
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe('closed');
+      expect(res.body.closedAt).toBeDefined();
+      expect(tableRow().status).toBe('available');
+
+      const note = store
+        ._table(schema.orderStatusHistory)
+        .find((h: Row) => h.orderId === orderId && h.toStatus === 'closed');
+      expect(note.note).toContain('gost otišao bez plaćanja');
+      const audit = store
+        ._table(schema.auditLogs)
+        .find((a: Row) => a.resourceId === orderId && a.action === 'order.force_close');
+      expect(audit).toMatchObject({ actorId: MANAGER, tenantId: TENANT });
+    });
   });
 
-  it('PATCH /orders/:id/status — nedozvoljen prelaz (closed → cancelled) → 400', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status: 'cancelled' });
+  it('PATCH /orders/:id/status — zatvorena narudžba se ne vraća unazad (closed → open) → 400', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status: 'open' });
     expect(res.status).toBe(400);
   });
 

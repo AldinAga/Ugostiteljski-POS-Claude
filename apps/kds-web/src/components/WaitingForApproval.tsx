@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useApprovalRequest, type ApprovalState } from '@/hooks/useApprovalRequest';
 import { isProbablyPrivateWindow } from '@/utils/privateWindow';
 import loginStyles from '@/routes/Login.module.css';
@@ -35,6 +35,7 @@ interface Props {
 export function WaitingForApproval({ notice }: Props) {
   const approval = useApprovalRequest('kds');
   const [privateWindow, setPrivateWindow] = useState(false);
+  const codeLabelId = useId();
 
   useEffect(() => {
     let active = true;
@@ -75,12 +76,12 @@ export function WaitingForApproval({ notice }: Props) {
 
           {state === 'waiting' && verificationCode && (
             <>
-              <p className={styles.codeLabel} id="broj-za-proveru">
-                Broj za proveru
-              </p>
-              <p className={styles.code} aria-labelledby="broj-za-proveru">
-                {groupVerificationCode(verificationCode)}
-              </p>
+              <div role="group" aria-labelledby={codeLabelId}>
+                <p className={styles.codeLabel} id={codeLabelId}>
+                  Broj za proveru
+                </p>
+                <p className={styles.code}>{groupVerificationCode(verificationCode)}</p>
+              </div>
               <p className={styles.instruction}>
                 Vlasnik ili menadžer treba da odobri ovaj uređaj u Upravljanju lokalom → Povezivanje
                 restorana.

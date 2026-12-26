@@ -7,7 +7,13 @@ import {
   requireStornoApproval,
   type EmployeeAssertionVerifier,
 } from '../../core/employee-assertion.js';
-import { FiscalProfileOwnershipError, type FiscalizationService } from './fiscalization.service.js';
+import { plainExpiryField } from '../lock-body.js';
+import {
+  FiscalLockedError,
+  FiscalLockStateUnknownError,
+  FiscalProfileOwnershipError,
+  type FiscalizationService,
+} from './fiscalization.service.js';
 import {
   checkInvoiceInput,
   DEFAULT_COMPLIANCE_MODE,
@@ -41,7 +47,8 @@ export function registerFiscalRoutes(
   gateway: FastifyInstance,
   fiscalService: FiscalizationService,
   logger: Logger,
-  employeeAuth: EmployeeAssertionVerifier
+  employeeAuth: EmployeeAssertionVerifier,
+  options: { splitByItem?: boolean } = {}
 ): void {
   gateway.post(
     '/fiscal/invoices',
@@ -91,6 +98,16 @@ export function registerFiscalRoutes(
             cashier: Type.Optional(Type.String({ maxLength: 100 })),
             referentDocumentNumber: Type.Optional(Type.String({ maxLength: 100 })),
             referentDocumentDT: Type.Optional(Type.String({ maxLength: 40 })),
+            // B3 skeleton: one per-guest receipt of a split bill. Shape only; see below.
+            split: Type.Optional(
+              Type.Object(
+                {
+                  index: Type.Integer({ minimum: 1, maximum: 50 }),
+                  count: Type.Integer({ minimum: 2, maximum: 50 }),
+                },
+                { additionalProperties: false }
+              )
+            ),
           },
           { additionalProperties: false }
         ),
@@ -98,6 +115,7 @@ export function registerFiscalRoutes(
     },
     async (request, reply) => {
       const body = request.body as {
+        split?: { index: number; count: number };
         tenantId?: string;
         locationId?: string;
         orderId: string;
@@ -119,6 +137,29 @@ export function registerFiscalRoutes(
 
       const scope = resolveTenantScope(request, reply, body);
       if (!scope) return reply;
+
+      // Split receipts are not issued by this gateway yet. Without the flag the field is refused as
+      // it always was (the old schema rejected unknown fields); with it the shape is accepted and
+      // still nothing is issued, so no document and no outbox event can come out of a split.
+      if (body.split) {
+        if (!options.splitByItem) {
+          return reply.status(409).send({
+            error: 'Podela računa po gostu nije uključena na ovom gateway-u.',
+            code: 'SPLIT_BY_ITEM_DISABLED',
+          });
+        }
+        if (body.split.index > body.split.count) {
+          return reply.status(400).send({
+            error: `Redni broj računa (${body.split.index}) je veći od broja računa (${body.split.count}).`,
+            code: 'SPLIT_INDEX_OUT_OF_RANGE',
+          });
+        }
+        return reply.status(501).send({
+          error:
+            'Izdavanje računa po gostu još nije podržano; čeka se odgovor računovođe. Nijedan račun nije izdat.',
+          code: 'SPLIT_BY_ITEM_NOT_IMPLEMENTED',
+        });
+      }
 
       // The checks and their order (referent, payments, items) live in the package; the status
       // and the Serbian bodies stay here. A split bill reaches this route as several tenders:
@@ -183,6 +224,26 @@ export function registerFiscalRoutes(
         const status = document.status === 'succeeded' ? 201 : 202;
         return reply.status(status).send({ document });
       } catch (error) {
+        if (error instanceof FiscalLockStateUnknownError) {
+          // Not a refusal: the lock state could not be read right now (a restart with a slow cloud
+          // check). The sale is not decided, so tell the till to ask again, not that it is refused.
+          return reply.status(503).header('retry-after', '5').send({
+            error: 'LockStateUnknown',
+            message:
+              'Stanje zaključavanja se trenutno ne može proveriti; pokušajte ponovo za nekoliko sekundi.',
+            retryAfter: 5,
+          });
+        }
+        if (error instanceof FiscalLockedError) {
+          return reply.status(423).send({
+            error: 'Locked',
+            message:
+              'Gateway je zaključan; novi fiskalni dokument se ne izdaje. Samo već prihvaćen račun dobija fiskalni račun.',
+            reasonCode: error.reasonCode,
+            ...plainExpiryField(error),
+            requestedAction: 'create_fiscal',
+          });
+        }
         logger.error({ err: error }, 'Failed to issue fiscal document');
         return reply.status(500).send({ error: 'Failed to issue fiscal document' });
       }
@@ -237,6 +298,15 @@ export function registerFiscalRoutes(
       });
     }
   );
+
+  // The till's PFR-outage banner: how many accepted documents of THIS location still wait to be
+  // sent, how many gave up, and whether the queue counts as degraded. Counts only; no document
+  // content and no PFR message (lastError is a category). Scoped by tenant and location in SQL.
+  gateway.get('/fiscal/queue', async (request, reply) => {
+    const scope = resolveTenantScope(request, reply, {});
+    if (!scope) return reply;
+    return reply.send(fiscalService.queueStatus(scope));
+  });
 
   // Refund and Copy are built by the gateway from the stored original; the till sends no body.
   // Cross-tenant and cross-location ids 404 (never 403) like GET /fiscal/invoices/:id; a document
@@ -413,6 +483,15 @@ export function registerFiscalRoutes(
       // cloud-signed assertion of a manager or owner is required, as for approving a device.
       const manager = requireEmployeePermission(request, reply, employeeAuth, 'settings.manage');
       if (!manager) return reply;
+
+      // Second line of defence behind the cloud's own 409: a demo location never gets a profile
+      // that points at a real provider, even if the cloud check was bypassed.
+      if (body.provider === 'http' && fiscalService.isKnownDemo()) {
+        return reply.status(409).send({
+          code: 'DEMO_NO_REAL_FISCAL',
+          error: 'Demo lokacija ne sme da koristi pravi fiskalni provajder.',
+        });
+      }
 
       if (body.provider === 'http' && (!body.baseUrl || !body.apiKeyRef)) {
         return reply.status(400).send({

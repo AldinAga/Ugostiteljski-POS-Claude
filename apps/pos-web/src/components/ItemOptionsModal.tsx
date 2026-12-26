@@ -12,6 +12,8 @@ import {
   unmetGroups,
   type SelectedModifier,
 } from '@/utils/modifierSelection';
+import { DialogShell } from '@/features/fiscal/DialogShell';
+import { BackToTop } from './BackToTop';
 import { ItemNoteField } from './ItemNoteField';
 import { TouchButton } from './TouchButton';
 
@@ -49,6 +51,7 @@ export function ItemOptionsModal({
 
   // Same double-tap latch as QuantityModal (see its comment).
   const confirming = useRef(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
   function handleConfirm() {
     if (!complete) {
       setTriedConfirm(true);
@@ -64,14 +67,14 @@ export function ItemOptionsModal({
   }
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={product.name}>
+    <DialogShell label={product.name} onEscape={isSubmitting ? undefined : onCancel}>
       {/* Same head / scrolling body / pinned actions shape as QuantityModal. */}
       <div className="modal-card item-dialog item-options-modal">
         <div className="item-dialog-head">
           <h2 className="modal-title">{product.name}</h2>
         </div>
 
-        <div className="item-dialog-body">
+        <div className="item-dialog-body" ref={bodyRef}>
           <div className="quantity-stepper">
             <button
               type="button"
@@ -168,6 +171,7 @@ export function ItemOptionsModal({
           </TouchButton>
         </div>
       </div>
-    </div>
+      <BackToTop scrollRef={bodyRef} inDialog />
+    </DialogShell>
   );
 }

@@ -240,6 +240,105 @@ describe('split by item: LocalOrderService', () => {
     });
   });
 
+  it('a payment without allocations lowers what the lines may still take, as in the cloud', () => {
+    // 1500 paid on the bill without naming a line: the 4100 of lines share 2600.
+    svc.recordPayment(orderId, { amountMinor: 1500 });
+    const sum = svc.getItemBalances(orderId).reduce((n, r) => n + r.remainingMinor, 0);
+    expect(sum).toBe(2600);
+    // so a line cannot take its full price any more
+    expect(
+      guardCode(() =>
+        svc.recordPayment(orderId, { amountMinor: 2500, allocations: alloc([[b, 2500]]) })
+      )
+    ).toBe('ALLOCATION_EXCEEDS_ITEM');
+  });
+
+  it('a voided payment gives its lines back in the balances (only captured rows count)', () => {
+    const id = randomUUID();
+    svc.recordPayment(orderId, { id, amountMinor: 1000, allocations: alloc([[a, 1000]]) });
+    expect(svc.getItemBalances(orderId).find((r) => r.orderItemId === a)?.remainingMinor).toBe(0);
+    svc.voidPayment(orderId, id, { employeeAssertion: 'x' });
+    expect(svc.getItemBalances(orderId).find((r) => r.orderItemId === a)).toMatchObject({
+      allocatedMinor: 0,
+      remainingMinor: 1000,
+    });
+  });
+
+  it('the same payment id with another amount or other items is a conflict, not a replay', () => {
+    const id = randomUUID();
+    svc.recordPayment(orderId, { id, amountMinor: 400, allocations: alloc([[a, 400]]) });
+    // identical retry: still a quiet replay
+    expect(
+      guardCode(() =>
+        svc.recordPayment(orderId, { id, amountMinor: 400, allocations: alloc([[a, 400]]) })
+      )
+    ).toBeUndefined();
+    expect(
+      guardCode(() =>
+        svc.recordPayment(orderId, { id, amountMinor: 500, allocations: alloc([[a, 500]]) })
+      )
+    ).toBe('PAYMENT_ID_CONFLICT');
+    expect(
+      guardCode(() =>
+        svc.recordPayment(orderId, { id, amountMinor: 400, allocations: alloc([[b, 400]]) })
+      )
+    ).toBe('PAYMENT_ID_CONFLICT');
+    expect(liveAllocs(id)).toEqual([{ order_item_id: a, amount_minor: 400 }]);
+  });
+
+  it('an adopted bill carries the lines the cloud already charged, so they cannot be charged twice', () => {
+    const adoptedId = randomUUID();
+    const line1 = randomUUID();
+    const line2 = randomUUID();
+    const paymentId = randomUUID();
+    svc.adoptFromCloud(
+      {
+        id: adoptedId,
+        status: 'open',
+        locationId: 'l1',
+        tableId: null,
+        areaId: null,
+        currency: 'RSD',
+        businessDate: '2026-12-27',
+        totalMinor: 1500,
+        paidMinor: 1000,
+        adoptedByDeviceId: null,
+        version: 'v1',
+        items: [line1, line2].map((id, i) => ({
+          id,
+          productId: null,
+          productName: 'P' + i,
+          quantity: 1,
+          unitPriceMinor: i === 0 ? 1000 : 500,
+          lineTotalMinor: i === 0 ? 1000 : 500,
+          status: 'sent',
+          note: null,
+          modifiers: [],
+        })),
+        payments: [
+          {
+            id: paymentId,
+            methodType: 'cash',
+            status: 'captured',
+            amountMinor: 1000,
+            allocations: [{ orderItemId: line1, amountMinor: 1000 }],
+          },
+        ],
+      } as any,
+      { tenantId: 't1', locationId: 'l1' }
+    );
+    expect(svc.getItemBalances(adoptedId).find((r) => r.orderItemId === line1)).toMatchObject({
+      allocatedMinor: 1000,
+      remainingMinor: 0,
+    });
+    expect(
+      guardCode(() =>
+        svc.recordPayment(adoptedId, { amountMinor: 100, allocations: alloc([[line1, 100]]) })
+      )
+    ).toBe('ALLOCATION_EXCEEDS_ITEM');
+    expect(svc.getAllocations(paymentId)).toEqual([{ orderItemId: line1, amountMinor: 1000 }]);
+  });
+
   it('frees the item again when its payment is voided', () => {
     const id = randomUUID();
     svc.recordPayment(orderId, { id, amountMinor: 1000, allocations: alloc([[a, 1000]]) });
@@ -445,6 +544,24 @@ describe('split by item: POST /orders/:id/payments', () => {
     ]);
     const none = await app.inject({ method: 'GET', url: '/orders/nope/item-balances', headers });
     expect(none.statusCode).toBe(404);
+  });
+
+  it('does not serve another tenant order on GET /orders/:id/item-balances', async () => {
+    const foreign = randomUUID();
+    new LocalOrderService(db, logger).createOrder({
+      id: foreign,
+      tenantId: 'other-tenant',
+      locationId: 'l-other',
+      type: 'dine_in',
+      currency: 'RSD',
+      businessDate: '2026-12-27',
+    });
+    const res = await app.inject({
+      method: 'GET',
+      url: `/orders/${foreign}/item-balances`,
+      headers,
+    });
+    expect(res.statusCode).toBe(404);
   });
 
   it('answers 409 ALLOCATION_EXCEEDS_ITEM past the item remaining over HTTP', async () => {

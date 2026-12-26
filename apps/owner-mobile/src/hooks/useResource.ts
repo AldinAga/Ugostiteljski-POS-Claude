@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { readSnapshot } from '../utils/snapshotCache';
 import { CommitGate, runResource } from '../utils/resourceRun';
 import { snapshotKey } from '../utils/snapshotScope';
 import { useAuth } from '../stores/AuthContext';
+import { checkLicenceStatus } from '../licence/checkLicenceStatus';
+import { isFullLicenceLock, subscribeLicenceLock } from '../licence/licenceLock';
 
 /**
  * Shared data-loading state machine for the owner-mobile data screens.
@@ -72,7 +74,9 @@ export function useResource<T>({
   const { user } = useAuth();
   const key = snapshotKey(user, callerKey) ?? '';
   const enabled = callerEnabled && key !== '';
-  const cached = enabled ? readSnapshot<T>(key) : null;
+  // Full licence lock: no cached numbers, no new request, on screens without polling too.
+  const locked = useSyncExternalStore(subscribeLicenceLock, isFullLicenceLock, isFullLicenceLock);
+  const cached = enabled && !locked ? readSnapshot<T>(key) : null;
 
   const [data, setData] = useState<T | null>(cached ? cached.data : null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(
@@ -112,6 +116,12 @@ export function useResource<T>({
   const run = useCallback(
     async (mode: 'initial' | 'refresh' | 'background') => {
       if (!enabled) return;
+      if (isFullLicenceLock()) {
+        // Retry / pull-to-refresh under a full lock asks the licence, not the resource; a lifted
+        // lock flips `locked` and the loading effect reloads. Silent background ticks stay quiet.
+        if (mode !== 'background') await checkLicenceStatus();
+        return;
+      }
       await runResource<T>({
         key,
         mode,
@@ -133,7 +143,7 @@ export function useResource<T>({
   );
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || locked) {
       setLoading(false);
       return;
     }
@@ -150,7 +160,7 @@ export function useResource<T>({
       setLoading(true);
     }
     void run('initial');
-  }, [enabled, key, run]);
+  }, [enabled, locked, key, run]);
 
   // Phase 6 §5 polling fallback. Ticks only while AppState is 'active' — a
   // plain setInterval would keep firing (and burning battery/data) while the
@@ -198,12 +208,12 @@ export function useResource<T>({
   const refresh = useCallback(() => run('refresh'), [run]);
 
   return {
-    data,
-    loading,
+    data: locked ? null : data,
+    loading: locked ? false : loading,
     refreshing,
-    error,
+    error: locked ? 'Pristup je zaključan.' : error,
     offline,
-    lastUpdatedAt,
+    lastUpdatedAt: locked ? null : lastUpdatedAt,
     notEntitled,
     reload,
     refresh,

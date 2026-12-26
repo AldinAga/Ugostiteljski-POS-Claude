@@ -65,6 +65,41 @@ export class Backend {
   );
   readonly counts: Count[] = [];
   threshold: Threshold | null = null;
+  /** GET /analytics/cogs-margin answer, chosen per test; mirrors cogs-margin.service.ts (money as strings). */
+  cogsAnswer: (q: URLSearchParams) => { status: number; body: unknown } = () => ({
+    status: 500,
+    body: { message: 'no cogs scenario set' },
+  });
+  /** Query string of every cogs-margin request, in order. */
+  readonly cogsQueries: URLSearchParams[] = [];
+  /** GET /catalog/products rows (schema.products shape, refundDisposition a plain enum string). */
+  readonly products: Array<Record<string, unknown>> = [];
+  /** Body of every POST /catalog/products and PUT /catalog/products/:id, in order. */
+  readonly productWrites: Array<{ method: string; path: string; body: Record<string, unknown> }> =
+    [];
+
+  /** GET /orders/:id and /orders/:id/item-balances answers, chosen per test (cloud-api order.controller.ts). */
+  orderAnswer: (id: string) => { status: number; body: unknown } = () => ({
+    status: 500,
+    body: { message: 'no order scenario set' },
+  });
+  balancesAnswer: (id: string) => { status: number; body: unknown } = () => ({
+    status: 500,
+    body: { message: 'no balances scenario set' },
+  });
+
+  /** GET /modules and GET /licence/status answers, chosen per test (hooks/useModules.ts, useLicenceStatus.ts). */
+  modulesAnswer: () => { status: number; body: unknown } = () => ({
+    status: 500,
+    body: { message: 'no modules scenario set' },
+  });
+  licenceAnswer: () => { status: number; body: unknown } = () => ({
+    status: 500,
+    body: { message: 'no licence scenario set' },
+  });
+
+  /** Non-null: GET /auth/me answers this status (e.g. 403 when the entitlement withholds a module). */
+  authMeFailure: number | null = null;
 
   /** The till pulled the requested value (gateway sync): appliedVersion catches up. */
   tillApplies() {
@@ -92,13 +127,21 @@ export class Backend {
     const now = new Date().toISOString();
 
     if (path === '/auth/me') {
+      if (this.authMeFailure !== null) return fail(this.authMeFailure, 'Forbidden');
       return json(200, {
         id: 'emp-e2e',
         firstName: 'Test',
         lastName: 'Vlasnik',
         email: 'owner@e2e.test',
         tenantId: TENANT_ID,
-        permissions: ['inventory.adjustment.create', 'settings.manage'],
+        permissions: [
+          'inventory.adjustment.create',
+          'settings.manage',
+          'analytics.reports.view',
+          'orders.read',
+          'catalog.manage',
+          'tenancy.modules.manage',
+        ],
         csrfToken: 'csrf-e2e',
         tenant: { isDemo: true },
       });
@@ -112,6 +155,65 @@ export class Backend {
       return json(200, [
         { id: LOCATION_ID, tenantId: TENANT_ID, name: 'Centar', code: 'CEN', isActive: true },
       ]);
+    }
+
+    // ---- licence screens ----
+    if (path === '/modules' && method === 'GET') {
+      const a = this.modulesAnswer();
+      return json(a.status, a.body);
+    }
+    if (path === '/licence/status' && method === 'GET') {
+      const a = this.licenceAnswer();
+      return json(a.status, a.body);
+    }
+
+    // ---- orders (receipt detail) ----
+    const om = path.match(/^\/orders\/([^/]+)(\/item-balances)?$/);
+    if (om && method === 'GET') {
+      const a = om[2] ? this.balancesAnswer(om[1]) : this.orderAnswer(om[1]);
+      return json(a.status, a.body);
+    }
+
+    // ---- analytics ----
+    if (path === '/analytics/payments/by-method') return json(200, { rows: [] });
+    if (path === '/analytics/sales/daily') return json(200, { rows: [] });
+    if (path === '/analytics/cogs-margin' && method === 'GET') {
+      this.cogsQueries.push(url.searchParams);
+      // Same required inputs as CogsMarginQueryDto: locationId and a known groupBy.
+      if (url.searchParams.get('locationId') !== LOCATION_ID) return fail(400, 'locationId');
+      if (
+        !['product', 'cash-session', 'location', 'period'].includes(
+          url.searchParams.get('groupBy') ?? ''
+        )
+      )
+        return fail(400, 'groupBy');
+      const a = this.cogsAnswer(url.searchParams);
+      return json(a.status, a.body);
+    }
+
+    // ---- catalog (CreateProductDto / UpdateProductDto: refundDisposition is written_off | restocked) ----
+    if (path === '/catalog/categories' && method === 'GET') return json(200, []);
+    if (path === '/catalog/modifier-groups' && method === 'GET') return json(200, []);
+    if (path === '/catalog/products' && method === 'GET') {
+      return json(200, { data: this.products, meta: { total: this.products.length } });
+    }
+    if (path === '/catalog/products' && method === 'POST') {
+      if (body?.refundDisposition && !REFUND.includes(String(body.refundDisposition)))
+        return fail(400, 'refundDisposition');
+      this.productWrites.push({ method, path, body: body ?? {} });
+      const created = { ...productRow(`prod-new-${this.products.length + 1}`), ...body };
+      this.products.push(created);
+      return json(201, created);
+    }
+    const pm = path.match(/^\/catalog\/products\/([^/]+)$/);
+    if (pm && method === 'PUT') {
+      const row = this.products.find((p) => p.id === pm[1]);
+      if (!row) return fail(404, 'Product not found');
+      if (body?.refundDisposition && !REFUND.includes(String(body.refundDisposition)))
+        return fail(400, 'refundDisposition');
+      this.productWrites.push({ method, path, body: body ?? {} });
+      Object.assign(row, body);
+      return json(200, row);
     }
 
     // ---- fiscal: storno approval threshold ----
@@ -279,6 +381,37 @@ export class Backend {
   }
 }
 
+const REFUND = ['written_off', 'restocked'];
+
+export function productRow(id: string, over: Record<string, unknown> = {}) {
+  return {
+    id,
+    tenantId: TENANT_ID,
+    categoryId: null,
+    taxProfileId: null,
+    sku: null,
+    barcode: null,
+    name: 'Voda',
+    description: null,
+    status: 'active',
+    basePriceMinor: 200,
+    currency: 'RSD',
+    isSoldByWeight: false,
+    kitchenStation: null,
+    refundDisposition: 'written_off',
+    preparationMinutes: null,
+    allergens: [],
+    tags: [],
+    imageUrl: null,
+    displayOrder: 0,
+    metadata: {},
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    ...over,
+  };
+}
+
 function nameOf(productId: string) {
   return Object.values(PRODUCTS).find((p) => p.id === productId)?.name ?? productId;
 }
@@ -291,11 +424,23 @@ export async function useTheme(page: Page, theme: Theme) {
 }
 
 export const test = base.extend<{ backend: Backend }>({
-  backend: async ({ page }, use) => {
-    const backend = new Backend();
-    await page.route('**/api/backend/**', (route) => backend.handle(route));
-    await use(backend);
-    expect(backend.unhandled, 'requests the E2E backend does not model').toEqual([]);
-  },
+  backend: [
+    async ({ page }, use) => {
+      const backend = new Backend();
+      // Every /api/* request of the page is answered here and none is ever continued to a server, so
+      // the same suite is safe against a staging build (E2E_BASE_URL). Anything outside /api/backend
+      // is aborted and recorded as unhandled, which fails the test below.
+      await page.route('**/api/**', (route) => {
+        const { pathname } = new URL(route.request().url());
+        if (pathname.startsWith('/api/backend/')) return backend.handle(route);
+        backend.unhandled.push(`${route.request().method()} ${pathname}`);
+        return route.abort();
+      });
+      await use(backend);
+      expect(backend.unhandled, 'requests the E2E backend does not model').toEqual([]);
+    },
+    // auto: even a test that never names `backend` cannot reach a real server.
+    { auto: true },
+  ],
 });
 export { expect };

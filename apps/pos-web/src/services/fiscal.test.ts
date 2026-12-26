@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const postMock = vi.fn();
 const getMock = vi.fn();
@@ -121,6 +121,167 @@ describe('issueFiscalInvoice', () => {
 
     expect(document.status).toBe('pending');
     expect(document.invoice_number).toBeNull();
+  });
+
+  describe('503 LockStateUnknown from the gateway (lock state unreadable right now)', () => {
+    const input = {
+      orderId: 'order-3',
+      totalAmountMinor: 10000,
+      items: [
+        {
+          name: 'Cola',
+          taxLabel: 'Đ',
+          totalAmountMinor: 10000,
+          unitPriceMinor: 10000,
+          quantity: 1,
+        },
+      ],
+      payments: [{ amountMinor: 10000, paymentType: 'Cash' as const }],
+    };
+    const unknown503 = (retryAfter: unknown = 5) =>
+      Object.assign(new Error('503'), {
+        response: { status: 503, data: { error: 'LockStateUnknown', retryAfter } },
+      });
+    const issued = { document: { id: 'doc-3', status: 'succeeded', invoice_number: 'INV-3' } };
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('503, 503, 200: waits retryAfter between tries and the invoice is issued', async () => {
+      postMock
+        .mockRejectedValueOnce(unknown503())
+        .mockRejectedValueOnce(unknown503())
+        .mockResolvedValueOnce(issued);
+      const promise = issueFiscalInvoice(input);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(postMock).toHaveBeenCalledTimes(1); // second try only after 5 s
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(postMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(postMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(promise).resolves.toMatchObject({ id: 'doc-3', status: 'succeeded' });
+      expect(postMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('gives up after 3 retries (4 calls) and throws, so the till shows its error/blocked state', async () => {
+      postMock.mockRejectedValue(unknown503());
+      const promise = issueFiscalInvoice(input);
+      const settled = expect(promise).rejects.toMatchObject({ response: { status: 503 } });
+      await vi.advanceTimersByTimeAsync(5000 * 3);
+      await settled;
+      expect(postMock).toHaveBeenCalledTimes(4);
+    });
+
+    it('423 (a real lock) is final: one call, no waiting', async () => {
+      postMock.mockRejectedValue(
+        Object.assign(new Error('423'), { response: { status: 423, data: { error: 'Locked' } } })
+      );
+      await expect(issueFiscalInvoice(input)).rejects.toMatchObject({ response: { status: 423 } });
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('a 503 that is not LockStateUnknown (gateway down) is not retried here', async () => {
+      postMock.mockRejectedValue(
+        Object.assign(new Error('503'), { response: { status: 503, data: { error: 'Other' } } })
+      );
+      await expect(issueFiscalInvoice(input)).rejects.toBeTruthy();
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('a network error with no response (the request may have landed) is never repeated', async () => {
+      postMock.mockRejectedValue(new Error('Network Error'));
+      await expect(issueFiscalInvoice(input)).rejects.toThrow('Network Error');
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('every try sends the very same input, and onRetry reports 1/3, 2/3, 3/3', async () => {
+      postMock.mockRejectedValue(unknown503());
+      const seen: Array<[number, number]> = [];
+      const promise = issueFiscalInvoice(input, { onRetry: (r, m) => seen.push([r, m]) });
+      const settled = expect(promise).rejects.toBeTruthy();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await settled;
+      expect(seen).toEqual([
+        [1, 3],
+        [2, 3],
+        [3, 3],
+      ]);
+      for (const n of [1, 2, 3, 4]) {
+        // No third argument: the request itself is never tied to the abort signal.
+        expect(postMock).toHaveBeenNthCalledWith(n, '/fiscal/invoices', input);
+      }
+    });
+
+    it('onResend fires after each wait, and an abort never touches a request already sent', async () => {
+      const controller = new AbortController();
+      let release!: () => void;
+      postMock.mockRejectedValueOnce(unknown503()).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(issued);
+          })
+      );
+      const resent = vi.fn();
+      const promise = issueFiscalInvoice(input, { signal: controller.signal, onResend: resent });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(resent).toHaveBeenCalledTimes(1);
+      expect(postMock).toHaveBeenCalledTimes(2);
+      // The second request is on its way: aborting now must not cut it off or throw.
+      controller.abort();
+      release();
+      await expect(promise).resolves.toMatchObject({ id: 'doc-3' });
+    });
+
+    it.each([
+      ['0', 0, 1000],
+      ['negative', -5, 1000],
+      ['0.5', 0.5, 1000],
+      ['2', 2, 2000],
+      ['Infinity', Infinity, 5000],
+      ['NaN', Number.NaN, 5000],
+      ['a string', '7', 5000],
+      ['null', null, 5000],
+      ['missing', undefined, 5000],
+    ])('retryAfter %s waits %i ms', async (_n, retryAfter, expectedMs) => {
+      postMock.mockRejectedValueOnce(unknown503(retryAfter)).mockResolvedValueOnce(issued);
+      const promise = issueFiscalInvoice(input);
+      await vi.advanceTimersByTimeAsync(expectedMs - 1);
+      expect(postMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(promise).resolves.toMatchObject({ id: 'doc-3' });
+      expect(postMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('aborting during the wait stops the retries at once', async () => {
+      postMock.mockRejectedValue(unknown503());
+      const controller = new AbortController();
+      const promise = issueFiscalInvoice(input, { signal: controller.signal });
+      const settled = expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.advanceTimersByTimeAsync(1000);
+      controller.abort();
+      await settled;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('an already aborted signal sends nothing', async () => {
+      const controller = new AbortController();
+      controller.abort();
+      await expect(issueFiscalInvoice(input, { signal: controller.signal })).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(postMock).not.toHaveBeenCalled();
+    });
+
+    it('a nonsense retryAfter is clamped to 1-10 s', async () => {
+      postMock.mockRejectedValueOnce(unknown503(9999)).mockResolvedValueOnce(issued);
+      const promise = issueFiscalInvoice(input);
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(postMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(promise).resolves.toMatchObject({ id: 'doc-3' });
+    });
   });
 });
 

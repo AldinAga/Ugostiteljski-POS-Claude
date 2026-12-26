@@ -18,6 +18,8 @@
 export const PERMISSIONS = {
   // analytics module
   ANALYTICS_REPORTS_VIEW: 'analytics.reports.view',
+  // orders module — GET /orders/:id and /orders/:id/item-balances
+  ORDERS_READ: 'orders.read',
   ANALYTICS_REPORTS_EXPORT: 'analytics.reports.export',
   // owner module — OwnerController (/owner/dashboard, /owner/analytics/revenue)
   // guards both routes with this key, under `@RequireModule('analytics')`.

@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import type { InventoryService } from '../inventory/inventory.service';
@@ -84,17 +85,30 @@ export async function closeOrderIfFullyPaid(
     tenantId: string;
     inventory?: Pick<InventoryService, 'consumeForOrder'>;
     requirePayment?: boolean;
+    /**
+     * Manager override (orders.force_close, checked and audited by the caller): drops the
+     * paid >= total predicate so an unpaid bill can be closed. Stock is still consumed — the goods
+     * left the kitchen — and the table is still freed; only the money check is skipped. The
+     * reason is part of the type so no caller can override without one; the caller records it.
+     */
+    force?: { reason: string };
   }
 ): Promise<Record<string, any> | null> {
   const { orderId, tenantId, inventory, requirePayment = true } = args;
+  const force = !!args.force;
+  if (args.force && !args.force.reason?.trim()) {
+    throw new BadRequestException('Prinudno zatvaranje zahteva razlog');
+  }
   const now = new Date();
   const predicates = [
     eq(schema.orders.id, orderId),
     eq(schema.orders.tenantId, tenantId),
     orderIsOpen(),
-    sql`${schema.orders.paidMinor} >= ${schema.orders.totalMinor}`,
   ];
-  if (requirePayment) predicates.push(sql`${schema.orders.paidMinor} > 0`);
+  if (!force) {
+    predicates.push(sql`${schema.orders.paidMinor} >= ${schema.orders.totalMinor}`);
+    if (requirePayment) predicates.push(sql`${schema.orders.paidMinor} > 0`);
+  }
   const [closed] = await tx
     .update(schema.orders)
     .set({ status: 'closed', closedAt: now, updatedAt: now })

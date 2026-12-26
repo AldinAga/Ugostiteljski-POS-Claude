@@ -126,4 +126,10 @@ describe('KDS login', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Nazad' }));
     expect(screen.getByPlaceholderText('Email')).toBeInTheDocument();
   });
+
+  it('gives the email and password fields an accessible name beyond the placeholder', async () => {
+    renderApp();
+    expect(await screen.findByLabelText('Email')).toBeInTheDocument();
+    expect(screen.getByLabelText('Lozinka')).toBeInTheDocument();
+  });
 });

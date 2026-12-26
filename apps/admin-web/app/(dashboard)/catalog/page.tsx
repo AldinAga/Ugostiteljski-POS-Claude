@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import {
   Archive,
   ChevronLeft,
@@ -42,7 +43,7 @@ import type {
   RefundDisposition,
 } from '@/types';
 
-import { formatMinorMoney } from '@/lib/money';
+import { formatMinorInput, formatMoney } from '@/lib/money';
 import { ModifiersPanel } from '@/components/catalog/ModifiersPanel';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { COGS_ENABLED } from '@/lib/cogsFlag';
@@ -55,12 +56,12 @@ const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1 dark:focus-visible:ring-primary-300 dark:focus-visible:ring-offset-gray-900';
 
 const inputClass =
-  'rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
+  'min-h-11 rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 
-// basePriceMinor je u parama/centima -- UI uvijek prikazuje i prima cijenu u
-// glavnoj valuti (npr. 12.50), a konverzija ide ovdje na jednom mjestu.
+// basePriceMinor je u parama -- polje cene prima i prikazuje glavnu valutu (npr. 12,50),
+// a konverzija ide ovde na jednom mestu. Polje je type=number, pa traži tačku kao decimalni znak.
 function minorToDisplay(minor: number): string {
-  return (minor / 100).toFixed(2);
+  return formatMinorInput(minor).replace(',', '.');
 }
 
 function displayToMinor(display: string): number {
@@ -237,7 +238,7 @@ export default function CatalogPage() {
 
       {!canManage && (
         <p className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-          Za upravljanje katalogom (dodavanje/izmena kategorija i proizvoda) potrebno je ovlaštenje{' '}
+          Za upravljanje katalogom (dodavanje/izmena kategorija i proizvoda) potrebno je ovlašćenje{' '}
           <code>catalog.manage</code>. Trenutno imate samo prikaz.
         </p>
       )}
@@ -266,9 +267,11 @@ export default function CatalogPage() {
           </p>
         )}
         {categoriesQuery.isError && (
-          <p role="alert" className="py-6 text-center text-sm text-red-600 dark:text-red-400">
-            Nije moguće učitati kategorije.
-          </p>
+          <QueryErrorNotice error={categoriesQuery.error}>
+            <p role="alert" className="py-6 text-center text-sm text-red-600 dark:text-red-400">
+              Nije moguće učitati kategorije.
+            </p>
+          </QueryErrorNotice>
         )}
 
         {!categoriesQuery.isLoading && !categoriesQuery.isError && (
@@ -277,7 +280,7 @@ export default function CatalogPage() {
               type="button"
               onClick={() => changeCategory(null)}
               aria-pressed={selectedCategoryId === null}
-              className={`min-h-10 rounded-full px-4 py-2 text-sm font-medium transition ${focusRing} ${
+              className={`min-h-11 rounded-full px-4 py-2 text-sm font-medium transition ${focusRing} ${
                 selectedCategoryId === null
                   ? 'bg-primary-500 text-on-primary shadow-sm'
                   : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -291,7 +294,7 @@ export default function CatalogPage() {
                   type="button"
                   onClick={() => changeCategory(category.id)}
                   aria-pressed={selectedCategoryId === category.id}
-                  className={`flex min-h-10 items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-medium transition ${focusRing} ${
+                  className={`flex min-h-11 items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-medium transition ${focusRing} ${
                     selectedCategoryId === category.id
                       ? 'bg-primary-500 text-on-primary shadow-sm'
                       : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -382,7 +385,7 @@ export default function CatalogPage() {
                 onClick={() => changeDensity(key)}
                 aria-pressed={density === key}
                 title={`Veličina kartica: ${label}`}
-                className={`flex min-h-10 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${focusRing} ${
+                className={`flex min-h-11 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${focusRing} ${
                   density === key
                     ? 'bg-white text-primary-600 shadow-sm dark:bg-gray-700 dark:text-primary-300'
                     : 'text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
@@ -402,7 +405,7 @@ export default function CatalogPage() {
               id="catalog-page-size"
               value={pageSize}
               onChange={(e) => changePageSize(Number(e.target.value))}
-              className={`min-h-10 rounded-lg border bg-white px-2 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-900 dark:text-white ${focusRing}`}
+              className={`min-h-11 rounded-lg border bg-white px-2 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-900 dark:text-white ${focusRing}`}
             >
               {PAGE_SIZE_OPTIONS.map((size) => (
                 <option key={size} value={size}>
@@ -419,9 +422,11 @@ export default function CatalogPage() {
           </p>
         )}
         {productsQuery.isError && (
-          <p role="alert" className="py-8 text-center text-red-600 dark:text-red-400">
-            Nije moguće učitati proizvode.
-          </p>
+          <QueryErrorNotice error={productsQuery.error}>
+            <p role="alert" className="py-8 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati proizvode.
+            </p>
+          </QueryErrorNotice>
         )}
         {deleteError && (
           <p role="alert" className="mb-3 text-sm text-red-600 dark:text-red-400">
@@ -464,7 +469,7 @@ export default function CatalogPage() {
                     type="button"
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
                     disabled={page <= 1}
-                    className={`press flex h-10 w-10 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 ${focusRing}`}
+                    className={`press flex h-11 w-11 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 ${focusRing}`}
                     aria-label="Prethodna stranica"
                   >
                     <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -476,7 +481,7 @@ export default function CatalogPage() {
                     type="button"
                     onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
                     disabled={page >= pageCount}
-                    className={`press flex h-10 w-10 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 ${focusRing}`}
+                    className={`press flex h-11 w-11 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 ${focusRing}`}
                     aria-label="Sledeća stranica"
                   >
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -557,14 +562,12 @@ function ProductCard({
           </div>
         )}
         {canManage && (
-          <div
-            className={`absolute right-2 top-2 flex gap-1.5 ${compact ? 'scale-75 origin-top-right' : ''}`}
-          >
+          <div className="absolute right-2 top-2 flex gap-1.5">
             <button
               type="button"
               onClick={onEdit}
               aria-label={`Uredi ${product.name}`}
-              className={`rounded-full p-2 bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
+              className={`flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
             >
               <Pencil className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -573,7 +576,7 @@ function ProductCard({
               onClick={onDelete}
               aria-label={`Trajno obriši ${product.name}`}
               title="Trajno obriši"
-              className={`rounded-full p-2 bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
+              className={`flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
             >
               <Trash2 className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -591,7 +594,7 @@ function ProductCard({
             className={`font-semibold text-primary-600 dark:text-primary-400 ${spacious ? 'text-base' : 'text-sm'}`}
             data-numeric
           >
-            {formatMinorMoney(product.basePriceMinor, product.currency)}
+            {formatMoney(product.basePriceMinor, product.currency)}
           </span>
           {!product.isActive && !compact && (
             <span className="text-xs text-gray-500 dark:text-gray-400">Neaktivan</span>
@@ -686,7 +689,7 @@ function CategoryFormModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     } finally {
       setSaving(false);
     }
@@ -712,7 +715,7 @@ function CategoryFormModal({
             type="button"
             onClick={onClose}
             aria-label="Zatvori"
-            className={`flex h-10 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -791,7 +794,7 @@ function CategoryFormModal({
             type="button"
             onClick={onClose}
             disabled={saving}
-            className={`min-h-10 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200 ${focusRing}`}
+            className={`min-h-11 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200 ${focusRing}`}
           >
             Otkaži
           </button>
@@ -960,7 +963,7 @@ function ProductFormModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje nije uspelo.');
+      setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     } finally {
       setSaving(false);
     }
@@ -986,7 +989,7 @@ function ProductFormModal({
             type="button"
             onClick={onClose}
             aria-label="Zatvori"
-            className={`flex h-10 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${focusRing}`}
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -1037,7 +1040,7 @@ function ProductFormModal({
           </div>
           <div className="flex flex-col">
             <label htmlFor="prod-price" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Cena ({product?.currency ?? 'BAM'})
+              Cena ({!product || product.currency === 'RSD' ? 'din.' : product.currency})
             </label>
             <input
               id="prod-price"
@@ -1136,7 +1139,7 @@ function ProductFormModal({
               ).map(([value, label, hint]) => (
                 <label
                   key={value}
-                  className="flex min-h-10 items-start gap-2 py-1 text-sm text-gray-800 dark:text-gray-200"
+                  className="flex min-h-11 items-start gap-2 py-1 text-sm text-gray-800 dark:text-gray-200"
                 >
                   <input
                     type="radio"
@@ -1168,7 +1171,7 @@ function ProductFormModal({
               .map((g) => (
                 <label
                   key={g.id}
-                  className="flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200"
+                  className="flex min-h-11 items-center gap-2 text-sm text-gray-800 dark:text-gray-200"
                 >
                   <input
                     type="checkbox"
@@ -1200,7 +1203,7 @@ function ProductFormModal({
             type="button"
             onClick={onClose}
             disabled={saving}
-            className={`min-h-10 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200 ${focusRing}`}
+            className={`min-h-11 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200 ${focusRing}`}
           >
             Otkaži
           </button>

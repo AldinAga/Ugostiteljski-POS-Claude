@@ -1,11 +1,13 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import Link from 'next/link';
 import { ArrowDown, ArrowUp, ArrowUpDown, Store } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useOwnerDashboard } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
+import { formatDin } from '@/lib/money';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
 import type { OwnerLocationMetrics } from '@/types';
@@ -18,8 +20,9 @@ function parseChangePct(value: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+// The owner API sends major units (minorToMajor); money.ts works in minor units.
 function formatMoney(value: number) {
-  return `${value.toLocaleString('sr-RS', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} RSD`;
+  return formatDin(Math.round(value * 100));
 }
 
 const COLUMNS: { key: SortKey; label: string }[] = [
@@ -85,7 +88,7 @@ export default function LocationsComparePage() {
         actions={
           <Link
             href="/locations"
-            className="inline-flex min-h-[40px] items-center rounded text-sm text-primary-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-400 dark:focus-visible:ring-primary-500"
+            className="inline-flex min-h-11 items-center rounded text-sm text-primary-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-400 dark:focus-visible:ring-primary-500"
           >
             Nazad na lokacije
           </Link>
@@ -94,17 +97,19 @@ export default function LocationsComparePage() {
 
       {!canView ? (
         <div className="admin-card p-6 text-center text-gray-500 dark:text-gray-400">
-          Za prikaz poređenja lokacija potrebno je ovlaštenje <code>owner.dashboard.view</code>.
+          Za prikaz poređenja lokacija potrebno je ovlašćenje <code>owner.dashboard.view</code>.
         </div>
       ) : dashboardQuery.isLoading ? (
         <div role="status" className="admin-card p-6 text-center text-gray-600 dark:text-gray-400">
           Učitavanje…
         </div>
       ) : dashboardQuery.isError ? (
-        <div role="alert" className="admin-card p-6 text-center text-red-700 dark:text-red-400">
-          Nije moguće učitati poređenje lokacija
-          {dashboardQuery.error instanceof Error ? `: ${dashboardQuery.error.message}` : '.'}
-        </div>
+        <QueryErrorNotice error={dashboardQuery.error}>
+          <div role="alert" className="admin-card p-6 text-center text-red-700 dark:text-red-400">
+            Nije moguće učitati poređenje lokacija
+            {dashboardQuery.error instanceof Error ? `: ${dashboardQuery.error.message}` : '.'}
+          </div>
+        </QueryErrorNotice>
       ) : byLocation.length < 2 ? (
         <div className="admin-card flex flex-col items-center gap-2 p-10 text-center text-gray-500 dark:text-gray-400">
           <Store className="h-8 w-8" strokeWidth={1.5} aria-hidden />
@@ -139,7 +144,7 @@ export default function LocationsComparePage() {
                       <button
                         type="button"
                         onClick={() => onSort(col.key)}
-                        className={`flex min-h-[40px] items-center gap-1 rounded font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
+                        className={`flex min-h-11 items-center gap-1 rounded font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
                           active
                             ? 'text-primary-700 dark:text-primary-400'
                             : 'text-gray-600 dark:text-gray-400'

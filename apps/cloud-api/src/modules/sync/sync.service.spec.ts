@@ -90,9 +90,12 @@ function makeAssertions() {
   const rbac = {
     getEffectivePermissions: async (t: string, e: string) => grants[`${t}|${e}`] ?? [],
   };
+  const changedAt = new Map<string, Date>();
   const employees = {
     findActiveInActiveTenant: jest.fn(async (t: string, e: string) =>
-      active.has(`${t}|${e}`) ? { locationId: null } : null
+      active.has(`${t}|${e}`)
+        ? { locationId: null, credentialsChangedAt: changedAt.get(`${t}|${e}`) ?? null }
+        : null
     ),
   };
   const privateKey = SIGNING_KEYS.privateKey
@@ -115,8 +118,13 @@ function makeAssertions() {
   return Object.assign(service, {
     /** Test hook: the employee is deactivated (or their tenant suspended) after issue. */
     deactivate: (t: string, e: string) => active.delete(`${t}|${e}`),
+    /** Test hook: the employee's PIN or role changed at this instant (employees.credentials_changed_at). */
+    changeCredentials: (t: string, e: string, at: Date) => changedAt.set(`${t}|${e}`, at),
   });
 }
+
+// Captured once, before any spy: spying again in every beforeEach would wrap the previous spy.
+const REAL_APPLY_EVENT = (SyncService.prototype as any).applyEvent;
 
 describe('SyncService', () => {
   let db: any;
@@ -128,6 +136,11 @@ describe('SyncService', () => {
   let managerAssertion: string;
   let waiterAssertion: string;
   let foreignAssertion: string;
+  let ingestSpy: jest.SpyInstance;
+  let defaultLocation = 'loc-default';
+  const realIngest = SyncService.prototype.ingestEvent;
+
+  afterEach(() => ingestSpy.mockRestore());
 
   /** The event as the gateway sends it: the verified assertion inside, occurredAt = void time. */
   function signed(event: SyncEventDto, assertion = managerAssertion): SyncEventDto {
@@ -160,16 +173,65 @@ describe('SyncService', () => {
   };
 
   beforeEach(async () => {
-    db = { insert: jest.fn() };
+    db = {
+      insert: jest.fn(),
+      // The accepted path writes the inbox row (and, for clock_skew, its audit row) in one
+      // transaction; by default the transaction body runs against this same fake.
+      transaction: jest.fn(async (fn: any) => fn(db)),
+      // The order / cash session the location scope looks up: at the device's own location.
+      select: jest.fn(() => ({
+        from: () => ({ where: () => ({ limit: async () => [{ locationId: defaultLocation }] }) }),
+      })),
+    };
+    // Tests that are not about scoping call ingestEvent with three arguments; give them a bound
+    // device whose location matches the event's own. A fourth argument (even undefined) is passed
+    // through untouched, which is how the scope tests below state their device explicitly.
+    ingestSpy = jest.spyOn(SyncService.prototype, 'ingestEvent').mockImplementation(function (
+      this: SyncService,
+      ...args: any[]
+    ) {
+      if (args.length < 4) {
+        defaultLocation = (args[2]?.payload as any)?.locationId ?? 'loc-default';
+        args[3] = defaultLocation;
+      }
+      return (realIngest as any).apply(this, args);
+    });
     orderService = makeOrderService();
     paymentService = makePaymentService();
     assertions = makeAssertions();
     fiscalMirror = { apply: jest.fn().mockResolvedValue({ result: 'stored' }) };
     service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+    // 'test.created' stands for "an event with nothing to apply" in the dedupe tests below. A real
+    // unknown type is refused (see the unsupported-type tests), so the stub applies nothing only
+    // for that placeholder and leaves every real type on its real handler.
+    const realApply = REAL_APPLY_EVENT;
+    jest.spyOn(SyncService.prototype as any, 'applyEvent').mockImplementation(function (
+      this: SyncService,
+      ...args: any[]
+    ) {
+      if (args[2]?.eventType === 'test.created') return Promise.resolve({});
+      return realApply.apply(this, args);
+    });
     managerAssertion = (await assertions.issue(AUTHENTICATED_TENANT, MANAGER)).assertion;
     waiterAssertion = (await assertions.issue(AUTHENTICATED_TENANT, WAITER)).assertion;
     foreignAssertion = (await assertions.issue(OTHER_TENANT, FOREIGN_MANAGER)).assertion;
   });
+
+  it.each(['order.status_changed.offline', 'kds.something.new', 'nope'])(
+    'an event type with no handler (%s) is rejected, never acked as accepted',
+    async (eventType) => {
+      const insertChain = makeInsertChain([{ id: 'row-1' }]);
+      db.transaction = jest.fn(async (fn: any) =>
+        fn({ insert: () => ({ values: insertChain.values }) })
+      );
+      const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+        ...dto,
+        eventType,
+      });
+      expect(result).toMatchObject({ status: 'rejected', reason: 'unsupported_event_type' });
+      expect(result.status).not.toBe('accepted');
+    }
+  );
 
   it('accepts a new event on first delivery', async () => {
     const chain = makeInsertChain([{ id: 'row-1' }]);
@@ -1070,6 +1132,102 @@ describe('SyncService', () => {
         await refused(signed(voidEventDto), 'employee_inactive');
       });
 
+      describe('a PIN or role change after the assertion was issued', () => {
+        const MINUTE = 60_000;
+        // `signed()` issues the assertion now; the change below is placed relative to that.
+        it('refuses a void that happened after the change', async () => {
+          assertions.changeCredentials(
+            AUTHENTICATED_TENANT,
+            MANAGER,
+            new Date(Date.now() + 1 * MINUTE)
+          );
+          const event = signed(voidEventDto);
+          await refused(
+            { ...event, occurredAt: new Date(Date.now() + 10 * MINUTE).toISOString() },
+            'employee_credentials_changed'
+          );
+        });
+
+        it('gives a gateway clock a few minutes of slack after the change', async () => {
+          assertions.changeCredentials(
+            AUTHENTICATED_TENANT,
+            MANAGER,
+            new Date(Date.now() + 1 * MINUTE)
+          );
+          const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
+          paymentService = { ...makePaymentService(), voidPayment: voidMock };
+          service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+          db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
+          const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+            ...signed(voidEventDto),
+            occurredAt: new Date(Date.now() + 2 * MINUTE).toISOString(),
+          });
+          expect(result.status).toBe('accepted');
+        });
+
+        it('keeps the refused void visible: the audit row carries when it happened', async () => {
+          assertions.changeCredentials(
+            AUTHENTICATED_TENANT,
+            MANAGER,
+            new Date(Date.now() + 1 * MINUTE)
+          );
+          const happened = new Date(Date.now() + 10 * MINUTE).toISOString();
+          const auditValues = expectAuditOnRefusal();
+          await expect(
+            service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+              ...signed(voidEventDto),
+              occurredAt: happened,
+            })
+          ).rejects.toBeInstanceOf(UnprocessableEntityException);
+          expect(auditValues).toHaveBeenCalledWith(
+            expect.objectContaining({
+              metadata: expect.objectContaining({
+                reason: 'employee_credentials_changed',
+                occurredAt: happened,
+              }),
+            })
+          );
+        });
+
+        it('still applies a void that happened before the change (offline, legitimate then)', async () => {
+          assertions.changeCredentials(
+            AUTHENTICATED_TENANT,
+            MANAGER,
+            new Date(Date.now() + 5 * MINUTE)
+          );
+          const event = signed(voidEventDto);
+          const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
+          paymentService = { ...makePaymentService(), voidPayment: voidMock };
+          service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+          db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
+          const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+            ...event,
+            occurredAt: new Date().toISOString(),
+          });
+          expect(result.status).toBe('accepted');
+          expect(voidMock).toHaveBeenCalled();
+        });
+
+        it('does not touch an assertion issued after the change', async () => {
+          assertions.changeCredentials(
+            AUTHENTICATED_TENANT,
+            MANAGER,
+            new Date(Date.now() - 5 * MINUTE)
+          );
+          const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
+          paymentService = { ...makePaymentService(), voidPayment: voidMock };
+          service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+          db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
+          const result = await service.ingestEvent(
+            AUTHENTICATED_TENANT,
+            AUTHENTICATED_DEVICE,
+            signed(voidEventDto)
+          );
+          expect(result.status).toBe('accepted');
+          expect(voidMock).toHaveBeenCalled();
+        });
+      });
+
       it('a gateway-format occurredAt (SQLite "YYYY-MM-DD HH:MM:SS", UTC) is read as UTC', async () => {
         const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
@@ -1338,7 +1496,10 @@ describe('SyncService', () => {
         const voidMock = jest.fn().mockRejectedValueOnce(new PaymentNotFoundError());
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
         service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
-        const where = jest.fn(() => ({ limit: jest.fn().mockResolvedValue(orderRows) }));
+        // The order sits at the device's location, as the location scope reads it first.
+        const where = jest.fn(() => ({
+          limit: jest.fn(async () => orderRows.map((r) => ({ ...r, locationId: defaultLocation }))),
+        }));
         db.select = jest.fn(() => ({ from: jest.fn(() => ({ where })) }));
         return { where };
       }
@@ -1672,6 +1833,141 @@ describe('SyncService', () => {
     it('leaves an event with no approver alone', async () => {
       await ingest(event({ employee_id: WAITER }));
       expect(sentToMirror().approved_by_employee_id ?? null).toBeNull();
+    });
+  });
+
+  /**
+   * Location scope (both voids, and a device bound to no location). The check runs before the
+   * void's own authorization, so these events need no signed assertion: a refusal here means the
+   * void was never reached.
+   */
+  describe('location scope of offline events', () => {
+    const DEVICE_LOCATION = '22222222-2222-4222-8222-222222222222';
+    const OTHER_LOCATION = '88888888-8888-4888-8888-888888888888';
+    const ORDER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const event = (eventType: string, payload: Record<string, unknown>): SyncEventDto => ({
+      eventId: crypto.randomUUID(),
+      gatewayId: 'gw-1',
+      aggregateType: 'order',
+      aggregateId: ORDER,
+      eventType,
+      occurredAt: new Date().toISOString(),
+      payload: { clientOrderId: ORDER, ...payload },
+    });
+    const voidPaymentEvent = () =>
+      event('order.payment_voided.offline', {
+        clientPaymentId: crypto.randomUUID(),
+        employeeId: MANAGER,
+      });
+    const voidItemEvent = () =>
+      event('order.item_voided.offline', {
+        clientItemId: crypto.randomUUID(),
+        employeeId: MANAGER,
+      });
+    const orderAt = (locationId: string) =>
+      (db.select = jest.fn(() => ({
+        from: () => ({ where: () => ({ limit: async () => [{ locationId }] }) }),
+      })));
+
+    let voidPayment: jest.Mock;
+    let voidItem: jest.Mock;
+    beforeEach(() => {
+      voidPayment = jest.fn();
+      voidItem = jest.fn();
+      orderService = { ...makeOrderService(), voidItem } as any;
+      paymentService = { ...makePaymentService(), voidPayment } as any;
+      service = new SyncService(db, orderService, paymentService, assertions, fiscalMirror);
+    });
+
+    it.each([
+      ['payment void', voidPaymentEvent],
+      ['item void', voidItemEvent],
+    ])(
+      'refuses a %s on an order of a sibling location (422), audited, nothing voided',
+      async (_n, make) => {
+        orderAt(OTHER_LOCATION);
+        const audit = expectAuditOnRefusal();
+        const e = signed(make());
+
+        await expect(
+          service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, e, DEVICE_LOCATION)
+        ).rejects.toBeInstanceOf(UnprocessableEntityException);
+
+        expect(voidPayment).not.toHaveBeenCalled();
+        expect(voidItem).not.toHaveBeenCalled();
+        expect(audit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'sync.event_rejected',
+            resourceId: e.eventId,
+            metadata: expect.objectContaining({
+              reason: expect.stringContaining('order location'),
+            }),
+          })
+        );
+      }
+    );
+
+    it.each([
+      ['payment void', voidPaymentEvent],
+      ['item void', voidItemEvent],
+    ])('refuses a %s that names a sibling locationId in its payload', async (_n, make) => {
+      orderAt(DEVICE_LOCATION);
+      expectAuditOnRefusal();
+      const e = signed(make());
+      e.payload = { ...e.payload, locationId: OTHER_LOCATION };
+
+      await expect(
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, e, DEVICE_LOCATION)
+      ).rejects.toBeInstanceOf(UnprocessableEntityException);
+      expect(voidPayment).not.toHaveBeenCalled();
+      expect(voidItem).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['order.item_added.offline', { clientItemId: crypto.randomUUID(), productName: 'Kafa' }],
+      ['order.sent_to_kitchen.offline', { itemIds: [crypto.randomUUID()] }],
+      ['order.payment_recorded.offline', { clientPaymentId: crypto.randomUUID(), amountMinor: 1 }],
+      ['order.payment_voided.offline', { clientPaymentId: crypto.randomUUID() }],
+      ['order.item_voided.offline', { clientItemId: crypto.randomUUID() }],
+      ['fiscal.document.created', { invoice_number: 'x' }],
+    ])(
+      'refuses %s from a device bound to no location (422), audited, nothing applied',
+      async (type, payload) => {
+        const audit = expectAuditOnRefusal();
+        const e = event(type, payload);
+
+        await expect(
+          service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, e, undefined)
+        ).rejects.toBeInstanceOf(UnprocessableEntityException);
+
+        expect(orderService.addItem).not.toHaveBeenCalled();
+        expect(orderService.sendItemsToKitchen).not.toHaveBeenCalled();
+        expect(paymentService.capturePayment).not.toHaveBeenCalled();
+        expect(voidPayment).not.toHaveBeenCalled();
+        expect(voidItem).not.toHaveBeenCalled();
+        expect(fiscalMirror.apply).not.toHaveBeenCalled();
+        expect(audit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'sync.event_rejected',
+            metadata: expect.objectContaining({
+              reason: 'the authenticated device is not bound to a location',
+            }),
+          })
+        );
+      }
+    );
+
+    it('still lets a device bound to no location create an order', async () => {
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: chain.values });
+      const result = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        event('order.created.offline', { locationId: DEVICE_LOCATION }),
+        undefined
+      );
+      expect(result.status).toBe('accepted');
+      expect(orderService.create).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -369,6 +369,9 @@ export const employees = pgTable(
     // Null = no wage on file. The labor report must show "unknown", not treat
     // this as a free-of-cost hour — see shift-reporting.service.ts.
     hourlyRateMinor: integer('hourly_rate_minor'),
+    // Set when the PIN, a role or the active flag changes. JwtAuthGuard refuses an access token
+    // issued before it, so a token stolen before a reset cannot outlive the reset. NULL = never.
+    credentialsChangedAt: timestamp('credentials_changed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -398,6 +401,34 @@ export const employeeRoles = pgTable(
   (table) => ({
     pk: uniqueIndex('employee_roles_pk').on(table.employeeId, table.roleId),
     roleIdx: index('employee_roles_role_idx').on(table.roleId),
+  })
+);
+
+// Automation keys (MCP). One row = one key of one restaurant, acting as the employee who made it.
+// Only the SHA-256 of the key is stored; see docs/superpowers/specs/mcp-api-keys-design.md.
+export const mcpApiKeys = pgTable(
+  'mcp_api_keys',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    employeeId: uuid('employee_id')
+      .notNull()
+      .references(() => employees.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 100 }).notNull(),
+    keyPrefix: varchar('key_prefix', { length: 8 }).notNull(),
+    keyHash: varchar('key_hash', { length: 64 }).notNull(),
+    scope: varchar('scope', { length: 10 }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    hashIdx: uniqueIndex('mcp_api_keys_hash_idx').on(table.keyHash),
+    tenantIdx: index('mcp_api_keys_tenant_idx').on(table.tenantId, table.createdAt),
+    scopeChk: check('mcp_api_keys_scope_chk', sql`${table.scope} IN ('read', 'write')`),
   })
 );
 
@@ -544,10 +575,18 @@ export const products = pgTable(
     displayOrder: integer('display_order').notNull().default(0),
     metadata: jsonb('metadata').notNull().default({}),
     isActive: boolean('is_active').notNull().default(true),
+    // Outcome of the goods on a full-bill storno (migration 0061): 'written_off' | 'restocked'.
+    refundDisposition: varchar('refund_disposition', { length: 20 })
+      .notNull()
+      .default('written_off'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    refundDispositionChk: check(
+      'products_refund_disposition_chk',
+      sql`${table.refundDisposition} IN ('written_off', 'restocked')`
+    ),
     tenantIdx: index('products_tenant_idx').on(table.tenantId),
     categoryIdx: index('products_category_idx').on(table.categoryId),
     skuIdx: uniqueIndex('products_tenant_sku_idx').on(table.tenantId, table.sku),
@@ -811,6 +850,19 @@ export const orderItems = pgTable(
     orderIdx: index('order_items_order_idx').on(table.orderId),
     statusIdx: index('order_items_status_idx').on(table.orderId, table.status),
     productIdx: index('order_items_product_idx').on(table.productId),
+    // 0066: KdsService.listItems sorts by sent_at, created_at (limit 200), optionally filtered.
+    sentIdx: index('order_items_sent_idx').on(table.sentAt, table.createdAt),
+    statusSentIdx: index('order_items_status_sent_idx').on(
+      table.status,
+      table.sentAt,
+      table.createdAt
+    ),
+    stationStatusSentIdx: index('order_items_station_status_sent_idx').on(
+      table.kitchenStation,
+      table.status,
+      table.sentAt,
+      table.createdAt
+    ),
   })
 );
 
@@ -952,6 +1004,10 @@ export const paymentAllocations = pgTable(
   'payment_allocations',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    // 0063: every item-balance predicate carries the tenant (order_items has no tenant column).
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
     paymentId: uuid('payment_id')
       .notNull()
       .references(() => payments.id, { onDelete: 'cascade' }),
@@ -965,6 +1021,10 @@ export const paymentAllocations = pgTable(
   (table) => ({
     paymentIdx: index('payment_allocations_payment_idx').on(table.paymentId),
     orderIdx: index('payment_allocations_order_idx').on(table.orderId),
+    tenantItemIdx: index('payment_allocations_tenant_item_idx').on(
+      table.tenantId,
+      table.orderItemId
+    ),
   })
 );
 
@@ -3357,12 +3417,16 @@ export const guestRequests = pgTable(
       .notNull()
       .references(() => tables.id, { onDelete: 'cascade' }),
     type: text('type').$type<'call_waiter' | 'request_bill'>().notNull(),
-    status: text('status').$type<'open' | 'acknowledged'>().notNull().default('open'),
+    status: text('status').$type<'open' | 'acknowledged' | 'closed'>().notNull().default('open'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
     acknowledgedBy: uuid('acknowledged_by').references(() => employees.id, {
       onDelete: 'set null',
     }),
+    // Migration 0065 (call-waiter v2, dark behind CALL_WAITER_V2_ENABLED).
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    closedReason: text('closed_reason').$type<'done' | 'bill_paid' | 'expired'>(),
+    escalatedAt: timestamp('escalated_at', { withTimezone: true }),
   },
   (table) => ({
     openUniqueIdx: uniqueIndex('guest_requests_open_unique_idx')

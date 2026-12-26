@@ -12,3 +12,4 @@ export {
   InlineErrorBanner,
   NotEntitledState,
 } from './ScreenState';
+export { LicenceLockBanner } from './LicenceLockBanner';

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useLicenceLocked } from '@/hooks/useLicenceLocked';
 import { useModalFocus } from '@/hooks/useModalFocus';
 
 interface ConfirmOptions {
@@ -31,6 +32,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const licenceLocked = useLicenceLocked();
   // Focus starts on "Odustani" (safer choice), is trapped inside, Escape cancels, opener regains focus.
   useModalFocus(panelRef, onCancel, cancelRef);
 
@@ -55,17 +57,18 @@ export function ConfirmDialog({
             ref={cancelRef}
             type="button"
             onClick={onCancel}
-            className="min-h-[40px] rounded-lg border border-gray-300 px-4 text-sm dark:border-gray-600"
+            className="min-h-11 rounded-lg border border-gray-300 px-4 text-sm dark:border-gray-600"
           >
             Odustani
           </button>
           <button
             type="button"
             onClick={onConfirm}
+            disabled={licenceLocked}
             className={
               danger
-                ? 'min-h-[40px] rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700'
-                : 'btn-primary min-h-[40px] px-4 text-sm'
+                ? 'min-h-11 rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50'
+                : 'btn-primary min-h-11 px-4 text-sm disabled:cursor-not-allowed disabled:opacity-50'
             }
           >
             {confirmLabel}

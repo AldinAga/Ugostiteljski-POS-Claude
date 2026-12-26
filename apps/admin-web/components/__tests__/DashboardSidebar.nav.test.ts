@@ -31,6 +31,7 @@ const OWNER = [
     'analytics.reports.view',
     'settings.manage',
     'tenancy.modules.manage',
+    'tenancy.roles.manage',
   ]),
 ];
 
@@ -65,6 +66,18 @@ describe('admin-web sidebar gating', () => {
   it('gates every item except the dashboard on a real key', () => {
     const ungated = navigation.filter((i) => (i.anyOf ?? []).length === 0).map((i) => i.name);
     expect(ungated).toEqual(['Nadzorna ploča']);
+  });
+
+  it('lists Licenca only for tenancy.modules.manage', () => {
+    expect(names(OWNER)).toContain('Licenca');
+    expect(names(CASHIER)).not.toContain('Licenca');
+    expect(names(['settings.manage'])).not.toContain('Licenca');
+  });
+
+  it('lists MCP ključevi only for tenancy.roles.manage, the key the owner-only routes carry', () => {
+    expect(names(OWNER)).toContain('MCP ključevi');
+    expect(names(CASHIER)).not.toContain('MCP ključevi');
+    expect(names(['settings.manage', 'tenancy.modules.manage'])).not.toContain('MCP ključevi');
   });
 
   it('an employee with no permissions sees only the dashboard', () => {

@@ -4,12 +4,20 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { KdsBumpOutcome, KdsOfflineSyncService } from './kds-offline-sync.service';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
-import { OrderItemNotFoundError, OrderNotOpenError, OrderService } from '../orders/order.service';
+import {
+  ItemHasPaymentError,
+  OrderItemNotFoundError,
+  OrderNotOpenError,
+  OrderService,
+} from '../orders/order.service';
 import {
   PaymentNotFoundError,
   PaymentOrderMismatchError,
@@ -50,6 +58,7 @@ function withoutBearer(payload: SyncEventDto['payload']): SyncEventDto['payload'
  * receipt image and the full request (items, buyer data); the inbox keeps those, but a refusal
  * audit must not duplicate them into a second, wider-read table.
  */
+const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 const FISCAL_AUDIT_STRIPPED = ['invoice_image_base64', 'qr_code_base64', 'request_payload'];
 function auditPayload(dto: SyncEventDto): SyncEventDto['payload'] {
   const payload = withoutBearer(dto.payload);
@@ -70,12 +79,16 @@ export interface SyncIngestResult {
    * the gateway stops retrying — but the answer says what happened instead of
    * reporting an application that did not take place.
    */
-  status: 'accepted' | 'duplicate' | 'rejected';
+  status: 'accepted' | 'duplicate' | 'rejected' | 'ignored';
   eventId: string;
+  /** KDS offline events: why (`already_applied`, `superseded`, `order_not_found`, ...). */
+  reason?: string;
+  /** KDS offline events: the gateway should re-read the order's snapshot. */
+  snapshotRequired?: boolean;
 }
 
 /** What applying an event did; `rejected` carries the reason recorded in the audit row. */
-type ApplyOutcome = { rejected?: string };
+type ApplyOutcome = { rejected?: string; kds?: KdsBumpOutcome };
 
 /** Shape of the payload sent for `order.created.offline` events (see Site Gateway's
  * LocalOrderService — apps/site-gateway/src/components/orders/local-order.service.ts). */
@@ -139,6 +152,9 @@ interface OrderPaymentRecordedOfflinePayload {
   reference?: string | null;
   employeeId?: string | null;
   cashSessionId?: string | null;
+  /** Split by items: which lines of the bill this one tender pays (sum = amountMinor). Absent or
+   * empty = the old whole-amount payment. Older clouds ignore the field. */
+  allocations?: Array<{ orderItemId: string; amountMinor: number }> | null;
 }
 
 /** Shape of the payload sent for `order.payment_voided.offline` (Site Gateway's
@@ -183,7 +199,10 @@ export class SyncService {
     private readonly orderService: OrderService,
     private readonly paymentService: PaymentService,
     private readonly assertions: EmployeeAssertionService,
-    private readonly fiscalMirror: FiscalMirrorService
+    private readonly fiscalMirror: FiscalMirrorService,
+    // Optional so the existing specs that build SyncService by hand keep compiling; a missing one
+    // answers 503 (retried), never a silent accept.
+    @Optional() private readonly kdsOffline?: KdsOfflineSyncService
   ) {}
 
   /**
@@ -238,12 +257,63 @@ export class SyncService {
     // as a 5xx and the Gateway's outbox worker retries with backoff — the inbox row below is
     // only recorded once the effect has actually landed, so a retry always re-attempts a
     // failed effect instead of getting silently swallowed by dedup.
+    // A kitchen bump is NOT safe to re-apply: after a recall, a replay of the old `ready` would
+    // move the item forward again. So for this type the inbox is consulted first and a known
+    // eventId is a duplicate without touching the item (the other types re-apply idempotently).
+    if (dto.eventType === 'kds.item.bumped.offline') {
+      const [seen] = await this.db
+        .select({ id: schema.syncInboxEvents.id })
+        .from(schema.syncInboxEvents)
+        .where(
+          and(
+            eq(schema.syncInboxEvents.tenantId, effectiveTenantId),
+            eq(schema.syncInboxEvents.eventId, dto.eventId)
+          )
+        )
+        .limit(1);
+      if (seen) return { status: 'duplicate', eventId: dto.eventId };
+    }
+
     const outcome = await this.applyEvent(
       effectiveTenantId,
       authenticatedDeviceId,
       dto,
       authenticatedLocationId
     );
+
+    // The order (or the line) is not on the cloud yet, or never will be: the answer is final for
+    // the gateway, but the event is NOT recorded, so a resend of the same eventId after the order
+    // has arrived is evaluated again instead of being swallowed as a duplicate (a lost bump).
+    // no_kitchen_ticket is the same: a manual requeue of the event must be evaluated again, not
+    // answered as a duplicate.
+    if (
+      outcome.kds?.status === 'rejected' &&
+      (outcome.kds.reason === 'order_not_found' || outcome.kds.reason === 'no_kitchen_ticket')
+    ) {
+      this.logger.warn(
+        `Rejected sync event ${dto.eventId} (${dto.eventType}): ${outcome.kds.reason}`
+      );
+      return {
+        status: 'rejected',
+        eventId: dto.eventId,
+        reason: outcome.kds.reason,
+        ...(outcome.kds.snapshotRequired ? { snapshotRequired: true } : {}),
+      };
+    }
+
+    if (outcome.kds && outcome.kds.status !== 'accepted') {
+      return this.recordRejectedEvent(
+        effectiveTenantId,
+        authenticatedDeviceId,
+        dto,
+        outcome.kds.reason,
+        {
+          status: outcome.kds.status,
+          action: outcome.kds.status === 'ignored' ? 'kds.offline_event_ignored' : undefined,
+          snapshotRequired: outcome.kds.snapshotRequired,
+        }
+      );
+    }
 
     if (outcome.rejected) {
       return this.recordRejectedEvent(
@@ -254,7 +324,30 @@ export class SyncService {
       );
     }
 
-    const inserted = await this.insertInboxRow(this.db, effectiveTenantId, dto);
+    // The inbox row and the clock_skew audit row land together: a crash between them would leave
+    // an applied event with no trace of the adjustment.
+    const inserted = await this.db.transaction(async (tx: any) => {
+      const fresh = await this.insertInboxRow(tx, effectiveTenantId, dto);
+      // Only on the first delivery (the inbox row was just inserted), so a replay writes no second.
+      if (fresh && outcome.kds?.reason === 'clock_skew') {
+        await tx.insert(schema.auditLogs).values({
+          tenantId: effectiveTenantId,
+          actorType: 'device',
+          actorId: authenticatedDeviceId,
+          action: 'kds.offline_event_adjusted',
+          resourceType: 'sync_event',
+          resourceId: dto.eventId,
+          metadata: {
+            eventType: dto.eventType,
+            aggregateId: dto.aggregateId,
+            reason: 'clock_skew',
+            claimedOccurredAt: dto.occurredAt ?? null,
+            claimedGatewayId: dto.gatewayId ?? null,
+          },
+        });
+      }
+      return fresh;
+    });
 
     if (!inserted) {
       // Row already existed for (tenantId, eventId) — this is a replayed delivery
@@ -264,7 +357,12 @@ export class SyncService {
       return { status: 'duplicate', eventId: dto.eventId };
     }
 
-    return { status: 'accepted', eventId: dto.eventId };
+    return {
+      status: 'accepted',
+      eventId: dto.eventId,
+      ...(outcome.kds?.reason ? { reason: outcome.kds.reason } : {}),
+      ...(outcome.kds?.snapshotRequired ? { snapshotRequired: true } : {}),
+    };
   }
 
   /**
@@ -290,7 +388,7 @@ export class SyncService {
         await this.applyOrderSentToKitchenOffline(tenantId, dto);
         break;
       case 'order.payment_recorded.offline':
-        await this.applyOrderPaymentRecordedOffline(tenantId, dto);
+        await this.applyOrderPaymentRecordedOffline(tenantId, deviceId, dto);
         break;
       case 'order.payment_voided.offline':
         return this.applyOrderPaymentVoidedOffline(tenantId, deviceId, dto);
@@ -299,10 +397,42 @@ export class SyncService {
       case 'fiscal.document.created':
       case 'fiscal.document.failed':
         return this.applyFiscalDocument(tenantId, deviceId, dto, deviceLocationId);
+      case 'kds.item.bumped.offline':
+        return this.applyKdsBump(tenantId, deviceId, dto, deviceLocationId);
       default:
-        break;
+        // Never ack what nothing applied: an unknown type answered `accepted` made the gateway
+        // mark it delivered and the effect was silently lost (e.g. kds.* before its handler, or
+        // order.status_changed.offline, which this phase does not have). `rejected` leaves the
+        // outbox and lands in the gateway's rejected log plus an audit row, so it is seen.
+        return { rejected: 'unsupported_event_type' };
     }
     return {};
+  }
+
+  /**
+   * Offline kitchen bump (docs/superpowers/specs/2026-12-22-kds-offline-sync-cloud-contract.md).
+   * A device bound to no location is refused like every other effect event; a foreign tenant or
+   * location is `rejected order_not_found`, decided by KdsOfflineSyncService.
+   */
+  private async applyKdsBump(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    deviceLocationId?: string
+  ): Promise<ApplyOutcome> {
+    if (!deviceLocationId) {
+      return this.refuseEvent(
+        tenantId,
+        deviceId,
+        dto,
+        'SYNC_DEVICE_LOCATION_REQUIRED',
+        'the authenticated device is not bound to a location'
+      );
+    }
+    if (!this.kdsOffline) {
+      throw new ServiceUnavailableException('KDS offline sync is not wired');
+    }
+    return { kds: await this.kdsOffline.applyBump(tenantId, deviceLocationId, dto.payload) };
   }
 
   /**
@@ -312,7 +442,7 @@ export class SyncService {
    * Checked: the payload's own locationId, the order's stored location, and the cash session's.
    * An order not on the cloud yet is left to the handlers (a 404 the outbox retries). Refusal
    * is the audited 422 of refuseEvent, never applied, never acked.
-   * shortcut: an unbound device (no location) is not scoped here; bind devices to a location.
+   * A device bound to no location may only create orders: every other effect event is refused.
    */
   private async assertEventInDeviceLocation(
     tenantId: string,
@@ -320,8 +450,21 @@ export class SyncService {
     dto: SyncEventDto,
     deviceLocationId?: string
   ): Promise<void> {
-    if (!deviceLocationId || !dto.eventType.startsWith('order.')) return;
+    const isOrder = dto.eventType.startsWith('order.');
+    // Only event types with a business effect need a scope; inbox-only types change nothing.
+    if (!isOrder && !dto.eventType.startsWith('fiscal.document.')) return;
     if (dto.eventType === 'order.created.offline') return; // checked in its own handler
+    if (!deviceLocationId) {
+      // Nothing to scope to: refuse rather than let an unbound device touch any location.
+      return this.refuseEvent(
+        tenantId,
+        deviceId,
+        dto,
+        'SYNC_DEVICE_LOCATION_REQUIRED',
+        'the authenticated device is not bound to a location'
+      );
+    }
+    if (!isOrder) return; // fiscal documents are scoped by FiscalMirrorService
     const mismatch = (what: string) =>
       this.refuseEvent(
         tenantId,
@@ -627,11 +770,34 @@ export class SyncService {
    */
   private async applyOrderPaymentRecordedOffline(
     tenantId: string,
+    deviceId: string,
     dto: SyncEventDto
   ): Promise<void> {
     const payload = dto.payload as unknown as OrderPaymentRecordedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
     const clientPaymentId = payload.clientPaymentId;
+
+    // Split by items. The shape (UUIDs, integer amounts >= 1) was checked at the DTO boundary
+    // (400). What only the service can judge: the lines must add up to the tender. A mismatch is
+    // a client bug that no retry fixes, so it is audited and refused 422 (dead-lettered where an
+    // operator sees it: the money was taken and has to be reconciled by a person), never
+    // silently recorded with an attribution that contradicts the amount.
+    const allocations = payload.allocations?.length
+      ? payload.allocations.map((a) => ({ orderItemId: a.orderItemId, amountMinor: a.amountMinor }))
+      : undefined;
+    if (allocations) {
+      const sum = allocations.reduce((s, a) => s + a.amountMinor, 0);
+      if (sum !== payload.amountMinor) {
+        await this.refuseEvent(
+          tenantId,
+          deviceId,
+          dto,
+          'SYNC_PAYMENT_REFUSED',
+          'allocations_sum_mismatch',
+          `allocations ${sum} != amountMinor ${payload.amountMinor}`
+        );
+      }
+    }
 
     try {
       await this.paymentService.capturePayment({
@@ -650,6 +816,7 @@ export class SyncService {
         reference: payload.reference ?? undefined,
         employeeId: payload.employeeId ?? undefined,
         cashSessionId: payload.cashSessionId ?? undefined,
+        allocations,
         // The money was already taken at the till; the gateway enforced the remaining
         // balance locally. Refusing it here would only lose a real payment, so a late or
         // overlapping sync payment is recorded (and logged) instead of rejected.
@@ -781,6 +948,13 @@ export class SyncService {
       if (error instanceof ForbiddenException) {
         return this.refuseVoid(tenantId, deviceId, dto, 'item_already_sent_on_cloud');
       }
+      if (error instanceof ItemHasPaymentError) {
+        // A payment already pays (part of) this line on the cloud, and no retry changes that until
+        // the payment is voided. Left as a bare 409 it was not mapped here and the generic rethrow
+        // below made it look like any other failure; this is audited and refused 422, so the
+        // outbox dead-letters it where a person reconciles the two sides.
+        return this.refuseVoid(tenantId, deviceId, dto, 'item_paid_on_cloud');
+      }
       if (error instanceof OrderItemNotFoundError) {
         // The order is here and the item is not: the gateway sends an order's events in order,
         // so the item's add came before this void and was refused (dead-lettered). Retrying
@@ -852,8 +1026,22 @@ export class SyncService {
     }
     // But a deactivated employee (or a suspended tenant) is refused even inside the window: the
     // assertion is a 12-hour bearer statement and cannot be revoked on the gateway.
-    if (!(await this.assertions.findActiveEmployee(tenantId, employeeId))) {
+    const active = await this.assertions.findActiveEmployee(tenantId, employeeId);
+    if (!active) {
       return this.refuseVoid(tenantId, deviceId, dto, 'employee_inactive');
+    }
+    // A PIN, role or deactivation change after the assertion was issued ends it for every void that
+    // happened from that moment on. A void that happened BEFORE the change was legitimate when it
+    // was made (the gateway was offline) and still applies. The gateway's clock is not the cloud's,
+    // so a void within CLOCK_SKEW_TOLERANCE_MS after the change is still given the benefit of the
+    // doubt (shortcut: a few minutes of window, tighten when gateways sync time).
+    const changedAt = active.credentialsChangedAt;
+    if (
+      changedAt &&
+      changedAt > verified.issuedAt &&
+      at.getTime() >= changedAt.getTime() + CLOCK_SKEW_TOLERANCE_MS
+    ) {
+      return this.refuseVoid(tenantId, deviceId, dto, 'employee_credentials_changed');
     }
   }
 
@@ -902,6 +1090,9 @@ export class SyncService {
         aggregateId: dto.aggregateId,
         reason,
         detail: detail ?? null,
+        // When it happened on the gateway: what an operator needs to judge a refused void, which the
+        // gateway's dead-letter list can requeue once the cause is fixed.
+        occurredAt: dto.occurredAt ?? null,
         claimedGatewayId: dto.gatewayId ?? null,
         payload: auditPayload(dto),
       },
@@ -921,7 +1112,8 @@ export class SyncService {
     tenantId: string,
     deviceId: string,
     dto: SyncEventDto,
-    reason: string
+    reason: string,
+    kind?: { status: 'rejected' | 'ignored'; action?: string; snapshotRequired: boolean }
   ): Promise<SyncIngestResult> {
     return this.db.transaction(async (tx: any) => {
       const inserted = await this.insertInboxRow(tx, tenantId, dto);
@@ -931,7 +1123,7 @@ export class SyncService {
         tenantId,
         actorType: 'device',
         actorId: deviceId,
-        action: 'sync.event_rejected',
+        action: kind?.action ?? 'sync.event_rejected',
         resourceType: 'sync_event',
         resourceId: dto.eventId,
         metadata: {
@@ -943,7 +1135,21 @@ export class SyncService {
           payload: auditPayload(dto),
         },
       });
-      return { status: 'rejected', eventId: dto.eventId };
+      // The other plain rejections keep their body (the reason is in the audit row); an unknown
+      // type also tells the gateway why, so its rejected log is readable.
+      if (!kind) {
+        return {
+          status: 'rejected',
+          eventId: dto.eventId,
+          ...(reason === 'unsupported_event_type' ? { reason } : {}),
+        };
+      }
+      return {
+        status: kind.status,
+        eventId: dto.eventId,
+        reason,
+        ...(kind.snapshotRequired ? { snapshotRequired: true } : {}),
+      };
     });
   }
 

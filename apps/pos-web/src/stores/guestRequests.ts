@@ -3,6 +3,7 @@ import axios from 'axios';
 import { apiClient } from '@/api/client';
 import { useNotificationStore } from '@/stores/notifications';
 import { playChime } from '@/utils/chime';
+import { staffText } from '@/utils/staffText';
 
 export type GuestRequestType = 'call_waiter' | 'request_bill';
 
@@ -13,7 +14,7 @@ export interface GuestRequest {
   tableId: string;
   tableLabel: string;
   type: GuestRequestType;
-  status: 'open' | 'acknowledged';
+  status: 'open' | 'acknowledged' | 'closed';
   createdAt: string;
   acknowledgedAt?: string | null;
 }
@@ -29,17 +30,32 @@ interface GuestRequestsState {
   /** Local receive time per open id, so a snapshot older than the push does not drop it. */
   receivedAt: Record<string, number>;
   receiveCreated: (request: GuestRequest) => boolean;
-  receiveAcknowledged: (id: string) => void;
+  /** Taken but not yet „Gotovo“; only kept while the server has the close route. */
+  taken: Record<string, GuestRequest>;
+  /** Ids closed with „Gotovo“, so a late acknowledged push cannot bring them back. */
+  finished: Record<string, true>;
+  /** The server answered 404 to /close (feature flag off): hide „Gotovo“ for the session. */
+  closeUnavailable: boolean;
+  /** WS to the cloud is connected; false means only the 15 s refresh is keeping us current. */
+  live: boolean;
+  setLive: (live: boolean) => void;
+  receiveAcknowledged: (id: string, taken?: GuestRequest) => void;
+  receiveClosed: (id: string) => void;
   applySnapshot: (list: GuestRequest[], startedAt: number) => GuestRequest[];
   refresh: (locationId: string) => Promise<GuestRequest[]>;
   acknowledge: (id: string) => Promise<AcknowledgeResult>;
+  close: (id: string) => Promise<CloseResult>;
   reset: () => void;
 }
 
+export type CloseResult = 'closed' | 'unavailable' | 'failed';
+
 export function guestRequestMessage(r: Pick<GuestRequest, 'tableLabel' | 'type'>): string {
-  return r.type === 'request_bill'
-    ? `${r.tableLabel} — traži račun`
-    : `${r.tableLabel} — poziva konobara`;
+  return `${r.tableLabel} — ${requestText(r.type)}`;
+}
+
+export function requestText(type: GuestRequestType): string {
+  return staffText(type === 'request_bill' ? 'requestBill' : 'callWaiter');
 }
 
 export const GUEST_REQUEST_TOAST_PREFIX = 'guest-request:';
@@ -57,10 +73,15 @@ export const useGuestRequestsStore = create<GuestRequestsState>((set, get) => ({
   announced: {},
   closed: {},
   receivedAt: {},
+  taken: {},
+  finished: {},
+  closeUnavailable: false,
+  live: false,
+  setLive: (live) => set({ live }),
 
   receiveCreated: (request) => {
     const s = get();
-    if (s.closed[request.id]) return false;
+    if (s.closed[request.id] || request.status === 'closed') return false;
     const isNew = !s.announced[request.id];
     set({
       open: { ...s.open, [request.id]: request },
@@ -70,10 +91,30 @@ export const useGuestRequestsStore = create<GuestRequestsState>((set, get) => ({
     return isNew;
   },
 
-  receiveAcknowledged: (id) => {
-    const open = { ...get().open };
+  receiveAcknowledged: (id, takenRequest) => {
+    const s = get();
+    const open = { ...s.open };
     delete open[id];
-    set({ open, closed: { ...get().closed, [id]: true } });
+    const keep = takenRequest && !s.closeUnavailable && !s.finished[id];
+    set({
+      open,
+      closed: { ...s.closed, [id]: true },
+      ...(keep ? { taken: { ...s.taken, [id]: { ...takenRequest, status: 'acknowledged' } } } : {}),
+    });
+  },
+
+  receiveClosed: (id) => {
+    const s = get();
+    const open = { ...s.open };
+    const taken = { ...s.taken };
+    delete open[id];
+    delete taken[id];
+    set({
+      open,
+      taken,
+      closed: { ...s.closed, [id]: true },
+      finished: { ...s.finished, [id]: true },
+    });
   },
 
   /**
@@ -88,7 +129,7 @@ export const useGuestRequestsStore = create<GuestRequestsState>((set, get) => ({
     const receivedAt = { ...s.receivedAt };
     const fresh: GuestRequest[] = [];
     for (const r of list) {
-      if (s.closed[r.id]) continue;
+      if (s.closed[r.id] || r.status === 'closed') continue;
       open[r.id] = r;
       if (!announced[r.id]) {
         announced[r.id] = true;
@@ -122,23 +163,56 @@ export const useGuestRequestsStore = create<GuestRequestsState>((set, get) => ({
   },
 
   acknowledge: async (id) => {
+    const known = get().open[id];
     try {
       await apiClient.post(`/guest-requests/${id}/acknowledge`);
-      get().receiveAcknowledged(id);
+      get().receiveAcknowledged(id, known);
       return 'acknowledged';
     } catch (err) {
       const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-      // 409: another waiter took it first. 404: it is not ours to show. Either way the
-      // badge must go. Anything else keeps it so the waiter can retry.
+      // 409: another waiter took it first, so it is taken and can still be closed here.
+      // 404: it is not ours to show. Either way the badge must go. Anything else keeps
+      // it so the waiter can retry.
       if (status === 409 || status === 404) {
-        get().receiveAcknowledged(id);
+        get().receiveAcknowledged(id, status === 409 ? known : undefined);
         return 'already-taken';
       }
       return 'failed';
     }
   },
 
-  reset: () => set({ open: {}, announced: {}, closed: {}, receivedAt: {} }),
+  close: async (id) => {
+    try {
+      await apiClient.post(`/guest-requests/${id}/close`);
+      get().receiveClosed(id);
+      return 'closed';
+    } catch (err) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      // 409: already closed (or not acknowledged any more), nothing left to do here.
+      if (status === 409) {
+        get().receiveClosed(id);
+        return 'closed';
+      }
+      // 404: the server has no close route (CALL_WAITER_V2_ENABLED off) or no such request.
+      // Either way Gotovo cannot work, so stop offering it for this session.
+      if (status === 404) {
+        set({ closeUnavailable: true, taken: {} });
+        return 'unavailable';
+      }
+      return 'failed';
+    }
+  },
+
+  reset: () =>
+    set({
+      open: {},
+      announced: {},
+      closed: {},
+      receivedAt: {},
+      taken: {},
+      finished: {},
+      live: false,
+    }),
 }));
 
 /**
@@ -152,7 +226,7 @@ export function addGuestRequestToast(request: GuestRequest): void {
     // A guest is waiting: the toast stays until someone takes the request.
     persistent: true,
     action: {
-      label: 'Preuzeto',
+      label: staffText('taken'),
       run: async () => {
         const result = await useGuestRequestsStore.getState().acknowledge(request.id);
         // A failed acknowledge keeps the toast (which then shows a retry hint) so the
@@ -173,7 +247,7 @@ export function announceGuestRequest(request: GuestRequest): void {
 }
 
 /** Called for a WS "acknowledged" push and after a local acknowledge. */
-export function retractGuestRequest(id: string): void {
-  useGuestRequestsStore.getState().receiveAcknowledged(id);
+export function retractGuestRequest(id: string, taken?: GuestRequest): void {
+  useGuestRequestsStore.getState().receiveAcknowledged(id, taken);
   useNotificationStore.getState().removeToastsByKey(guestRequestToastKey(id));
 }

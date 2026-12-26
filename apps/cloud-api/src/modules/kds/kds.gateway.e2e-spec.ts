@@ -1,3 +1,4 @@
+import { LicenceStateService } from '../licence/licence-state.service';
 /**
  * KDS WebSocket gateway — e2e (integration) spec.
  *
@@ -476,6 +477,9 @@ describe('KDS Gateway — WebSocket e2e (pravi app + in-memory baza)', () => {
       // subscriptions here. Refusals are pinned in kds.gateway.permissions.spec.ts.
       .overrideProvider(RbacService)
       .useValue({ canAccess: async () => true })
+      // The in-memory store has no licence rows; the socket reads the licence like REST does.
+      .overrideProvider(LicenceStateService)
+      .useValue({ getForTenant: async () => ({ state: 'VALID', modules: new Set() }) })
       .compile();
 
     app = moduleRef.createNestApplication();

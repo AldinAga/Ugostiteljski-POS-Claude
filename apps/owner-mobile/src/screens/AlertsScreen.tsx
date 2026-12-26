@@ -21,6 +21,7 @@ import {
 } from '../components/ScreenState';
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { useResource } from '../hooks/useResource';
+import { alertsKey } from '../utils/resourceKeys';
 import { useLocationScope } from '../stores/LocationScopeContext';
 import { LocationSwitcher } from '../components/LocationSwitcher';
 import { usePersistedState } from '../hooks/usePersistedState';
@@ -105,7 +106,7 @@ export function AlertsScreen() {
   );
 
   const feed = useResource<NotificationFeedItem[]>({
-    key: `notifications:${statusFilter}:${severityFilter}:${locationFilter}`,
+    key: alertsKey(statusFilter, severityFilter, locationFilter),
     load,
     errorMessage: 'Nije moguće učitati obaveštenja.',
   });

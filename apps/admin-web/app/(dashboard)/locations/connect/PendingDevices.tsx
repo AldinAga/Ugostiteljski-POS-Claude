@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { ChefHat, Inbox, Loader2, Monitor, TriangleAlert } from 'lucide-react';
 import { useApproveTerminalRequest, useRejectTerminalRequest, useTerminalRequests } from '@/hooks';
 import { QrCode } from '@/components/QrCode';
@@ -100,12 +101,14 @@ export function PendingDevices({
       )}
 
       {requestsQuery.isError && (
-        <p
-          role="alert"
-          className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
-        >
-          Lista uređaja koji čekaju nije dostupna. Pokušavam ponovo…
-        </p>
+        <QueryErrorNotice error={requestsQuery.error}>
+          <p
+            role="alert"
+            className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+          >
+            Lista uređaja koji čekaju nije dostupna. Pokušavam ponovo…
+          </p>
+        </QueryErrorNotice>
       )}
 
       {requests === undefined ? (
@@ -225,12 +228,16 @@ function RequestCard({
           <h4 id={`${ids}-title`} className="font-semibold text-gray-900 dark:text-white">
             {`Novi uređaj čeka: ${request.suggestedName}`}
           </h4>
-          <p className="text-xs text-gray-500">{isKds ? 'Kuhinjski ekran' : 'Kasa'}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            {isKds ? 'Kuhinjski ekran' : 'Kasa'}
+          </p>
         </div>
       </div>
 
       <div className="rounded-lg bg-white px-4 py-3 text-center shadow-sm dark:bg-gray-900">
-        <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Broj za proveru</p>
+        <p className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
+          Broj za proveru
+        </p>
         <p
           data-testid="verification-code"
           className="my-1 font-mono text-3xl font-bold tabular-nums tracking-[0.15em] text-gray-900 dark:text-white"
@@ -282,7 +289,7 @@ function RequestCard({
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         {reason && (
-          <p id={`${ids}-reason`} className="mr-auto text-xs text-gray-500">
+          <p id={`${ids}-reason`} className="mr-auto text-xs text-gray-500 dark:text-gray-400">
             {reason}
           </p>
         )}

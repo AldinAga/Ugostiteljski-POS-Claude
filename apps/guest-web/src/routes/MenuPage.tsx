@@ -1,7 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useDialogA11y } from '@/hooks/useDialogA11y';
-import { CategoryIcon, DemoChip, GuestRequestBar, ItemOptionsSheet, Logo } from '@/components';
+import {
+  AllergenInfo,
+  CategoryIcon,
+  DemoChip,
+  GuestRequestBar,
+  ItemOptionsSheet,
+  Logo,
+} from '@/components';
+import {
+  ALLERGEN_CODES,
+  allergenKey,
+  hiddenByAllergenFilter,
+  pickDescription,
+  type AllergenCode,
+} from '@/utils/allergens';
 import { sortedGroups, type CartModifier } from '@/utils/modifierSelection';
 import { useSessionStore } from '@/stores/session';
 import { useCatalogStore, type Category, type Product } from '@/stores/catalog';
@@ -9,6 +23,8 @@ import { useCartStore } from '@/stores/cart';
 import { formatMinor } from '@/utils/money';
 import { useT } from '@/i18n';
 import { useAnnouncement } from '@/hooks/useAnnouncement';
+import { OfflineBar } from '@/components/OfflineBar';
+import { UnavailableNotice } from '@/components/UnavailableNotice';
 
 function PlusIcon() {
   return (
@@ -70,22 +86,34 @@ function CartSheet({
   );
 }
 
+/** Cards whose photo is above the fold on a phone (2 columns, first two rows). */
+const EAGER_IMAGES = 4;
+
 export function MenuPage() {
-  const { t } = useT();
+  const { t, lang } = useT();
   const navigate = useNavigate();
   const session = useSessionStore((state) => state.session);
+  // Flags are OFF unless the session says otherwise: no flag, no change to the menu.
+  const showAllergens = session?.menu?.showAllergens === true;
+  const showDescriptions = session?.menu?.showDescriptions === true;
+  const [avoid, setAvoid] = useState<AllergenCode[]>([]);
   const {
     categories,
     products,
     isLoading: catalogLoading,
     error: catalogError,
+    errorKey: catalogErrorKey,
     loaded,
+    unavailable,
     fetchCatalog,
   } = useCatalogStore();
   const {
     items,
     isSubmitting,
     error: cartError,
+    errorKey: cartErrorKey,
+    orderLocked,
+    rateLimited,
     lastOrderId,
     addProduct,
     setNote,
@@ -96,6 +124,19 @@ export function MenuPage() {
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  // Shown on the page, or inside the cart sheet while it is open: the sheet's backdrop covers the page.
+  const cartBanner = cartError ? (
+    <div className="banner banner--error" role="alert">
+      {cartErrorKey ? t(cartErrorKey) : cartError}
+      <button type="button" className="banner-dismiss" onClick={clearError}>
+        {t('menu.ok')}
+      </button>
+    </div>
+  ) : orderLocked ? (
+    <div className="banner banner--error" role="status">
+      {t('unavailable.order')}
+    </div>
+  ) : null;
   // Product whose options sheet is open (only products that have modifier groups).
   const [optionsProduct, setOptionsProduct] = useState<Product | null>(null);
   // Transient "just happened" flags, cleared on a timer -- not cart state, so they don't
@@ -125,9 +166,10 @@ export function MenuPage() {
     void fetchCatalog();
   }, [fetchCatalog]);
 
-  useEffect(() => {
-    if (!selectedCategoryId && categories.length > 0) setSelectedCategoryId(categories[0].id);
-  }, [categories, selectedCategoryId]);
+  // Derived, not synced by an effect: with an effect the first paint after the catalog lands
+  // showed every product, then collapsed to the first category one frame later (CLS 0.48 and
+  // ~920 kB of images in Lighthouse whenever the API answered fast).
+  const activeCategoryId = selectedCategoryId ?? categories[0]?.id ?? null;
 
   useEffect(() => {
     if (lastOrderId) navigate('/poslato', { replace: true });
@@ -153,8 +195,13 @@ export function MenuPage() {
   }, [items]);
 
   const visibleProducts = useMemo(
-    () => products.filter((p) => (selectedCategoryId ? p.categoryId === selectedCategoryId : true)),
-    [products, selectedCategoryId]
+    () =>
+      products.filter(
+        (p) =>
+          (activeCategoryId ? p.categoryId === activeCategoryId : true) &&
+          !(showAllergens && hiddenByAllergenFilter(p, avoid))
+      ),
+    [products, activeCategoryId, showAllergens, avoid]
   );
 
   const totalMinor = useMemo(
@@ -176,6 +223,8 @@ export function MenuPage() {
   }
 
   if (!session) return null;
+  // An existing order still redirects to /poslato above, so its status stays reachable.
+  if (unavailable) return <UnavailableNotice />;
 
   const branding = session.branding;
   const hasHeroPhoto = Boolean(branding?.backgroundImageUrl);
@@ -200,6 +249,7 @@ export function MenuPage() {
       )}
 
       <header className="guest-header">
+        <h1 className="sr-only">{branding?.tenantName || 'Ugostiteljski POS'}</h1>
         <Logo
           wordmark={!hasHeroPhoto}
           logoUrl={branding?.logoUrl}
@@ -209,23 +259,17 @@ export function MenuPage() {
         <span className="guest-header-table">{session.tableLabel}</span>
       </header>
 
+      <OfflineBar />
       {catalogError && (
         <div className="banner banner--error" role="alert">
-          {catalogError}
+          {catalogErrorKey ? t(catalogErrorKey) : catalogError}
         </div>
       )}
-      {cartError && (
-        <div className="banner banner--error" role="alert">
-          {cartError}
-          <button type="button" className="banner-dismiss" onClick={clearError}>
-            {t('menu.ok')}
-          </button>
-        </div>
-      )}
+      {!cartOpen && cartBanner}
 
       <div className="category-scroll" role="tablist" aria-label={t('menu.categories')}>
         {categories.map((category) => {
-          const active = selectedCategoryId === category.id;
+          const active = activeCategoryId === category.id;
           return (
             <button
               key={category.id}
@@ -244,9 +288,29 @@ export function MenuPage() {
         })}
       </div>
 
+      {showAllergens && (
+        <div className="allergen-filter" role="group" aria-label={t('allergen.filter')}>
+          <span className="allergen-filter-label">{t('allergen.filter')}:</span>
+          {ALLERGEN_CODES.map((code) => {
+            const on = avoid.includes(code);
+            return (
+              <button
+                key={code}
+                type="button"
+                className={`allergen-filter-chip${on ? ' allergen-filter-chip--on' : ''}`}
+                aria-pressed={on}
+                onClick={() => setAvoid((a) => (on ? a.filter((c) => c !== code) : [...a, code]))}
+              >
+                {t(allergenKey(code))}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="product-grid">
         {catalogLoading && !loaded && <p className="guest-empty">{t('menu.loading')}</p>}
-        {visibleProducts.map((product) => {
+        {visibleProducts.map((product, index) => {
           const category = product.categoryId ? categoriesById.get(product.categoryId) : null;
           const hasOptions = sortedGroups(product.modifierGroups).length > 0;
           const cartItem = hasOptions ? undefined : itemsByProductId.get(product.id);
@@ -255,7 +319,13 @@ export function MenuPage() {
               <div className="product-card-image-wrap">
                 <span className="product-card-image">
                   {product.imageUrl ? (
-                    <img src={product.imageUrl} alt="" loading="lazy" />
+                    <img
+                      src={product.imageUrl}
+                      alt=""
+                      // The first row is the LCP; a lazy image waits for layout (React 18 has no fetchPriority prop).
+                      {...(index < EAGER_IMAGES ? {} : { loading: 'lazy' as const })}
+                      {...(index === 0 ? { fetchpriority: 'high' } : {})}
+                    />
                   ) : (
                     <CategoryIcon icon={category?.icon} />
                   )}
@@ -295,12 +365,17 @@ export function MenuPage() {
                 <p className="product-card-price">
                   {formatMinor(product.basePriceMinor, currency)}
                 </p>
+                {showDescriptions && pickDescription(product, lang) && (
+                  <p className="product-card-desc">{pickDescription(product, lang)}</p>
+                )}
+                {showAllergens && <AllergenInfo product={product} />}
               </div>
             </div>
           );
         })}
         {loaded && visibleProducts.length === 0 && <p className="guest-empty">{t('menu.empty')}</p>}
       </div>
+      {showAllergens && <p className="allergen-disclaimer">{t('allergen.disclaimer')}</p>}
 
       {itemCount > 0 && (
         <button
@@ -369,10 +444,11 @@ export function MenuPage() {
               ))}
             </div>
 
+            {cartBanner}
             <button
               type="button"
               className="guest-submit-button"
-              disabled={isSubmitting}
+              disabled={isSubmitting || orderLocked || rateLimited}
               onClick={() => void submitOrder()}
             >
               {isSubmitting

@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { EyeOff, Eye, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   useAddModifier,
@@ -608,9 +609,11 @@ export function ModifiersPanel() {
         </p>
       )}
       {query.isError && (
-        <p role="alert" className="py-6 text-center text-sm text-red-600 dark:text-red-400">
-          Nije moguće učitati modifikatore.
-        </p>
+        <QueryErrorNotice error={query.error}>
+          <p role="alert" className="py-6 text-center text-sm text-red-600 dark:text-red-400">
+            Nije moguće učitati modifikatore.
+          </p>
+        </QueryErrorNotice>
       )}
       {!query.isLoading && !query.isError && groups.length === 0 && (
         <p className="py-4 text-sm text-gray-500 dark:text-gray-400">

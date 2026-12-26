@@ -53,6 +53,9 @@ export const EXEMPT: Record<string, string> = {
   'POST /roster': STAFF_SHIFTS_REASON,
   'GET /roster': STAFF_SHIFTS_REASON,
   'DELETE /roster/:id': STAFF_SHIFTS_REASON,
+  'GET /licence/status':
+    'read-only licence screen that must stay reachable when the licence is expired or locked; ' +
+    'a module marker would make ModuleGuard block exactly the page that explains why',
 };
 
 const METHOD_NAMES: Record<number, string> = {

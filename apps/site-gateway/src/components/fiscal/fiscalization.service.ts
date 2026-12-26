@@ -40,7 +40,18 @@ import type {
 import { FiscalProviderError } from './types.js';
 import { MockFiscalizationProvider } from './mock-provider.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
+import { FiscalLocationState, FiscalModeUnconfirmedError } from './fiscal-location-state.js';
+
+/** How often a document waiting for the cloud's demo/live answer is looked at again (= the pull interval). */
+const MODE_HOLD_DELAY_MS = 60_000;
 import { inFlightWork } from '../../core/in-flight.js';
+
+/** local_config key the hard lock stores its start time under (a test pins it to hard-lock.ts). */
+const HARD_LOCK_LOCKED_AT_KEY = 'hard_lock_locked_at';
+const HARD_LOCK_LAST_UNLOCKED_KEY = 'hard_lock_last_unlocked_at';
+/** How recent "last seen unlocked" must be for a failed live read to count as unlocked. */
+const LAST_UNLOCKED_FRESH_MS = 10 * 60 * 1000;
+const MIN_PLAUSIBLE_LOCK_MS = Date.UTC(2020, 0, 1);
 
 // Moved to @platform/fiscal-rs; re-exported so existing importers keep their paths.
 export type { FiscalDocumentStatus, IssueItemInput, IssuePaymentInput, PersistedRequestInput };
@@ -121,15 +132,68 @@ export interface FiscalizationServiceOptions {
   provider?: FiscalizationProvider;
   /** An identical Copy inside this window is reused instead of issued again. Default 30 s. */
   copyDedupeWindowSeconds?: number;
+  /**
+   * True on a real restaurant's gateway. A 'mock' profile there must not issue MOCK- documents
+   * for a location the cloud confirmed live. Off by default, so staging keeps using mock.
+   */
+  production?: boolean;
+  /** The hard-lock state, read on each worker tick only to log and report the draining. */
+  lockState?: () => Promise<FiscalLockState>;
+  /** How long the background lock read may take before /health says the state is unknown. */
+  lockNoteTimeoutMs?: number;
+  /** How long issue() waits for the lock state before it uses the last one it read. Default 5 s. */
+  lockStateTimeoutMs?: number;
+  /**
+   * The clock the lock fallback compares "last seen unlocked" with. It must be the same clock the
+   * hard lock writes that row with (the trusted clock); default is the local clock.
+   */
+  now?: () => Date;
+  /** When true and no lockState is given, issue() refuses instead of treating the gateway as unlocked. */
+  lockStateRequired?: boolean;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
 const DEFAULT_BATCH_SIZE = 5;
 const DEFAULT_COPY_DEDUPE_SECONDS = 30;
 
+/** A document retried this many times, or waiting this long, means the PFR is down, not slow. */
+const OUTAGE_AFTER_ATTEMPTS = 3;
+const OUTAGE_AFTER_MS = 5 * 60 * 1000;
+/** A document that gave up keeps the queue degraded for a day: it is a receipt nobody will send. */
+const FAILED_TERMINAL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 export interface FiscalScope {
   tenantId: string;
   locationId: string;
+}
+
+/** The PFR outage picture for /health and for the till (see FiscalizationService.queueStatus). */
+export interface FiscalQueueStatus {
+  waiting: number;
+  failedTerminal: number;
+  oldestWaitingSince?: string;
+  /** A category, never the PFR's own message. */
+  lastError?: 'timeout' | 'no_connection' | 'rejected' | 'other';
+  /** Receipts are waiting for the PFR and it has been long enough to call it an outage. */
+  outage: boolean;
+  /** An outage, or a receipt gave up in the last 24 hours. */
+  degraded: boolean;
+}
+
+/**
+ * Reduces a stored error message to a category that is safe to publish. The PFR's own text can
+ * carry device and tax-number details, so none of it leaves the gateway through these fields.
+ */
+export function classifyFiscalError(message: string): NonNullable<FiscalQueueStatus['lastError']> {
+  const m = message.toLowerCase();
+  if (/timeout|timed out|abort/.test(m)) return 'timeout';
+  if (
+    /econnrefused|econnreset|enotfound|ehostunreach|fetch failed|network|socket|nedostupan/.test(m)
+  )
+    return 'no_connection';
+  if (/http 4\d\d|rejected|odbij|invalid|not_configured|payload_unavailable/.test(m))
+    return 'rejected';
+  return 'other';
 }
 
 /** A document as listed for the till: no image, QR or request payload. */
@@ -189,6 +253,46 @@ function orderKeyFor(invoiceType: InvoiceType, orderId: string): string {
     : orderId;
 }
 
+/** What the hard lock tells the fiscal side. `lockedAt` is when the lock began (ISO). */
+export interface FiscalLockState {
+  isLocked: boolean;
+  reasonCode?: string;
+  lockedAt?: string;
+  /** Same field as HardLockState.plainExpiry: how a till tells an expiry from a cancelled subscription. */
+  plainExpiry?: boolean;
+}
+
+/**
+ * A new fiscal document was refused because the gateway is hard-locked. Only a sale that was
+ * already accepted before the lock may still get its receipt (the guest holds it), so the route
+ * answers 423 for everything else, in the same shape as the hard-lock middleware.
+ */
+export class FiscalLockedError extends Error {
+  constructor(
+    readonly reasonCode: string | undefined,
+    readonly why: string,
+    readonly plainExpiry?: boolean
+  ) {
+    super(`Fiscal document refused while the gateway is locked: ${why}`);
+  }
+}
+
+/**
+ * The hard-lock state could not be read and nothing stored says the gateway is unlocked. This is
+ * not a decision that the gateway is locked: the route answers 503 (try again) with its own code,
+ * never the final 423, so a till does not treat a few seconds after a restart as a refused sale.
+ */
+export class FiscalLockStateUnknownError extends Error {
+  constructor(readonly why: string) {
+    super(`Fiscal document not issued, the hard-lock state is unknown: ${why}`);
+  }
+}
+
+/** A SQLite datetime('now') value has no zone and is UTC; an ISO value carries its own. */
+function toEpochMs(value: string): number {
+  const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(value) ? value : `${value.replace(' ', 'T')}Z`;
+  return Date.parse(iso);
+}
 /** A profile id that is already used by another tenant or location. */
 export class FiscalProfileOwnershipError extends Error {
   constructor(readonly profileId: string) {
@@ -204,10 +308,24 @@ export class FiscalizationService {
   private readonly batchSize: number;
   private readonly explicitProvider: FiscalizationProvider | undefined;
   private readonly copyDedupeWindowSeconds: number;
+  private readonly production: boolean;
+  private readonly lockState?: () => Promise<FiscalLockState>;
+  private readonly lockStateTimeoutMs: number;
+  private readonly lockStateRequired: boolean;
+  private readonly now: () => Date;
+  private readonly lockNoteTimeoutMs: number;
+  private drain: { locked: boolean; reasonCode?: string; unknown?: boolean } = { locked: false };
+  private lockNote: Promise<void> | null = null;
+  private drainWarned: string | null = null;
+  /** True once this outage has been logged, so a long one is one error line, not one per tick. */
+  private outageLogged = false;
   private readonly providerCache = new Map<
     string,
     { kind: FiscalProfileRow['provider']; provider: FiscalizationProvider }
   >();
+  private readonly locationState: FiscalLocationState;
+  private forcedMock: FiscalizationProvider | undefined;
+  private readonly forcedWarned = new Map<string, string>();
   private intervalId: NodeJS.Timeout | null = null;
   private running = false;
   private ticking = false;
@@ -215,6 +333,7 @@ export class FiscalizationService {
   constructor(db: Database.Database, logger: Logger, options: FiscalizationServiceOptions = {}) {
     this.db = db;
     this.logger = logger;
+    this.locationState = new FiscalLocationState(db);
     this.retryPolicy = {
       maxAttempts: options.maxAttempts ?? DEFAULT_RETRY_POLICY.maxAttempts,
       baseBackoffMs: options.baseBackoffMs ?? DEFAULT_RETRY_POLICY.baseBackoffMs,
@@ -224,6 +343,12 @@ export class FiscalizationService {
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
     this.explicitProvider = options.provider;
     this.copyDedupeWindowSeconds = options.copyDedupeWindowSeconds ?? DEFAULT_COPY_DEDUPE_SECONDS;
+    this.production = options.production ?? false;
+    this.lockState = options.lockState;
+    this.lockNoteTimeoutMs = options.lockNoteTimeoutMs ?? 15_000;
+    this.lockStateTimeoutMs = options.lockStateTimeoutMs ?? 5_000;
+    this.lockStateRequired = options.lockStateRequired ?? false;
+    this.now = options.now ?? (() => new Date());
   }
 
   start(): void {
@@ -284,6 +409,15 @@ export class FiscalizationService {
       }
     }
 
+    await this.assertIssuableUnderLock({
+      tenantId,
+      locationId,
+      orderId,
+      totalAmountMinor: input.totalAmountMinor,
+      invoiceType,
+      transactionType,
+    });
+
     const id = newRequestId(); // 32 hex chars -- also the PFR RequestId
     // Persisted in the SAME statement that creates the document: a crash between the two
     // would leave a pending document that can never be faithfully retried.
@@ -325,6 +459,180 @@ export class FiscalizationService {
     const created = this.getById(id);
     if (!created) throw new Error('Failed to read back fiscal document');
     return created;
+  }
+
+  /**
+   * Under a hard lock a NEW fiscal document is refused, with one exception: the receipt for a
+   * sale the till already accepted. That is a Normal sale for an order that exists here for this
+   * tenant and location, was created here before the lock began, and whose invoice total, order
+   * total and captured payments are all the same amount. Everything the client sends (order id,
+   * type, total) is only the key to look the order up or a figure that must agree; the decision
+   * comes from the gateway's own rows. Fail-closed: a lock with no start time allows nothing.
+   * An existing document is returned before this runs, so a retry never needs the exception twice.
+   *
+   * created_at is the time the till received the order: a QR bill taken over from the cloud
+   * (POST /orders/:id/adopt, which stays open under a lock) gets the adoption time, so one adopted
+   * during the lock is refused here even if it was opened in the cloud before.
+   */
+  private async assertIssuableUnderLock(input: {
+    tenantId: string;
+    locationId: string;
+    orderId: string;
+    totalAmountMinor: number;
+    invoiceType: InvoiceType;
+    transactionType: TransactionType;
+  }): Promise<void> {
+    if (!this.lockState) {
+      // Only a service built without the lock wired in gets here. main.ts sets lockStateRequired:
+      // the door in hard-lock.ts lets POST /fiscal/invoices through on the promise that this check
+      // runs, so a gateway that forgot the wiring refuses rather than issues anything.
+      if (this.lockStateRequired) {
+        throw new FiscalLockedError(
+          undefined,
+          'the hard-lock state is not wired into fiscalization'
+        );
+      }
+      return;
+    }
+    const state = await this.readLockState();
+    if (!state.isLocked) return;
+    const refuse = (why: string): never => {
+      throw new FiscalLockedError(state.reasonCode, why, state.plainExpiry);
+    };
+    if (input.invoiceType !== 'Normal' || input.transactionType !== 'Sale') {
+      refuse('only a Normal sale for an already accepted order may be issued');
+    }
+    const lockedAtMs = state.lockedAt ? toEpochMs(state.lockedAt) : Number.NaN;
+    if (Number.isNaN(lockedAtMs)) refuse('the lock has no start time');
+    // The order total is the gateway's own: the sum of the lines that are not voided, the figure
+    // the till compares payments against. The request body only has to agree with it.
+    const order = this.db
+      .prepare(
+        `SELECT o.created_at AS createdAt,
+                COALESCE((SELECT SUM(i.line_total_minor) FROM local_order_items i
+                           WHERE i.local_order_id = o.id AND i.status <> 'voided'), 0) AS totalMinor,
+                COALESCE((SELECT SUM(p.amount_minor) FROM local_payments p
+                           WHERE p.local_order_id = o.id AND p.status = 'captured'), 0) AS paidMinor
+           FROM local_orders o
+          WHERE o.id = ? AND o.tenant_id = ? AND o.location_id = ?
+            AND o.stale_at IS NULL`
+      )
+      .get(input.orderId, input.tenantId, input.locationId) as
+      { createdAt: string; totalMinor: number; paidMinor: number } | undefined;
+    if (!order) refuse('no accepted order');
+    // A receipt is for money that was taken, once, for exactly what was sold. The unique index on
+    // (order, transaction type) allows ONE sale document per order, so a wrong first one could never
+    // be replaced (storno is locked): the invoice, the order and the captured money must all agree.
+    if (
+      order!.paidMinor <= 0 ||
+      order!.totalMinor <= 0 ||
+      order!.paidMinor !== order!.totalMinor ||
+      input.totalAmountMinor !== order!.totalMinor
+    ) {
+      refuse(
+        'the invoice total, the order total and the captured payments are not the same amount'
+      );
+    }
+    const createdMs = toEpochMs(order!.createdAt);
+    // created_at has second precision (SQLite 'YYYY-MM-DD HH:MM:SS', UTC), so the bill may have been
+    // created anywhere inside that second: count it as the END of the second (+1 s), per the
+    // HardLockState.lockedAt contract. A bill created in the same second as the lock is refused.
+    if (Number.isNaN(createdMs) || createdMs + 1000 >= lockedAtMs) {
+      refuse('the order was opened after the lock began');
+    }
+  }
+
+  /**
+   * What the hard lock stored in local_config, used only when the live read failed or timed out.
+   * Both rows are written by the hard lock itself (the 30 s timer in main.ts keeps evaluating) and
+   * survive a restart, unlike anything held in memory here:
+   *
+   *   hard_lock_locked_at   hard_lock_last_unlocked_at   decision
+   *   a plausible time      strictly older than a        UNKNOWN: a leftover row, unlocked since (503);
+   *                         parseable last_unlocked      equal is a real lock (hard-lock.ts writes
+   *                                                      locked_at = earliest(last_unlocked, expiry))
+   *   a time                (otherwise)                  locked, dated by the row
+   *   not a time            (any)                        locked, no usable start: everything refused
+   *   absent                fresh (<= 10 min old)        unlocked: it was evaluated unlocked recently
+   *   absent                absent / stale / not a time  UNKNOWN: refused (a locked gateway with no
+   *                                                      known start never gets a locked_at row)
+   *   unreadable            (any)                        UNKNOWN: refused
+   *
+   * "Unknown" is never "unlocked": a wrong answer would let a locked till issue anything. The cost
+   * is a few seconds after a start (until the first evaluation writes last_unlocked) on a gateway
+   * whose cloud check is also slow.
+   */
+  private persistedLockState(): FiscalLockState {
+    let lockedAt: string | undefined;
+    let lastUnlocked: string | undefined;
+    try {
+      const read = (key: string) =>
+        (
+          this.db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(key) as
+            { value: string } | undefined
+        )?.value;
+      lockedAt = read(HARD_LOCK_LOCKED_AT_KEY);
+      lastUnlocked = read(HARD_LOCK_LAST_UNLOCKED_KEY);
+    } catch {
+      throw new FiscalLockStateUnknownError('the hard-lock state could not be read');
+    }
+    const nowMs = this.now().getTime();
+    // A lock row is a lock. Its start is used only when it is a plausible time (2020 or later, not
+    // ahead of the clock, as in HardLockManager); otherwise the lock has no usable start and
+    // issue() refuses everything ("the lock has no start time"), like a live lock without one.
+    const unlockedMs = lastUnlocked === undefined ? Number.NaN : Date.parse(lastUnlocked);
+    if (lockedAt !== undefined) {
+      const ms = Date.parse(lockedAt);
+      const plausible = !Number.isNaN(ms) && ms >= MIN_PLAUSIBLE_LOCK_MS && ms <= nowMs + 60_000;
+      // A lock row older than the last "seen unlocked" is a leftover (a crash between writing
+      // last_unlocked and deleting locked_at, or a restart after the licence was renewed): the
+      // gateway was unlocked after it began. That is not a final lock, so it is "unknown" (503).
+      if (plausible && !Number.isNaN(unlockedMs) && ms < unlockedMs) {
+        throw new FiscalLockStateUnknownError(
+          'the stored lock is older than the last unlocked state'
+        );
+      }
+      return plausible ? { isLocked: true, lockedAt } : { isLocked: true };
+    }
+    // last_unlocked is written with the TRUSTED clock (max of the local clock and a rollback floor),
+    // so it is compared with the same clock here (the `now` option; main.ts passes the trusted one).
+    // Known limits: (a) a licence that expires while the live read keeps failing is read as unlocked
+    // until the next 30 s evaluation writes locked_at, but ONLY if that timer runs: if
+    // getHardLockState itself throws or hangs, neither row is refreshed and the window is up to
+    // LAST_UNLOCKED_FRESH_MS (10 min); (b) markUnlocked writes min(now, mark + mono + 60 s) while this
+    // reader compares with the raw trusted clock, so a trusted clock jumping forward by more than
+    // ~11 min sees the row as STALE (older than 10 min): unknown, 503, never wrongly unlocked.
+    const ageMs = nowMs - unlockedMs;
+    if (Number.isNaN(unlockedMs) || ageMs > LAST_UNLOCKED_FRESH_MS || ageMs < -60_000) {
+      throw new FiscalLockStateUnknownError(
+        'the hard-lock state is unknown (not readable and not recently seen unlocked)'
+      );
+    }
+    return { isLocked: false };
+  }
+
+  /**
+   * Reads the lock state for issue(), bounded in time. The hard lock may wait on the cloud, and a
+   * till must not hang on a receipt. When the read fails or times out, the state the hard lock
+   * persisted decides (see persistedLockState).
+   */
+  private async readLockState(): Promise<FiscalLockState> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('lock state read timed out')),
+        this.lockStateTimeoutMs
+      );
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([this.lockState!(), timeout]);
+    } catch (error) {
+      this.logger.warn({ err: error }, 'Reading the hard-lock state for an issue failed');
+      return this.persistedLockState();
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private insertPending(row: {
@@ -820,6 +1128,42 @@ export class FiscalizationService {
    * profiles mutated by any other writer.
    */
   private resolveProvider(profile: FiscalProfileRow): FiscalizationProvider {
+    // A real provider is reachable only from a location the cloud has confirmed as live. This runs
+    // before the test override on purpose: the override stands in for the real provider, so the
+    // guard must cover it too.
+    if (profile.provider === 'http') {
+      const verdict = this.locationState.verdict();
+      if (!verdict.real) {
+        if (verdict.reason === 'demo') {
+          // Demo: issue a clearly marked MOCK- document, never a real request.
+          this.warnForcedOnce(profile, verdict.reason);
+          this.providerCache.delete(profile.id);
+          return (this.forcedMock ??= new MockFiscalizationProvider());
+        }
+        // Not confirmed or confirmation too old: the location may be a real restaurant, and a
+        // MOCK- document there would look like a fiscal receipt that never was. attemptById holds
+        // the document, without spending an attempt, until the cloud answers.
+        this.warnForcedOnce(profile, verdict.reason);
+        throw new FiscalModeUnconfirmedError(verdict.reason);
+      }
+      this.forcedWarned.delete(profile.id);
+    }
+    // Production only: a 'mock' profile on a live location would hand the guest a MOCK- receipt
+    // that looks fiscal. Staging deliberately runs mock on a live location, so this stays off there.
+    if (profile.provider === 'mock' && this.production) {
+      const verdict = this.locationState.verdict();
+      if (verdict.real) {
+        // Terminal on purpose: retrying cannot fix a profile that needs to be changed by a person.
+        throw new FiscalProviderError(
+          'Fiskalni profil je podešen na probni režim (mock), a lokacija je stvarna; račun nije izdat. Promenite profil na stvarnog provajdera.',
+          false
+        );
+      }
+      if (verdict.reason !== 'demo') {
+        this.warnForcedOnce(profile, verdict.reason);
+        throw new FiscalModeUnconfirmedError(verdict.reason);
+      }
+    }
     if (this.explicitProvider) return this.explicitProvider;
     const cached = this.providerCache.get(profile.id);
     if (cached && cached.kind === profile.provider) return cached.provider;
@@ -829,6 +1173,21 @@ export class FiscalizationService {
         : new MockFiscalizationProvider();
     this.providerCache.set(profile.id, { kind: profile.provider, provider });
     return provider;
+  }
+
+  /** True only when the cloud has said this gateway is a demo. */
+  isKnownDemo(): boolean {
+    return this.locationState.isKnownDemo();
+  }
+
+  /** Logs when a profile first lands on the guarded path, not on every document. */
+  private warnForcedOnce(profile: FiscalProfileRow, reason: string): void {
+    if (this.forcedWarned.get(profile.id) === reason) return;
+    this.forcedWarned.set(profile.id, reason);
+    this.logger.warn(
+      { profileId: profile.id, locationId: profile.location_id, reason },
+      'Fiscal profile is set to the real provider but the location is not confirmed live; the real provider is not used'
+    );
   }
 
   /** One worker tick: pick up due pending/failed_retryable documents and attempt delivery. */
@@ -847,14 +1206,182 @@ export class FiscalizationService {
         )
         .all(nowIso, this.batchSize) as FiscalDocumentRow[];
 
+      this.noteLockStateInBackground();
       for (const doc of due) {
         await this.attemptById(doc.id);
       }
+      this.noteOutage();
     } catch (error) {
       this.logger.error({ err: error }, 'Fiscalization tick failed');
     } finally {
       this.ticking = false;
     }
+  }
+
+  /**
+   * A hard lock stops NEW work, not the sending of what was already accepted: the guest holds the
+   * receipt, so the fiscal obligation stays. This worker never creates a document and never touches
+   * a profile; documents only come from the HTTP issue routes, and those answer 423 while locked,
+   * so everything it drains was accepted before the lock. It only makes the draining visible, and
+   * it runs beside the sending, never in front of it (the count is taken before the first send): reading the lock state can wait on the cloud
+   * for several seconds, and that wait must not delay a single document.
+   */
+  private noteLockStateInBackground(): void {
+    if (!this.lockState || this.lockNote) return;
+    // A read that never answers must not pin the note forever: after the timeout it is given up,
+    // /health says the state is unknown (not "unlocked"), and the next tick tries again.
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('lock state read timed out')),
+        this.lockNoteTimeoutMs
+      );
+      timer.unref?.();
+    });
+    this.lockNote = Promise.race([this.noteLockState(this.countWaiting()), timeout])
+      .catch((error) => {
+        this.drain = { ...this.drain, unknown: true };
+        this.logger.warn({ err: error }, 'Reading the hard-lock state failed');
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        this.lockNote = null;
+      });
+  }
+
+  /** Resolves when the background lock note has finished (tests; production never waits on it). */
+  async lockNoteSettled(): Promise<void> {
+    await this.lockNote;
+  }
+
+  private async noteLockState(waiting: number): Promise<void> {
+    if (!this.lockState) return;
+    const state = await this.lockState();
+    if (!state.isLocked) {
+      this.drain = { locked: false, reasonCode: undefined };
+      this.drainWarned = null;
+      return;
+    }
+    this.drain = { locked: true, reasonCode: state.reasonCode };
+    if (waiting > 0 && this.drainWarned !== (state.reasonCode ?? 'locked')) {
+      this.drainWarned = state.reasonCode ?? 'locked';
+      this.logger.warn(
+        { reasonCode: state.reasonCode, waiting },
+        `Gateway je zaključan, ispražnjavam ${waiting} već prihvaćenih fiskalnih dokumenata; novi se ne izdaju`
+      );
+    }
+  }
+
+  /** Every accepted document still waiting to be sent, due now or not. */
+  private countWaiting(): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS c FROM fiscal_documents WHERE status IN ('pending', 'failed_retryable')`
+        )
+        .get() as { c: number }
+    ).c;
+  }
+
+  /**
+   * What /health shows. `waiting` is counted when asked, so it falls as documents go out; it is 0
+   * unless the gateway is locked. `unknown` means the last lock read failed or timed out, so
+   * `locked` is the last value that was actually read, not a statement about now.
+   */
+  drainStatus(): { locked: boolean; reasonCode?: string; unknown?: boolean; waiting: number } {
+    return { ...this.drain, waiting: this.drain.locked ? this.countWaiting() : 0 };
+  }
+  /**
+   * What an operator needs to see while the PFR is down, whether or not the gateway is locked:
+   * how many accepted documents are still waiting, how many gave up, how long the oldest has
+   * waited and why. `degraded` is the one switch the till and /health act on: a document has been
+   * retried 3 times, or the oldest has waited 5 minutes, or one gave up in the last 24 hours (that
+   * receipt is not fiscalized and nothing will send it, so staying silent about it is wrong).
+   *
+   * `lastError` is a category, never the PFR's own message: those carry device and tax-number
+   * text, and /health is read by monitoring that has no business with it.
+   * Scoped by tenant and location when `scope` is given (the till), gateway-wide when not.
+   */
+  queueStatus(scope?: FiscalScope, nowMs: number = Date.now()): FiscalQueueStatus {
+    const where = scope ? ' AND tenant_id = ? AND location_id = ?' : '';
+    const params = scope ? [scope.tenantId, scope.locationId] : [];
+    const waiting = this.db
+      .prepare(
+        `SELECT COUNT(*) AS c, MIN(created_at) AS oldest, MAX(attempt_count) AS maxAttempts
+           FROM fiscal_documents WHERE status IN ('pending', 'failed_retryable')${where}`
+      )
+      .get(...params) as { c: number; oldest: string | null; maxAttempts: number | null };
+    // The window runs from the moment the document GAVE UP, not from when it was created: an old
+    // receipt that only now fails for good is a loss today. fiscal_documents has no such column;
+    // the 'fiscal.document.failed' outbox event is written in the same transaction as the move
+    // to failed_terminal (see fail()), so its created_at is that moment. SQLite's
+    // 'YYYY-MM-DD HH:MM:SS' (UTC), so the bound has to be in that shape too.
+    const sinceIso = new Date(nowMs - FAILED_TERMINAL_WINDOW_MS)
+      .toISOString()
+      .slice(0, 19)
+      .replace('T', ' ');
+    const failedTerminal = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS c FROM fiscal_documents
+            WHERE status = 'failed_terminal'${where}
+              AND id IN (SELECT aggregate_id FROM outbox
+                          WHERE aggregate_type = 'fiscal_document'
+                            AND event_type = 'fiscal.document.failed'
+                            AND created_at >= ?)`
+        )
+        .get(...params, sinceIso) as { c: number }
+    ).c;
+    const last = this.db
+      .prepare(
+        `SELECT last_error FROM fiscal_documents
+          WHERE status IN ('failed_retryable', 'failed_terminal') AND last_error IS NOT NULL${where}
+          ORDER BY created_at DESC, rowid DESC LIMIT 1`
+      )
+      .get(...params) as { last_error: string } | undefined;
+
+    // SQLite stores created_at as 'YYYY-MM-DD HH:MM:SS' in UTC; Date needs the T and the Z.
+    const oldestMs = waiting.oldest ? Date.parse(`${waiting.oldest.replace(' ', 'T')}Z`) : NaN;
+    const waitedMs = Number.isNaN(oldestMs) ? 0 : nowMs - oldestMs;
+    const outage =
+      waiting.c > 0 &&
+      ((waiting.maxAttempts ?? 0) >= OUTAGE_AFTER_ATTEMPTS || waitedMs >= OUTAGE_AFTER_MS);
+    return {
+      waiting: waiting.c,
+      failedTerminal,
+      ...(waiting.oldest && !Number.isNaN(oldestMs)
+        ? { oldestWaitingSince: new Date(oldestMs).toISOString() }
+        : {}),
+      ...(last ? { lastError: classifyFiscalError(last.last_error) } : {}),
+      // `outage` is only about receipts that are waiting for the PFR. A rejected receipt (a 4xx is
+      // never retried) is a different problem: it makes the queue `degraded` but is not an
+      // outage, so a fresh waiting receipt next to it must not read as "PFR nedostupan".
+      outage,
+      degraded: outage || failedTerminal > 0,
+    };
+  }
+
+  /**
+   * One error line per outage, not one per tick: the first tick that sees the queue in outage
+   * says so, and it stays quiet until the queue has fully drained and a new outage starts.
+   */
+  private noteOutage(): void {
+    const status = this.queueStatus();
+    if (status.waiting === 0) {
+      this.outageLogged = false;
+      return;
+    }
+    if (this.outageLogged || !status.outage) return;
+    this.outageLogged = true;
+    this.logger.error(
+      {
+        waiting: status.waiting,
+        failedTerminal: status.failedTerminal,
+        oldestWaitingSince: status.oldestWaitingSince,
+        lastError: status.lastError,
+      },
+      `PFR nedostupan: ${status.waiting} fiskalnih računa čeka slanje`
+    );
   }
 
   private async attemptById(id: string): Promise<void> {
@@ -911,6 +1438,10 @@ export class FiscalizationService {
       this.recordAttempt(doc.id, attemptCount, requestJson, 200, null);
       if (this.succeed(doc.id, result)) this.enqueueOutboxEvent(doc);
     } catch (error) {
+      if (error instanceof FiscalModeUnconfirmedError) {
+        this.holdUntilModeKnown(doc.id, error.message);
+        return;
+      }
       // Any non-package throw (a stray runtime error) stays retryable. The package itself now maps a
       // 2xx without an invoice number, including a null body, to a terminal FiscalProviderError.
       const err = isFiscalProviderError(error)
@@ -922,6 +1453,22 @@ export class FiscalizationService {
       this.recordAttempt(doc.id, attemptCount, requestJson, err.httpStatus ?? null, err.message);
       this.fail(doc.id, attemptCount, err.message, err.retryable);
     }
+  }
+
+  /**
+   * Parks a document while the cloud has not said whether this gateway is demo or live. No request
+   * was made, so attempt_count and the attempt log stay untouched: counting this wait would push
+   * the first receipts of a real restaurant into failed_terminal after the retry limit, which is
+   * exactly the outage this guard must survive. The status guard keeps a racing attempt's result.
+   */
+  private holdUntilModeKnown(documentId: string, message: string): void {
+    const nextAttemptAt = new Date(Date.now() + MODE_HOLD_DELAY_MS).toISOString();
+    this.db
+      .prepare(
+        `UPDATE fiscal_documents SET status = 'failed_retryable', last_error = ?, next_attempt_at = ?
+          WHERE id = ? AND status IN ('pending', 'failed_retryable')`
+      )
+      .run(message, nextAttemptAt, documentId);
   }
 
   private recordAttempt(

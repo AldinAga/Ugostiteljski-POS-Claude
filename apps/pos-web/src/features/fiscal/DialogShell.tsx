@@ -26,6 +26,15 @@ export function DialogShell({ label, onEscape, children }: DialogShellProps) {
     };
   }, []);
 
+  // The control that was focused can vanish or turn disabled while a request runs (the submit
+  // button does). Focus then falls to <body>, outside the dialog, and Escape and Tab never reach
+  // the handler below -- so after every render, pull focus back to the dialog itself.
+  useEffect(() => {
+    const active = document.activeElement as (HTMLElement & { disabled?: boolean }) | null;
+    if (!ref.current) return;
+    if (!active || active === document.body || active.disabled === true) ref.current.focus();
+  });
+
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape' && onEscape) {
       event.stopPropagation();

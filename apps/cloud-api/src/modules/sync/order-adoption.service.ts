@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { orderIsOpen } from '../orders/close-order';
 
@@ -47,7 +47,14 @@ export interface OrderSnapshot {
       quantity: number;
     }>;
   }>;
-  payments: Array<{ id: string; methodType: string; status: string; amountMinor: number }>;
+  payments: Array<{
+    id: string;
+    methodType: string;
+    status: string;
+    amountMinor: number;
+    /** Lines this payment paid (split by item), so the till does not charge them again. */
+    allocations: Array<{ orderItemId: string; amountMinor: number }>;
+  }>;
 }
 
 /**
@@ -217,6 +224,24 @@ export class OrderAdoptionService {
         )
       )
       .orderBy(asc(schema.payments.createdAt));
+    const paymentIds = payments.map((p: any) => p.id);
+    const allocationRows = paymentIds.length
+      ? await tx
+          .select({
+            paymentId: schema.paymentAllocations.paymentId,
+            orderItemId: schema.paymentAllocations.orderItemId,
+            amountMinor: schema.paymentAllocations.amountMinor,
+          })
+          .from(schema.paymentAllocations)
+          .where(
+            and(
+              eq(schema.paymentAllocations.tenantId, order.tenantId),
+              eq(schema.paymentAllocations.orderId, order.id),
+              inArray(schema.paymentAllocations.paymentId, paymentIds),
+              isNotNull(schema.paymentAllocations.orderItemId)
+            )
+          )
+      : [];
 
     return {
       id: order.id,
@@ -253,6 +278,9 @@ export class OrderAdoptionService {
         methodType: p.methodType,
         status: p.status,
         amountMinor: netHeldAmount(p),
+        allocations: allocationRows
+          .filter((a: any) => a.paymentId === p.id)
+          .map((a: any) => ({ orderItemId: a.orderItemId as string, amountMinor: a.amountMinor })),
       })),
     };
   }

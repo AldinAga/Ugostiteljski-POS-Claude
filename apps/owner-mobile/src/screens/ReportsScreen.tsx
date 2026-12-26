@@ -1,5 +1,13 @@
-import React, { useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  RefreshControl,
+  TextInput,
+  TouchableOpacity,
+} from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
 import { useBackToTop } from '../components/BackToTop';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
@@ -7,6 +15,7 @@ import { EmptyState, ErrorState, LoadingState, NotEntitledState } from '../compo
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { StatCard } from '../components/StatCard';
 import { useResource } from '../hooks/useResource';
+import { reportAllKey, reportKey } from '../utils/resourceKeys';
 import { useLocationScope } from '../stores/LocationScopeContext';
 import { resolveReportLocation } from '../utils/locationScope';
 import { LocationSwitcher } from '../components/LocationSwitcher';
@@ -31,6 +40,18 @@ import {
   buildAllLocationsReport,
   settleLocationReports,
 } from '../utils/locationsReport';
+import {
+  applyLocationView,
+  DEFAULT_COMPARISON_VIEW,
+  FILTER_OPTIONS,
+  isComparisonViewActive,
+  LocationComparisonView,
+  LocationFilterMode,
+  LocationSortKey,
+  SORT_KEY_OPTIONS,
+  sumVisible,
+} from '../utils/locationComparison';
+import { MIN_TOUCH_TARGET } from '../utils/contrast';
 
 const RANGE_OPTIONS: Array<ChipOption<RangePresetKey>> = RANGE_PRESETS.map((preset) => ({
   value: preset.key,
@@ -113,14 +134,14 @@ export function ReportsScreen() {
   }, [locationIdsKey, params]);
 
   const single = useResource<AnyRow[]>({
-    key: `analytics:${tab}:${effectiveLocationId}:${range.from}:${range.to}`,
+    key: reportKey(tab, effectiveLocationId, range.from, range.to),
     load,
     enabled: hasLocation && !multi,
     errorMessage: 'Nije moguće učitati izveštaj.',
   });
 
   const all = useResource<AllLocationsReport>({
-    key: `analytics:all:${locationIdsKey}:${range.from}:${range.to}`,
+    key: reportAllKey(locationIdsKey, range.from, range.to),
     load: loadAll,
     enabled: multi,
     errorMessage: 'Nije moguće učitati izveštaj za sve lokacije.',
@@ -134,6 +155,11 @@ export function ReportsScreen() {
     [tab, rows]
   );
   const comparison = multi ? (all.data?.locations ?? []) : [];
+  // Sort/filter view is session-only on purpose: a stale filter hiding locations after a restart would mislead.
+  const [view, setView] = useState<LocationComparisonView>(DEFAULT_COMPARISON_VIEW);
+  const visibleComparison = useMemo(() => applyLocationView(comparison, view), [comparison, view]);
+  const viewActive = isComparisonViewActive(view);
+  const visibleSum = useMemo(() => sumVisible(visibleComparison), [visibleComparison]);
 
   const itemRevenueTotal = useMemo(
     () =>
@@ -200,7 +226,11 @@ export function ReportsScreen() {
       ) : report.notEntitled ? (
         <NotEntitledState feature="Izveštaji" plan="Starter" />
       ) : report.error && !report.data ? (
-        <ErrorState message={report.error} onRetry={() => void report.reload()} />
+        <ErrorState
+          message={report.error}
+          onRetry={() => void report.reload()}
+          licenceBanner={false}
+        />
       ) : (
         <FlatList
           {...scrollProps}
@@ -219,20 +249,102 @@ export function ReportsScreen() {
             dailyTotals && rows.length > 0 ? (
               <View style={styles.totals}>
                 <StatCard
+                  stacked
                   label="Ukupan promet"
                   value={formatMinor(dailyTotals.grossRevenueMinor)}
                 />
-                <StatCard label="Broj računa" value={String(dailyTotals.orderCount)} />
+                <StatCard stacked label="Broj računa" value={String(dailyTotals.orderCount)} />
                 <StatCard
+                  stacked
                   label="Prosečan račun"
                   value={formatMinor(dailyTotals.averageOrderMinor)}
                 />
                 {comparison.length > 0 && (
                   <View style={styles.comparison} accessibilityLabel="Poređenje lokacija">
-                    <Text style={[styles.comparisonTitle, { color: theme.colors.text }]}>
+                    <Text
+                      accessibilityRole="header"
+                      style={[styles.comparisonTitle, { color: theme.colors.text }]}
+                    >
                       Poređenje lokacija
                     </Text>
-                    {comparison.map((loc) => (
+                    <TextInput
+                      style={[
+                        styles.searchInput,
+                        {
+                          backgroundColor: theme.colors.surface,
+                          borderColor: theme.colors.inputBorder,
+                          color: theme.colors.text,
+                        },
+                      ]}
+                      accessibilityLabel="Pretraga lokacija po nazivu"
+                      placeholder="Pretraži lokacije..."
+                      placeholderTextColor={theme.colors.textSecondary}
+                      value={view.query}
+                      onChangeText={(query) => setView((v) => ({ ...v, query }))}
+                      autoCorrect={false}
+                      returnKeyType="search"
+                    />
+                    <FilterChips<LocationFilterMode>
+                      groupLabel="Filter lokacija"
+                      options={FILTER_OPTIONS}
+                      selected={view.filter}
+                      onSelect={(filter) => setView((v) => ({ ...v, filter }))}
+                    />
+                    <FilterChips<LocationSortKey>
+                      groupLabel="Sortiranje po"
+                      options={SORT_KEY_OPTIONS}
+                      selected={view.sortKey}
+                      onSelect={(sortKey) => setView((v) => ({ ...v, sortKey }))}
+                    />
+                    <TouchableOpacity
+                      style={[
+                        styles.dirButton,
+                        {
+                          backgroundColor: theme.colors.surface,
+                          borderColor: theme.colors.inputBorder,
+                        },
+                      ]}
+                      onPress={() =>
+                        setView((v) => ({
+                          ...v,
+                          direction: v.direction === 'asc' ? 'desc' : 'asc',
+                        }))
+                      }
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        view.direction === 'asc'
+                          ? 'Redosled: rastuće. Dodirnite za opadajuće'
+                          : 'Redosled: opadajuće. Dodirnite za rastuće'
+                      }
+                    >
+                      <Text style={[styles.dirText, { color: theme.colors.text }]}>
+                        {view.direction === 'asc' ? '↑ Rastuće' : '↓ Opadajuće'}
+                      </Text>
+                    </TouchableOpacity>
+                    {/* Always mounted: Android only announces changes to a region that already exists. */}
+                    <View accessible accessibilityLiveRegion="polite">
+                      {viewActive ? (
+                        <Text style={[styles.rowSub, { color: theme.colors.textSecondary }]}>
+                          Filtrirano: prikazano {visibleComparison.length} od {comparison.length}{' '}
+                          lokacija · zbir prikazanih {formatMinor(visibleSum.grossRevenueMinor)},{' '}
+                          {visibleSum.orderCount} {accountWord(visibleSum.orderCount)}. Ukupan
+                          promet iznad obuhvata sve lokacije.
+                        </Text>
+                      ) : null}
+                    </View>
+                    {viewActive && visibleComparison.length === 0 && (
+                      <TouchableOpacity
+                        style={[styles.dirButton, { borderColor: theme.colors.inputBorder }]}
+                        onPress={() => setView(DEFAULT_COMPARISON_VIEW)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Nijedna lokacija ne odgovara filteru. Dodirnite da obrišete filter"
+                      >
+                        <Text style={[styles.dirText, { color: theme.colors.text }]}>
+                          Nema rezultata · obriši filter
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                    {visibleComparison.map((loc) => (
                       <View
                         key={loc.locationId}
                         style={[
@@ -260,7 +372,10 @@ export function ReportsScreen() {
                         </Text>
                       </View>
                     ))}
-                    <Text style={[styles.comparisonTitle, { color: theme.colors.text }]}>
+                    <Text
+                      accessibilityRole="header"
+                      style={[styles.comparisonTitle, { color: theme.colors.text }]}
+                    >
                       Po danima
                     </Text>
                   </View>
@@ -397,6 +512,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 4,
   },
+  searchInput: {
+    minHeight: MIN_TOUCH_TARGET,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    fontSize: 15,
+  },
+  dirButton: {
+    minHeight: MIN_TOUCH_TARGET,
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+  },
+  dirText: { fontSize: 13, fontWeight: '600' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

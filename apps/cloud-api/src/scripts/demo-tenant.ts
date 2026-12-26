@@ -19,6 +19,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../database/schema';
 import { assertDemoSeedAllowed } from '../database/seed-guard';
+import { demoTenantLimit } from '../modules/demo-tenant/demo-config';
 import {
   DemoTenantService,
   type DemoCredentials,
@@ -41,7 +42,13 @@ async function main(): Promise<void> {
   try {
     switch (command) {
       case 'create':
-        printCredentials(await service.create({ name: arg }));
+        // Same limit and create lock as the HTTP route (a bad DEMO_TENANT_LIMIT stops it here too).
+        printCredentials(
+          await service.create(
+            { name: arg },
+            { maxDemos: demoTenantLimit(process.env.DEMO_TENANT_LIMIT) }
+          )
+        );
         return;
       case 'reset':
         if (!arg) throw new Error('Navedite id demo restorana.');

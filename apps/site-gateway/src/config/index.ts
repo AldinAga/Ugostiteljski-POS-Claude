@@ -4,6 +4,17 @@ import { Type } from '@sinclair/typebox';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
+import * as util from 'util';
+import { holdsPublicTestKey } from '../installer/test-trust-root.js';
+
+/**
+ * What keeps working in hard lock when ENTITLEMENT_HARD_LOCK_ACTIONS is not set. The ONE list:
+ * env-schema fills it in as the config value, and components/hard-lock.ts reads it as its own
+ * default, so the two cannot drift (they had: a default that lacked kds_bump locked the kitchen
+ * on a real expiry in every deployment that did not set the variable).
+ */
+export const DEFAULT_HARD_LOCK_ACTIONS =
+  'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health,kds_bump';
 
 const ConfigSchema = Type.Object({
   NODE_ENV: Type.Optional(
@@ -39,13 +50,14 @@ const ConfigSchema = Type.Object({
   CENTRAL_ADMIN_ALLOW_INSECURE: Type.Optional(Type.String()),
   // Only read by assertInsecureParentAllowed (parity with cloud-api, which checks it too).
   APP_ENV: Type.Optional(Type.String()),
+  // '1' switches on the B3 split-by-item API surface. Skeleton only: with it on the route still
+  // issues nothing (see docs/superpowers/specs/2026-12-20-b3-split-by-item-fiscal-draft.md).
+  FISCAL_SPLIT_BY_ITEM: Type.Optional(Type.String()),
+  // '1' marks a real restaurant's gateway: a 'mock' fiscal profile then never issues documents on a
+  // live location. NODE_ENV cannot carry this, the installer writes production on staging boxes too.
+  FISCAL_PRODUCTION: Type.Optional(Type.String()),
   LICENCE_HEARTBEAT_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000, minimum: 10000 })),
-  ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(
-    Type.String({
-      default:
-        'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health',
-    })
-  ),
+  ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(Type.String({ default: DEFAULT_HARD_LOCK_ACTIONS })),
   // Outbox -> Cloud sync delivery
   SYNC_ENDPOINT_URL: Type.Optional(Type.String()),
   SYNC_POLL_INTERVAL_MS: Type.Optional(Type.Number({ default: 1000 })),
@@ -139,7 +151,7 @@ export type Config = EnvConfig & {
   snapshotDir: string;
 };
 
-function getDefaultDataDir(): string {
+export function getDefaultDataDir(): string {
   const platform = os.platform();
   const appName = 'ugostiteljski-pos';
 
@@ -198,9 +210,86 @@ export function assertInsecureParentAllowed(env: {
   }
 }
 
+/**
+ * CENTRAL_ADMIN_ROOT_KEYSET is the licence trust root and the pin is the only anchor the gateway
+ * has (nothing is baked in), so in production it must not hold a key whose private half is
+ * published. holdsPublicTestKey reads the pin the way parseRootKeySet does and looks at both key
+ * arrays. Only that verdict stops the start: a pin the verifier cannot read keeps the gateway
+ * running and hard-locked (root_keyset_invalid, with the safe actions such as closing open bills
+ * still allowed), which is the state an operator can see and repair. Refuses with the variable
+ * name only: the value is never put in the message.
+ */
+export function assertNoPublicTestTrustRoot(env: {
+  NODE_ENV?: string;
+  APP_ENV?: string;
+  FISCAL_PRODUCTION?: string;
+  CENTRAL_ADMIN_ROOT_KEYSET?: string;
+}): void {
+  const production =
+    env.NODE_ENV === 'production' || env.APP_ENV === 'production' || env.FISCAL_PRODUCTION === '1';
+  if (production && holdsPublicTestKey(env.CENTRAL_ADMIN_ROOT_KEYSET)) {
+    throw new Error(
+      'CENTRAL_ADMIN_ROOT_KEYSET pins a publicly known test key while NODE_ENV/APP_ENV=production ' +
+        '(or FISCAL_PRODUCTION=1). Anyone could sign a licence for it. Pin the key set of the ' +
+        'production Centralni admin (GET /v1/keys) instead.'
+    );
+  }
+}
+
+/** Only '1' switches the flag on; absent or empty is off; anything else refuses to start. */
+export function parseSplitByItem(raw: string | undefined): boolean {
+  if (raw === undefined || raw === '') return false;
+  if (raw === '1') return true;
+  throw new Error(
+    `FISCAL_SPLIT_BY_ITEM=${JSON.stringify(raw)} is not valid. Use 1 to switch it on, or leave it unset.`
+  );
+}
+
+/**
+ * FISCAL_PRODUCTION is fail-open by nature (absent = guard off), so a typo must not pass for "off":
+ * only '1' (on) and an absent or empty value (off) are accepted. 'true' or 'yes' on a production
+ * server would otherwise silently leave mock profiles unguarded.
+ */
+export function parseFiscalProduction(raw: string | undefined): boolean {
+  if (raw === undefined || raw === '') return false;
+  if (raw === '1') return true;
+  throw new Error(
+    `FISCAL_PRODUCTION=${JSON.stringify(raw)} is not valid. Use 1 on a production gateway, or leave it unset elsewhere.`
+  );
+}
+
+// Node's own parser (env-schema 7+ uses the same one); typed loosely because older @types/node lack it.
+const parseDotenv = (util as unknown as { parseEnv(text: string): Record<string, string> })
+  .parseEnv;
+
+/**
+ * The working directory's `.env`, read here (not by env-schema) so a Notepad BOM cannot swallow its
+ * first line: parseEnv keeps the BOM in the first key name. A missing file is not an error.
+ */
+function readDotenv(): Record<string, string> {
+  try {
+    const text = fs.readFileSync(path.resolve('.env'), 'utf8');
+    // Compared by code point: a literal BOM in the source trips no-irregular-whitespace.
+    return parseDotenv(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
 export function loadConfig(): Config {
-  const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
+  // Same as dotenv.config() did under env-schema 6: the .env values go INTO process.env (never over
+  // a variable already there, even an empty one). Code outside this file reads process.env directly
+  // -- FISCAL_PROFILE_*_API_KEY (http-provider), GATEWAY_PUBLIC_URL (lan-urls), and applyCloudLink's
+  // "is CLOUD_API_URL already set" check -- and must keep seeing what the owner wrote in .env.
+  for (const [key, value] of Object.entries(readDotenv())) {
+    if (!Object.prototype.hasOwnProperty.call(process.env, key)) process.env[key] = value;
+  }
+  const env = envSchema({ schema: ConfigSchema }) as EnvConfig;
   assertInsecureParentAllowed(env);
+  assertNoPublicTestTrustRoot(env);
+  parseSplitByItem(env.FISCAL_SPLIT_BY_ITEM);
+  parseFiscalProduction(env.FISCAL_PRODUCTION);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
 
   const dataDir = env.DATA_DIR ?? getDefaultDataDir();

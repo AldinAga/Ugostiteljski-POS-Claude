@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useAssignEmployeeRole,
@@ -122,7 +123,7 @@ function StaffView() {
         });
       } else {
         if (!employeeCode || !pin) {
-          setError('Šifra zaposlenika i PIN su obavezni za novog zaposlenika.');
+          setError('Šifra radnika i PIN su obavezni za novog radnika.');
           return;
         }
         await createEmployee.mutateAsync({
@@ -145,7 +146,7 @@ function StaffView() {
           ? pinErrorMessage(err, '')
           : err instanceof Error
             ? err.message
-            : 'Spremanje zaposlenika nije uspelo.'
+            : 'Čuvanje radnika nije uspelo.'
       );
     }
   }
@@ -182,7 +183,7 @@ function StaffView() {
     setError(null);
     try {
       if (employee.isActive) {
-        if (!confirm(`Deaktivirati zaposlenika ${fullName(employee)}?`)) return;
+        if (!confirm(`Deaktivirati radnika ${fullName(employee)}?`)) return;
         // DELETE /employees/:id is a soft deactivate (isActive = false).
         await deactivateEmployee.mutateAsync(employee.id);
       } else {
@@ -203,13 +204,13 @@ function StaffView() {
             onClick={() => (showForm ? setShowForm(false) : openCreate())}
             className="btn-primary"
           >
-            {showForm ? 'Zatvori' : 'Novi zaposlenik'}
+            {showForm ? 'Zatvori' : 'Novi radnik'}
           </button>
         }
       />
 
       <div className="mb-4">
-        <label className="flex min-h-10 items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+        <label className="flex min-h-11 items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
           <input
             type="checkbox"
             checked={activeOnly}
@@ -220,7 +221,7 @@ function StaffView() {
       </div>
 
       {error && (
-        <p role="alert" className="mb-4 text-sm text-red-600">
+        <p role="alert" className="mb-4 text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
       )}
@@ -260,7 +261,7 @@ function StaffView() {
           </button>
           <button
             type="button"
-            className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+            className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
             onClick={() => openPin(pinFor)}
           >
             Otkaži
@@ -272,7 +273,7 @@ function StaffView() {
         <form
           onSubmit={onSubmit}
           className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
-          aria-label={editing ? 'Uredi zaposlenika' : 'Novi zaposlenik'}
+          aria-label={editing ? 'Uredi radnika' : 'Novi radnik'}
         >
           <div className="flex flex-col">
             <label htmlFor="firstName" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
@@ -347,7 +348,7 @@ function StaffView() {
                   htmlFor="employeeCode"
                   className="mb-1 text-xs text-gray-500 dark:text-gray-400"
                 >
-                  Šifra zaposlenika
+                  Šifra radnika
                 </label>
                 <input
                   id="employeeCode"
@@ -375,7 +376,7 @@ function StaffView() {
 
           <div className="md:col-span-2">
             <button type="submit" disabled={saving} className="btn-primary">
-              {saving ? 'Spremanje…' : editing ? 'Spremi izmene' : 'Kreiraj zaposlenika'}
+              {saving ? 'Čuvanje…' : editing ? 'Sačuvaj izmene' : 'Kreiraj radnika'}
             </button>
           </div>
         </form>
@@ -383,22 +384,24 @@ function StaffView() {
 
       <div className="overflow-x-auto admin-card">
         {employeesQuery.isLoading ? (
-          <p role="status" className="p-6 text-center text-gray-500">
+          <p role="status" className="p-6 text-center text-gray-500 dark:text-gray-400">
             Učitavanje…
           </p>
         ) : employeesQuery.isError ? (
-          <p role="alert" className="p-6 text-center text-red-600">
-            Nije moguće učitati zaposlenike
-            {employeesQuery.error instanceof Error ? `: ${employeesQuery.error.message}` : '.'}
-          </p>
+          <QueryErrorNotice error={employeesQuery.error}>
+            <p role="alert" className="p-6 text-center text-red-600 dark:text-red-400">
+              Nije moguće učitati radnike
+              {employeesQuery.error instanceof Error ? `: ${employeesQuery.error.message}` : '.'}
+            </p>
+          </QueryErrorNotice>
         ) : employees.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">
-            Nema zaposlenika. Dodajte prvog zaposlenika.
+          <p role="status" className="p-6 text-center text-gray-500 dark:text-gray-400">
+            Nema radnika. Dodajte prvog radnika.
           </p>
         ) : (
           <table className="min-w-full text-left text-sm">
-            <caption className="sr-only">Popis zaposlenika</caption>
-            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+            <caption className="sr-only">Spisak radnika</caption>
+            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400">
               <tr>
                 <th scope="col" className="px-4 py-3">
                   Ime i prezime
@@ -434,14 +437,14 @@ function StaffView() {
                     <div className="flex justify-end gap-3">
                       <button
                         type="button"
-                        className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                        className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
                         onClick={() => openEdit(employee)}
                       >
                         Uredi
                       </button>
                       <button
                         type="button"
-                        className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                        className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
                         onClick={() => openPin(employee)}
                       >
                         Postavi PIN
@@ -449,7 +452,7 @@ function StaffView() {
                       {canManageRoles && (
                         <button
                           type="button"
-                          className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                          className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
                           onClick={() =>
                             setRolesFor(rolesFor?.id === employee.id ? null : employee)
                           }
@@ -460,7 +463,7 @@ function StaffView() {
                       )}
                       <button
                         type="button"
-                        className="inline-flex min-h-10 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-red-600 dark:text-red-400"
+                        className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-red-600 dark:text-red-400"
                         onClick={() => onToggleActive(employee)}
                       >
                         {employee.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
@@ -521,7 +524,7 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex min-h-10 items-center rounded px-2 text-sm text-gray-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-gray-300 dark:focus-visible:ring-primary-500"
+          className="inline-flex min-h-11 items-center rounded px-2 text-sm text-gray-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-gray-300 dark:focus-visible:ring-primary-500"
           aria-label="Zatvori uloge"
         >
           Zatvori
@@ -529,21 +532,25 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
       </div>
 
       {error && (
-        <p role="alert" className="mb-3 text-sm text-red-600">
+        <p role="alert" className="mb-3 text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
       )}
 
       {rolesQuery.isLoading || assignedQuery.isLoading ? (
-        <p role="status" className="py-4 text-center text-gray-500">
+        <p role="status" className="py-4 text-center text-gray-500 dark:text-gray-400">
           Učitavanje…
         </p>
-      ) : rolesQuery.isError ? (
-        <p role="alert" className="py-4 text-center text-red-600">
-          Nije moguće učitati uloge.
-        </p>
+      ) : rolesQuery.isError || assignedQuery.isError ? (
+        <QueryErrorNotice error={rolesQuery.error ?? assignedQuery.error}>
+          <p role="alert" className="py-4 text-center text-red-600 dark:text-red-400">
+            Nije moguće učitati uloge.
+          </p>
+        </QueryErrorNotice>
       ) : allRoles.length === 0 ? (
-        <p className="py-4 text-center text-gray-500">Nema definiranih uloga.</p>
+        <p role="status" className="py-4 text-center text-gray-500 dark:text-gray-400">
+          Nema definiranih uloga.
+        </p>
       ) : (
         <ul className="space-y-2" role="list">
           {allRoles.map((role) => {
@@ -561,9 +568,9 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
                 <button
                   type="button"
                   onClick={() => onToggle(role.id, isAssigned)}
-                  className={`min-h-10 rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
+                  className={`min-h-11 rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
                     isAssigned
-                      ? 'border-red-300 text-red-600'
+                      ? 'border-red-300 text-red-600 dark:border-red-700 dark:text-red-400'
                       : 'border-gray-300 text-primary-600 dark:border-gray-600'
                   }`}
                 >

@@ -26,6 +26,20 @@ import {
 
 export const INSTALLATION_KEY_FILENAME = 'installation-key.json';
 
+/**
+ * local_config key of the revocation-verdict counter. PUT /api/config/:key refuses it (see
+ * PROTECTED_CONFIG_KEYS): a till must not be able to reset the count a revocation depends on.
+ */
+/** A streak of unsigned `installation_revoked` answers: first and latest answer (ms), and how many. */
+export interface RevocationVerdicts {
+  firstAt: number;
+  lastAt: number;
+  count: number;
+}
+
+export const REVOCATION_VERDICTS_KEY = 'licence_revocation_verdicts';
+export const PROTECTED_CONFIG_KEYS: readonly string[] = [REVOCATION_VERDICTS_KEY];
+
 export interface InstallationSecret {
   /** base64url raw 32-byte Ed25519 public key, as registered at activation. */
   publicKey: string;
@@ -84,14 +98,31 @@ function laterOf(a: string | null, b: string | null): string | null {
 
 /**
  * Field-wise max of two verifier memories. Every field only ever moves forward (highest
- * revision, latest issue time, latest server time), so whichever writer was slower can never
- * roll the guards back by saving the memory it read before someone else advanced it.
+ * revision, latest issue time, latest server time, local clock watermark), so whichever writer
+ * was slower can never roll the guards back by saving the memory it read before someone else
+ * advanced it. `highestNow` is the kit's clock watermark (0.8+): dropping it here is exactly what
+ * lets a device with its clock set back revive an expired licence. Memory saved before 0.8 has
+ * none; it reads as null and is written back as null.
  */
 export function mergeMemory(a: VerifierMemory, b: VerifierMemory): VerifierMemory {
+  // The one exception to "only forward": the kit ends the watermark when a NEWER licence (issued_at
+  // above maxIssuedAt) is accepted and starts a new one from that licence's own clock reading. A
+  // max here would keep a watermark a clock set ahead raised, and lock the till for good (until
+  // real time caught up) even after the clock was corrected and a new licence arrived. The side
+  // with the later maxIssuedAt owns the watermark; with the same maxIssuedAt it is a max.
+  const issuedA = a.maxIssuedAt === null ? -Infinity : Date.parse(a.maxIssuedAt);
+  const issuedB = b.maxIssuedAt === null ? -Infinity : Date.parse(b.maxIssuedAt);
+  const highestNow =
+    issuedB > issuedA
+      ? (b.highestNow ?? null)
+      : issuedA > issuedB
+        ? (a.highestNow ?? null)
+        : laterOf(a.highestNow ?? null, b.highestNow ?? null);
   return {
     highestRevision: Math.max(a.highestRevision, b.highestRevision),
     maxIssuedAt: laterOf(a.maxIssuedAt, b.maxIssuedAt),
     lastServerTime: laterOf(a.lastServerTime, b.lastServerTime),
+    highestNow,
   };
 }
 
@@ -148,11 +179,24 @@ export class LicenceStore {
     return JSON.parse(raw) as VerifierMemory;
   }
 
+  /**
+   * Read, apply `fn`, write the result back: one BEGIN IMMEDIATE transaction, so the write lock
+   * is taken before the read and no other writer can slip between them (a deferred transaction
+   * would read first and could lose the upgrade race). The result is written as `fn` returns it,
+   * not merged; a throw rolls everything back. This is the shape of the kit adapter's
+   * `memoryStore.update`.
+   */
+  updateMemory(fn: (memory: VerifierMemory) => VerifierMemory): void {
+    this.db
+      .transaction(() => {
+        this.update({ memory: JSON.stringify(fn(this.getMemory())) });
+      })
+      .immediate();
+  }
+
   /** Merges (never lowers) into the stored memory. */
   saveMemory(memory: VerifierMemory): void {
-    this.db.transaction(() => {
-      this.update({ memory: JSON.stringify(mergeMemory(this.getMemory(), memory)) });
-    })();
+    this.updateMemory((stored) => mergeMemory(stored, memory));
   }
 
   /**
@@ -160,7 +204,7 @@ export class LicenceStore {
    * reads this field; writing it is the transport's job (SPEC 6, memory update).
    */
   raiseLastServerTime(serverTime: string): void {
-    this.saveMemory({ ...this.getMemory(), lastServerTime: serverTime });
+    this.updateMemory((stored) => mergeMemory(stored, { ...stored, lastServerTime: serverTime }));
   }
 
   getRecord(): LicenceRecord {
@@ -217,16 +261,18 @@ export class LicenceStore {
    * have committed a higher revision since. Returns false when the envelope was not stored.
    */
   saveLicence(envelope: LicenseEnvelope, memory: VerifierMemory): boolean {
-    return this.db.transaction(() => {
-      const current = this.getEnvelope();
-      const merged = mergeMemory(this.getMemory(), memory);
-      if (current && current.payload.revision > envelope.payload.revision) {
-        this.update({ memory: JSON.stringify(merged) });
-        return false;
-      }
-      this.update({ envelope: JSON.stringify(envelope), memory: JSON.stringify(merged) });
-      return true;
-    })();
+    return this.db
+      .transaction(() => {
+        const current = this.getEnvelope();
+        const merged = mergeMemory(this.getMemory(), memory);
+        if (current && current.payload.revision > envelope.payload.revision) {
+          this.update({ memory: JSON.stringify(merged) });
+          return false;
+        }
+        this.update({ envelope: JSON.stringify(envelope), memory: JSON.stringify(merged) });
+        return true;
+      })
+      .immediate();
   }
 
   /**
@@ -247,6 +293,55 @@ export class LicenceStore {
   /** Startup re-validation result: the key set and chain that actually chain from the root. */
   replaceKeySet(keySet: KeySet, chain: SignedKeySet[]): void {
     this.update({ key_set: JSON.stringify(keySet), key_chain: JSON.stringify(chain) });
+  }
+
+  /**
+   * Unsigned `installation_revoked` answers seen so far (when the first came, how many), kept in
+   * local_config so a restart does not restart the count. Throws on a database error; the caller
+   * decides what that means. An unreadable value counts as none.
+   */
+  getRevocationVerdicts(): RevocationVerdicts | null {
+    const row = this.db
+      .prepare('SELECT value FROM local_config WHERE key = ?')
+      .get(REVOCATION_VERDICTS_KEY) as { value: string } | undefined;
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value) as {
+        firstAt?: unknown;
+        lastAt?: unknown;
+        count?: unknown;
+      };
+      if (
+        typeof parsed.firstAt === 'number' &&
+        Number.isFinite(parsed.firstAt) &&
+        typeof parsed.count === 'number' &&
+        Number.isInteger(parsed.count) &&
+        parsed.count > 0
+      ) {
+        // A row written before `lastAt` existed counts as one whose last answer was the first.
+        const lastAt =
+          typeof parsed.lastAt === 'number' && Number.isFinite(parsed.lastAt)
+            ? parsed.lastAt
+            : parsed.firstAt;
+        return { firstAt: parsed.firstAt, lastAt, count: parsed.count };
+      }
+    } catch {
+      // fall through: a value nobody can read is no evidence
+    }
+    return null;
+  }
+
+  saveRevocationVerdicts(verdicts: RevocationVerdicts): void {
+    this.db
+      .prepare(
+        `INSERT INTO local_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+      )
+      .run(REVOCATION_VERDICTS_KEY, JSON.stringify(verdicts));
+  }
+
+  clearRevocationVerdicts(): void {
+    this.db.prepare('DELETE FROM local_config WHERE key = ?').run(REVOCATION_VERDICTS_KEY);
   }
 
   markRevoked(at: string): void {

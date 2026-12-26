@@ -1,0 +1,5 @@
+# A valid robots.txt; without one the host answers /robots.txt with index.html.
+# Nothing links to table links (/t/<token>), so nothing is blocked here. Blocking /t/ would
+# also mark the menu page "blocked from indexing" in Lighthouse.
+User-agent: *
+Allow: /

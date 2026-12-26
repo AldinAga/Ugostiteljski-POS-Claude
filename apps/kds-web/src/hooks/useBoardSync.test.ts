@@ -131,9 +131,20 @@ describe('useBoardSync', () => {
     const s = useKDSStore.getState();
     expect(s.orders.map((o) => o.orderId)).toEqual(['o1']);
     expect(s.lastUpdatedAt).toBe(syncedAt); // stale data keeps its real age
-    expect(s.error).toMatch(/Nije moguće učitati/);
+    expect(s.error).toBe('Nema veze sa serverom.');
     // Otherwise the header keeps saying "Povezano" over a board nobody can refresh.
     expect(s.isConnected).toBe(false);
+  });
+
+  it('says "Nema veze sa oblakom" for a gateway 503 and keeps the generic text for other errors', async () => {
+    const get = boardApi.get as ReturnType<typeof vi.fn>;
+    get.mockRejectedValue({ response: { status: 503, data: 'Service Unavailable' } });
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(useKDSStore.getState().error).toMatch(/^Nema veze sa oblakom/));
+    get.mockRejectedValue({ response: { status: 500, data: {} } });
+    const tick = useIntervalMock.mock.calls.at(-1)![0] as () => void;
+    await act(async () => tick());
+    expect(useKDSStore.getState().error).toMatch(/Nije moguće učitati/);
   });
 
   it('does not flag offline for a failed safety-net poll while the WS is delivering', async () => {

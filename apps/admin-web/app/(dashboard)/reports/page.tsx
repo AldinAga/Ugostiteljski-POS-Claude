@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useDailySalesReport,
@@ -32,6 +33,7 @@ import { PaymentsByMethodReport } from '@/components/reports/PaymentsByMethodRep
 import { formatIsoDate, formatMinorAmount, formatShare } from '@/lib/money';
 import { CogsMarginPanel } from '@/components/reports/CogsMarginReport';
 import { COGS_ENABLED } from '@/lib/cogsFlag';
+import { ReceiptDetailSection } from '@/components/reports/ReceiptDetail';
 import { PageHeader } from '@/components/PageHeader';
 import type { AnalyticsReportType, ReportTab } from '@/types';
 
@@ -98,7 +100,7 @@ function defaultDateRangeForTimezone(timezone: string | undefined) {
 const ALL_TABS: { key: ReportTab; label: string }[] = [
   { key: 'daily', label: 'Dnevna prodaja' },
   { key: 'by-item', label: 'Po artiklu' },
-  { key: 'by-employee', label: 'Po zaposleniku' },
+  { key: 'by-employee', label: 'Po radniku' },
   { key: 'by-method', label: 'Po načinu plaćanja' },
   { key: 'cash', label: 'Gotovinska rekonsilijacija' },
   { key: 'kds', label: 'KDS performanse' },
@@ -109,6 +111,17 @@ const ALL_TABS: { key: ReportTab; label: string }[] = [
 
 function formatMinorSigned(minor: number | undefined | null) {
   return `${(minor ?? 0) > 0 ? '+' : ''}${formatMinorAmount(minor)}`;
+}
+
+/** null means the figure is not known yet (e.g. an open cash session); never shown as 0,00. */
+function formatMinorOrUnknown(minor: number | null | undefined) {
+  return minor === null || minor === undefined ? (
+    <>
+      —<span className="sr-only"> nepoznato</span>
+    </>
+  ) : (
+    formatMinor(minor)
+  );
 }
 
 function formatMinutesAsHours(minutes: number | undefined | null) {
@@ -293,7 +306,7 @@ function ReportsView() {
             id="reports-location"
             value={effectiveLocationId}
             onChange={(e) => setLocationId(e.target.value)}
-            className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+            className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
           >
             {locations.length === 0 && <option value="">Nema lokacija</option>}
             {locations.map((location) => (
@@ -318,9 +331,9 @@ function ReportsView() {
         <button
           type="button"
           onClick={resetToAutomaticRange}
-          className="mt-5 min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600"
+          className="mt-5 min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600"
         >
-          Zadnjih 7 dana
+          Poslednjih 7 dana
         </button>
         {tab === 'cash' && (
           <div className="flex flex-col">
@@ -334,7 +347,7 @@ function ReportsView() {
               id="reports-employee"
               value={employeeId}
               onChange={(e) => setEmployeeId(e.target.value)}
-              className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
             >
               <option value="">Svi</option>
               {analyticsEmployees.map((emp) => (
@@ -358,7 +371,7 @@ function ReportsView() {
               id="reports-station"
               value={stationId}
               onChange={(e) => setStationId(e.target.value)}
-              className="min-h-10 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+              className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
             >
               <option value="">Sve</option>
               {analyticsStations.map((station) => (
@@ -379,9 +392,9 @@ function ReportsView() {
             role="tab"
             id={`reports-tab-${key}`}
             aria-selected={tab === key}
-            aria-controls={`reports-panel-${key}`}
+            aria-controls={tab === key ? `reports-panel-${key}` : undefined}
             onClick={() => setTab(key)}
-            className={`min-h-10 rounded-lg px-3 py-2 text-sm ${
+            className={`min-h-11 rounded-lg px-3 py-2 text-sm ${
               tab === key
                 ? 'bg-primary-500 text-on-primary press'
                 : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
@@ -419,7 +432,7 @@ function ReportsView() {
                 disabled={!hasLocation}
                 onClick={() => onExport('daily')}
                 aria-label="Izvezi CSV: Dnevna prodaja"
-                className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                className="min-h-11 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
               >
                 Izvezi CSV
               </button>
@@ -433,9 +446,11 @@ function ReportsView() {
               Učitavanje…
             </p>
           ) : dailyQuery.isError ? (
-            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati izveštaj.
-            </p>
+            <QueryErrorNotice error={dailyQuery.error}>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
+            </QueryErrorNotice>
           ) : dailyRows.length === 0 ? (
             <p className="py-6 text-center text-gray-600 dark:text-gray-400">
               Nema podataka za odabrani period.
@@ -502,7 +517,7 @@ function ReportsView() {
                 disabled={!hasLocation}
                 onClick={() => onExport('by-item')}
                 aria-label="Izvezi CSV: Prodaja po artiklu"
-                className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                className="min-h-11 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
               >
                 Izvezi CSV
               </button>
@@ -518,9 +533,11 @@ function ReportsView() {
               Učitavanje…
             </p>
           ) : itemQuery.isError ? (
-            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati izveštaj.
-            </p>
+            <QueryErrorNotice error={itemQuery.error}>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
+            </QueryErrorNotice>
           ) : itemRows.length === 0 ? (
             <p className="py-6 text-center text-gray-600 dark:text-gray-400">
               Nema podataka za odabrani period.
@@ -532,7 +549,7 @@ function ReportsView() {
                 <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                   <tr>
                     <th scope="col" className="px-4 py-3">
-                      Artikl
+                      Artikal
                     </th>
                     <th scope="col" className="px-4 py-3">
                       Prodano kom.
@@ -570,14 +587,14 @@ function ReportsView() {
           className="admin-card p-4"
         >
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-semibold text-gray-900 dark:text-white">Prodaja po zaposleniku</h2>
+            <h2 className="font-semibold text-gray-900 dark:text-white">Prodaja po radniku</h2>
             <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
               <button
                 type="button"
                 disabled={!hasLocation}
                 onClick={() => onExport('by-employee')}
-                aria-label="Izvezi CSV: Prodaja po zaposleniku"
-                className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                aria-label="Izvezi CSV: Prodaja po radniku"
+                className="min-h-11 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
               >
                 Izvezi CSV
               </button>
@@ -588,9 +605,11 @@ function ReportsView() {
               Učitavanje…
             </p>
           ) : employeeQuery.isError ? (
-            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati izveštaj.
-            </p>
+            <QueryErrorNotice error={employeeQuery.error}>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
+            </QueryErrorNotice>
           ) : employeeRows.length === 0 ? (
             <p className="py-6 text-center text-gray-600 dark:text-gray-400">
               Nema podataka za odabrani period.
@@ -598,11 +617,11 @@ function ReportsView() {
           ) : (
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-sm">
-                <caption className="sr-only">Prodaja po zaposleniku</caption>
+                <caption className="sr-only">Prodaja po radniku</caption>
                 <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                   <tr>
                     <th scope="col" className="px-4 py-3">
-                      Zaposlenik
+                      Radnik
                     </th>
                     <th scope="col" className="px-4 py-3">
                       Broj transakcija
@@ -649,15 +668,18 @@ function ReportsView() {
               Učitavanje…
             </p>
           ) : paymentsByMethodQuery.isError ? (
-            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati izveštaj.
-            </p>
+            <QueryErrorNotice error={paymentsByMethodQuery.error}>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
+            </QueryErrorNotice>
           ) : (
             <PaymentsByMethodReport
               rows={paymentsByMethodRows}
               currency={effectiveLocation?.currency ?? 'RSD'}
             />
           )}
+          <ReceiptDetailSection currency={effectiveLocation?.currency ?? 'RSD'} />
         </div>
       )}
 
@@ -679,7 +701,7 @@ function ReportsView() {
                   disabled={!hasLocation}
                   onClick={() => onExport('cash-sessions')}
                   aria-label="Izvezi CSV: Gotovinske sesije"
-                  className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                  className="min-h-11 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
                 </button>
@@ -690,9 +712,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : cashSessionsQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={cashSessionsQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : cashSessionRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema podataka za odabrani period.
@@ -749,9 +773,9 @@ function ReportsView() {
                           {row.closedAt ? formatDateTime(row.closedAt) : '—'}
                         </td>
                         <td className="px-4 py-3">{formatMinor(row.openingFloatMinor)}</td>
-                        <td className="px-4 py-3">{formatMinor(row.closingCountMinor)}</td>
-                        <td className="px-4 py-3">{formatMinor(row.expectedCashMinor)}</td>
-                        <td className="px-4 py-3">{formatMinor(row.varianceMinor)}</td>
+                        <td className="px-4 py-3">{formatMinorOrUnknown(row.closingCountMinor)}</td>
+                        <td className="px-4 py-3">{formatMinorOrUnknown(row.expectedCashMinor)}</td>
+                        <td className="px-4 py-3">{formatMinorOrUnknown(row.varianceMinor)}</td>
                         <td className="px-4 py-3">
                           {row.reconciliationStaleAt ? (
                             <span
@@ -783,7 +807,7 @@ function ReportsView() {
                   disabled={!hasLocation}
                   onClick={() => onExport('cash-trend')}
                   aria-label="Izvezi CSV: Dnevni trend varijanse"
-                  className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                  className="min-h-11 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
                 </button>
@@ -797,9 +821,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : cashTrendQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={cashTrendQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : cashTrendRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema podataka za odabrani period.
@@ -859,7 +885,7 @@ function ReportsView() {
                   disabled={!hasLocation}
                   onClick={() => onExport('kds-performance')}
                   aria-label="Izvezi CSV: KDS performanse"
-                  className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                  className="min-h-11 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
                 </button>
@@ -873,9 +899,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : kdsPerformanceQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={kdsPerformanceQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : kdsPerformanceRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema podataka za odabrani period.
@@ -943,7 +971,7 @@ function ReportsView() {
                   disabled={!hasLocation}
                   onClick={() => onExport('kds-sla-breach')}
                   aria-label="Izvezi CSV: SLA prekršaji"
-                  className="min-h-10 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                  className="min-h-11 rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
                 >
                   Izvezi CSV
                 </button>
@@ -958,9 +986,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : kdsSlaBreachQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={kdsSlaBreachQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : kdsSlaBreachRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema podataka za odabrani period.
@@ -1041,9 +1071,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : marginQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={marginQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : marginRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema podataka za odabrani period.
@@ -1055,7 +1087,7 @@ function ReportsView() {
                   <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                     <tr>
                       <th scope="col" className="px-4 py-3">
-                        Artikl
+                        Artikal
                       </th>
                       <th scope="col" className="px-4 py-3">
                         Prodano kom.
@@ -1095,7 +1127,16 @@ function ReportsView() {
                           )}
                         </td>
                         <td className="px-4 py-3">
-                          {row.marginMinor === null ? '—' : formatMinor(row.marginMinor)}
+                          {row.marginMinor === null ? (
+                            formatMinorOrUnknown(null)
+                          ) : row.marginMinor < 0 ? (
+                            <span className="font-semibold text-red-700 dark:text-red-400">
+                              {formatMinor(row.marginMinor)}
+                              <span className="sr-only"> (gubitak)</span>
+                            </span>
+                          ) : (
+                            formatMinor(row.marginMinor)
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -1116,9 +1157,11 @@ function ReportsView() {
                 Učitavanje…
               </p>
             ) : varianceQuery.isError ? (
-              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-                Nije moguće učitati izveštaj.
-              </p>
+              <QueryErrorNotice error={varianceQuery.error}>
+                <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                  Nije moguće učitati izveštaj.
+                </p>
+              </QueryErrorNotice>
             ) : varianceRows.length === 0 ? (
               <p className="py-6 text-center text-gray-600 dark:text-gray-400">
                 Nema prijema robe za odabrani period.
@@ -1130,7 +1173,7 @@ function ReportsView() {
                   <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                     <tr>
                       <th scope="col" className="px-4 py-3">
-                        Artikl
+                        Artikal
                       </th>
                       <th scope="col" className="px-4 py-3">
                         Broj prijema
@@ -1203,9 +1246,11 @@ function ReportsView() {
               Učitavanje…
             </p>
           ) : laborQuery.isError ? (
-            <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
-              Nije moguće učitati izveštaj.
-            </p>
+            <QueryErrorNotice error={laborQuery.error}>
+              <p role="alert" className="py-6 text-center text-red-600 dark:text-red-400">
+                Nije moguće učitati izveštaj.
+              </p>
+            </QueryErrorNotice>
           ) : laborRows.length === 0 ? (
             <p className="py-6 text-center text-gray-600 dark:text-gray-400">
               Nema zatvorenih smena u periodu.
@@ -1217,7 +1262,7 @@ function ReportsView() {
                 <thead className="border-b border-gray-200 text-gray-600 dark:border-gray-700 dark:text-gray-300">
                   <tr>
                     <th scope="col" className="px-4 py-3">
-                      Zaposlenik
+                      Radnik
                     </th>
                     <th scope="col" className="px-4 py-3">
                       Broj smena

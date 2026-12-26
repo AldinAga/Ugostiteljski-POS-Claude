@@ -127,8 +127,28 @@ export function findMalformedPayloadId(
       if (!m || !isUuid(m.modifierId)) return `payload.modifiers[${i}].modifierId`;
     }
   }
+
+  // Split by items: a list of {orderItemId, amountMinor} objects. Absent or null is the old
+  // whole-amount payment. A bad element is a 400 (the outbox dead-letters it) instead of a
+  // Postgres uuid/integer error deep in the capture, which would be a 500 and retried forever.
+  if (eventType === 'order.payment_recorded.offline' && body.allocations != null) {
+    const list = body.allocations;
+    if (!Array.isArray(list) || list.length > MAX_SYNC_ALLOCATIONS) return 'payload.allocations';
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i] as Record<string, unknown> | null;
+      if (!a || typeof a !== 'object' || !isUuid(a.orderItemId)) {
+        return `payload.allocations[${i}].orderItemId`;
+      }
+      if (!Number.isSafeInteger(a.amountMinor) || (a.amountMinor as number) < 1) {
+        return `payload.allocations[${i}].amountMinor`;
+      }
+    }
+  }
   return null;
 }
+
+/** Same cap as the HTTP DTO (CapturePaymentDto.allocations). */
+const MAX_SYNC_ALLOCATIONS = 200;
 
 @ValidatorConstraint({ name: 'syncPayloadIds', async: false })
 export class SyncPayloadIdsConstraint implements ValidatorConstraintInterface {
@@ -140,6 +160,9 @@ export class SyncPayloadIdsConstraint implements ValidatorConstraintInterface {
   defaultMessage(args: ValidationArguments): string {
     const dto = args.object as SyncEventDto;
     const path = findMalformedPayloadId(dto.eventType, dto.aggregateId, args.value);
+    if (path?.startsWith('payload.allocations')) {
+      return `${path} is malformed: allocations is a list of {orderItemId: UUID, amountMinor: integer >= 1}, at most ${MAX_SYNC_ALLOCATIONS} (SYNC_EVENT_INVALID_ALLOCATION)`;
+    }
     return `${path} must be a UUID (SYNC_EVENT_INVALID_ID)`;
   }
 }

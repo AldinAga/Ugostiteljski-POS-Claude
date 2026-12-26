@@ -52,7 +52,7 @@ export default function ReceivePurchaseOrderDialog({
 
   const message = localError ?? error;
   const field =
-    'min-h-10 rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100';
+    'min-h-11 rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
@@ -93,13 +93,15 @@ export default function ReceivePurchaseOrderDialog({
           </div>
         )}
 
-        <table className="min-w-full text-left text-sm">
+        <table className="min-w-full text-left text-sm" aria-label="Stavke narudžbenice">
           <thead>
             <tr className="border-b text-gray-500 dark:border-gray-700">
-              <th className="py-2">Stavka</th>
-              <th>Naručeno</th>
-              <th>Već primljeno</th>
-              <th>Primljeno sada</th>
+              <th scope="col" className="py-2">
+                Stavka
+              </th>
+              <th scope="col">Naručeno</th>
+              <th scope="col">Već primljeno</th>
+              <th scope="col">Primljeno sada</th>
             </tr>
           </thead>
           <tbody>
@@ -140,11 +142,11 @@ export default function ReceivePurchaseOrderDialog({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-10 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200"
+            className="min-h-11 rounded-lg border px-4 py-2 text-sm dark:border-gray-600 dark:text-gray-200"
           >
             Odustani
           </button>
-          <button type="submit" disabled={pending} className="btn-primary min-h-10">
+          <button type="submit" disabled={pending} className="btn-primary min-h-11">
             {pending ? 'Prijem u toku…' : 'Potvrdi prijem'}
           </button>
         </div>
