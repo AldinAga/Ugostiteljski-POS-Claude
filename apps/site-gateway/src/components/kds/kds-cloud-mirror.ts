@@ -607,10 +607,15 @@ export function findMirrorItem(
 } | null {
   const row = db
     .prepare(
-      `SELECT status, sent_at, ready_at, json_extract(item_json, '$.kitchenStation') AS station
-       FROM kds_cloud_mirror_items
-       WHERE tenant_id = ? AND location_id = ? AND item_id = ?
-       ORDER BY sent_at DESC LIMIT 1`
+      // Freshest COPY first (when it was taken), not the latest sent_at: two screens copy the same
+      // item at different times, and the older copy can carry the later sent_at.
+      `SELECT i.status, i.sent_at, i.ready_at, json_extract(i.item_json, '$.kitchenStation') AS station
+       FROM kds_cloud_mirror_items i
+       LEFT JOIN kds_cloud_mirror_state s
+         ON s.tenant_id = i.tenant_id AND s.location_id = i.location_id
+        AND s.station_key = i.station_key
+       WHERE i.tenant_id = ? AND i.location_id = ? AND i.item_id = ?
+       ORDER BY s.last_synced_at DESC, i.sent_at DESC LIMIT 1`
     )
     .get(scope.tenantId, scope.locationId, itemId) as
     | { status: MirrorItemStatus; sent_at: string; ready_at: string | null; station: string | null }
@@ -633,8 +638,12 @@ export function findMirrorOrder(
 ): Record<string, any> | null {
   const row = db
     .prepare(
-      `SELECT order_json FROM kds_cloud_mirror_orders
-       WHERE tenant_id = ? AND location_id = ? AND order_id = ? LIMIT 1`
+      `SELECT o.order_json FROM kds_cloud_mirror_orders o
+       LEFT JOIN kds_cloud_mirror_state s
+         ON s.tenant_id = o.tenant_id AND s.location_id = o.location_id
+        AND s.station_key = o.station_key
+       WHERE o.tenant_id = ? AND o.location_id = ? AND o.order_id = ?
+       ORDER BY s.last_synced_at DESC LIMIT 1`
     )
     .get(scope.tenantId, scope.locationId, orderId) as { order_json: string } | undefined;
   if (!row) return null;

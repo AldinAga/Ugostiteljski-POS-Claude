@@ -470,6 +470,24 @@ export class LocalKdsService {
     ];
   }
 
+  /**
+   * Every item the till has voided for this tenant and location. The cloud's board lists a dish as
+   * live until it has heard the void, and the held list only knows dishes inside its time windows
+   * or with a kitchen row, so the till's word needs this complete list to win.
+   * shortcut: unbounded (voided rows are few and stay for audit), upgrade to a business-date
+   * window if a location ever voids thousands of lines.
+   */
+  voidedItemIds(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): Set<string> {
+    const rows = this.db
+      .prepare(
+        `SELECT oi.id FROM local_order_items oi
+         JOIN local_orders o ON o.id = oi.local_order_id
+         WHERE o.tenant_id = ? AND o.location_id = ? AND oi.status = 'voided'`
+      )
+      .all(scope.tenantId, scope.locationId) as Array<{ id: string }>;
+    return new Set(rows.map((r) => r.id));
+  }
+
   /** Local changes the cloud has not acknowledged yet (the overlay the board has to show). */
   pendingSyncCount(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): number {
     this.reconcileDeadLettered(scope);
@@ -974,7 +992,12 @@ export class LocalKdsService {
         course: null,
         displayOrder: null,
         sentAt: r.sent_at,
-        elapsedSeconds: secondsBetween(r.sent_at, nowMs),
+        // A ready item counts from when it became ready, as the cloud board does (T-042): otherwise
+        // one order shows the cloud's 00:50 beside the local 03:44 after an outage.
+        elapsedSeconds: secondsBetween(
+          r.status === 'ready' && r.ready_at ? r.ready_at : r.sent_at,
+          nowMs
+        ),
         slaState: 'ok',
         modifiers: parseModifiers(r.modifiers_json),
         pendingSync: r.pending_sync === 1,

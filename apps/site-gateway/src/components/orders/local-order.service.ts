@@ -900,6 +900,18 @@ export class LocalOrderService {
           itemId
         );
         if (copy) {
+          // The copy can still say "sent" for a dish this kitchen finished offline (the tap lives
+          // only in kds_bump_log, never in the copy), and a cancelled row with no ready time would
+          // be held on the board for 12 h. The log says when it really became ready. Only a tap the
+          // cloud has not taken yet counts: one it has taken is in the cloud's own copy, and may have
+          // been undone there since (a recall is made at the cloud and never logged here).
+          const bumpedReady = this.db
+            .prepare(
+              `SELECT MAX(occurred_at) AS at FROM kds_bump_log
+               WHERE tenant_id = ? AND location_id = ? AND item_id = ? AND to_status = 'ready'
+                 AND (sync_result IS NULL OR sync_result LIKE 'held:%')`
+            )
+            .get(order.tenant_id, order.location_id, itemId) as { at: string | null };
           this.db
             .prepare(
               `INSERT OR IGNORE INTO local_kds_items
@@ -915,7 +927,7 @@ export class LocalOrderService {
               orderId,
               copy.station ?? current.kitchen_station ?? null,
               copy.sentAt,
-              copy.status === 'ready' ? (copy.readyAt ?? copy.sentAt) : null,
+              copy.status === 'ready' ? (copy.readyAt ?? copy.sentAt) : bumpedReady.at,
               nowIso,
               nowIso
             );
