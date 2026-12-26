@@ -1,0 +1,81 @@
+import { KdsGateway } from './kds.gateway';
+import { KdsEventsService } from './kds-events.service';
+import { GuestRequestsEventsService } from '../guest-requests/guest-requests-events.service';
+
+/**
+ * /ws/kds does not go through JwtAuthGuard, so a staff access token has to be checked here against
+ * the employee's last PIN, role or active-flag change; otherwise a token stolen before a reset
+ * would still open the kitchen stream.
+ */
+function fakeSocket() {
+  return { readyState: 1, send: jest.fn(), close: jest.fn(), on: jest.fn() } as any;
+}
+
+describe('KdsGateway refuses a token issued before the last credential change', () => {
+  const build = (payload: any, stale: boolean) => {
+    const sessions = { isStale: jest.fn(async () => stale) };
+    const gateway = new KdsGateway(
+      {
+        verifyAccessToken: jest.fn(() => payload),
+        verifyWsTicket: jest.fn(async () => null),
+      } as any,
+      {} as any,
+      new KdsEventsService(),
+      { identifyRequest: () => null, enforcementEnabled: false } as any,
+      new GuestRequestsEventsService(),
+      { canAccess: jest.fn(async () => true) } as any,
+      { getForTenant: jest.fn(async () => ({ state: 'VALID', modules: new Set() })) } as any,
+      undefined,
+      sessions as any
+    );
+    gateway.onModuleInit();
+    return { gateway, sessions };
+  };
+  const staff = { employeeId: 'e1', tenantId: 't1', tokenType: 'access', jti: 'j', iat: 100 };
+
+  async function authFrame(gateway: KdsGateway) {
+    const socket = fakeSocket();
+    (gateway as any).pending.set(
+      socket,
+      setTimeout(() => undefined, 60_000)
+    );
+    await (gateway as any).onMessage(
+      socket,
+      JSON.stringify({ type: 'auth', payload: { token: 'x' } })
+    );
+    return socket;
+  }
+
+  it('auth frame: a stale staff token closes the socket with 1008 and registers nothing', async () => {
+    const { gateway, sessions } = build(staff, true);
+    const socket = await authFrame(gateway);
+    expect(sessions.isStale).toHaveBeenCalledWith('t1', 'e1', 100);
+    expect(socket.close).toHaveBeenCalledWith(1008, 'unauthorized');
+    expect((gateway as any).clients.has(socket)).toBe(false);
+  });
+
+  it('auth frame: a fresh staff token is accepted', async () => {
+    const { gateway } = build(staff, false);
+    const socket = await authFrame(gateway);
+    expect(socket.close).not.toHaveBeenCalled();
+    expect((gateway as any).clients.has(socket)).toBe(true);
+  });
+
+  it('auth frame: a QR-guest token is not asked about (it carries no staff credentials)', async () => {
+    const { gateway, sessions } = build({ ...staff, guestTableId: 'table-1' }, true);
+    const socket = await authFrame(gateway);
+    expect(sessions.isStale).not.toHaveBeenCalled();
+    expect(socket.close).not.toHaveBeenCalled();
+  });
+
+  it('query mode: a stale staff token is refused at the handshake', async () => {
+    const { gateway } = build(staff, true);
+    const socket = fakeSocket();
+    await gateway.handleConnection(socket, {
+      url: '/ws/kds?token=x',
+      headers: { host: 'localhost' },
+    } as any);
+    expect(socket.close).toHaveBeenCalledWith(1008, 'unauthorized');
+    expect((gateway as any).clients.has(socket)).toBe(false);
+  });
+});

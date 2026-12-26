@@ -4,6 +4,7 @@ import type { IncomingMessage } from 'http';
 import type { WebSocket } from 'ws';
 import { AuthTokenService } from '../auth/auth-token.service';
 import { RbacService } from '../auth/rbac.service';
+import { SessionFreshnessService } from '../auth/session-freshness.service';
 import { KdsService } from './kds.service';
 import { LicenceStateService } from '../licence/licence-state.service';
 import { KdsEventsService, KdsOrderReadyEvent } from './kds-events.service';
@@ -184,8 +185,17 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     private readonly licenceState: LicenceStateService,
     // Only a kitchen-screen socket needs it (to see a revocation); absent, such a socket is
     // refused every permission rather than trusted blindly.
-    @Optional() @Inject('DRIZZLE_DB') private readonly db?: any
+    @Optional() @Inject('DRIZZLE_DB') private readonly db?: any,
+    // The WS path does not pass through JwtAuthGuard either, so a staff access token is checked
+    // here against the employee's last PIN, role or active-flag change.
+    @Optional() private readonly sessions?: SessionFreshnessService
   ) {}
+
+  /** True for a staff access token issued before the employee's last credential change. */
+  private async isStaleStaffToken(decoded: AccessTokenPayload | null): Promise<boolean> {
+    if (!decoded || decoded.guestTableId || !this.sessions) return false;
+    return this.sessions.isStale(decoded.tenantId, decoded.employeeId, decoded.iat);
+  }
 
   /**
    * What a socket of this tenant may be shown: the REST board is behind LicenceGuard, the
@@ -327,9 +337,13 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     if (token) {
       // Legacy `query` mode — unchanged: a token on the URL is verified at
       // handshake time and a bad one is rejected right here, before any frame.
-      const decoded =
-        this.authTokenService.verifyAccessToken(token) ??
-        (await this.authTokenService.verifyWsTicket(token));
+      const access = this.authTokenService.verifyAccessToken(token);
+      if (await this.isStaleStaffToken(access)) {
+        this.logger.warn('KDS WS handshake rejected: token predates the last credential change');
+        client.close(1008, 'unauthorized');
+        return;
+      }
+      const decoded = access ?? (await this.authTokenService.verifyWsTicket(token));
       if (!decoded) {
         this.logger.warn('KDS WS handshake rejected: invalid token');
         client.close(1008, 'unauthorized');
@@ -420,6 +434,12 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
         typeof payload.token === 'string'
           ? this.authTokenService.verifyAccessToken(payload.token)
           : null;
+      if (await this.isStaleStaffToken(access)) {
+        this.logger.warn('KDS WS closed: token predates the last credential change');
+        this.clearPending(client);
+        client.close(1008, 'unauthorized');
+        return;
+      }
       const decoded =
         access ??
         (typeof payload.token === 'string'
