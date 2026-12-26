@@ -17,18 +17,34 @@ const EXPECTED_PREFIXES = [
   '/areas',
   '/tables',
   '/roster',
-  '/orders', // orders, items, kitchen, cancel, close (force-close is refused below)
-  '/kds', // stations, bump, recall
-  '/guest-requests',
 ];
 const EXPECTED_EXACT = [
   'POST /payments/discounts',
   'PATCH /modules/:moduleKey',
   'PUT /employees/:id',
   'DELETE /employees/:id',
+  // Orders: exact routes, never a prefix, so a new /orders route stays closed until listed.
+  'POST /orders',
+  'POST /orders/:id/items',
+  'POST /orders/:id/send-to-kitchen',
+  'PATCH /orders/:id/status',
+  'POST /orders/:id/close',
+  'POST /kds/stations',
+  'PATCH /kds/stations/:id',
+  'PATCH /kds/items/:itemId/bump',
+  'PATCH /kds/items/:itemId/recall',
+  'POST /guest-requests/:id/acknowledge',
+  'POST /guest-requests/:id/close',
 ];
 /** Under an allowed prefix but still refused: fiscal or credential-like. */
-const EXPECTED_REJECTED = ['POST /catalog/tax-profiles', 'POST /orders/:id/force-close'];
+const EXPECTED_REJECTED = [
+  'POST /catalog/tax-profiles',
+  'POST /orders/:id/force-close', // skips payment checks
+  'POST /orders/:id/cancel', // does not check paidMinor
+  'PATCH /orders/:id/items/:itemId/void', // can close a bill without payment
+  'PATCH /orders/:id/items/:itemId/quantity', // same
+  'PATCH /orders/:id/tip', // overwrites the tip
+];
 
 const walk = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

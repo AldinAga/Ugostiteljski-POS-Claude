@@ -227,6 +227,7 @@ export class OrderController {
   // AUTHENTICATED employee and enforced by OrderService.voidItem inside the write. Same rule as
   // the Site Gateway's item-void route and the sync re-check.
   @Patch(':id/items/:itemId/void')
+  @RejectApiKey() // voiding a sent line can close the bill without payment; a person only
   @RequirePermission('orders.add_item')
   @ApiOperation({ summary: 'Poništi stavku narudžbe' })
   @ApiResponse({ status: 200, description: 'Stavka je poništena' })
@@ -253,6 +254,7 @@ export class OrderController {
   }
 
   @Patch(':id/items/:itemId/quantity')
+  @RejectApiKey() // changing a sent line can close the bill without payment; a person only
   @RequirePermission('orders.add_item')
   @ApiOperation({
     summary: 'Izmeni količinu stavke (i pošalji KDS delta event ako je već poslata)',
@@ -283,6 +285,7 @@ export class OrderController {
   }
 
   @Post(':id/cancel')
+  @RejectApiKey() // does not check what was already paid; a person only
   @RequirePermission('orders.cancel_order')
   @ApiOperation({ summary: 'Otkaži narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je otkazana' })
@@ -332,6 +335,7 @@ export class OrderController {
   }
 
   @Patch(':id/tip')
+  @RejectApiKey() // overwrites the tip, which is money; a person only
   @RequirePermission('orders.add_item')
   @ApiOperation({ summary: 'Ažuriraj napojnicu' })
   @ApiResponse({ status: 200, description: 'Napojnica je ažurirana' })
