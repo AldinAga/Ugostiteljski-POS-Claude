@@ -340,6 +340,81 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(host.textContent).toContain('Primljeno mora pokriti ceo iznos odabranih stavki.');
     });
 
+    const payPickedLineByCard = async (index: number) => {
+      await renderPage();
+      await click(button('Po stavkama'));
+      await pickLine(index);
+      await click(button('Dalje'));
+    };
+    const balanceReads = () =>
+      gateway.get.mock.calls.filter((c) => c[0] === `/orders/${ORDER_ID}/item-balances`).length;
+
+    it('never shows the old balances while they are re-read after a payment', async () => {
+      features.splitByItems = true;
+      twoLines();
+      await payPickedLineByCard(1);
+      itemBalances = () => new Promise(() => {}); // the re-read is still on its way
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+
+      expect(host.querySelector('.split-items__pick')).toBeNull();
+      expect(host.textContent).toContain('Učitavanje stavki');
+    });
+
+    it('re-reads the balances after a payment and shows the paid line as paid', async () => {
+      features.splitByItems = true;
+      twoLines();
+      itemBalances = () => {
+        const paid = ledger.summary().paidMinor >= 4000;
+        return [
+          { orderItemId: 'i1', lineTotalMinor: 6000, allocatedMinor: 0, remainingMinor: 6000 },
+          {
+            orderItemId: 'i2',
+            lineTotalMinor: 4000,
+            allocatedMinor: paid ? 4000 : 0,
+            remainingMinor: paid ? 0 : 4000,
+          },
+        ];
+      };
+      await payPickedLineByCard(1);
+      expect(balanceReads()).toBe(1);
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+
+      expect(balanceReads()).toBe(2);
+      expect(host.querySelectorAll('.split-items__line--paid')).toHaveLength(1);
+    });
+
+    it('drops the old balances when the re-read fails, so no line can be charged twice', async () => {
+      features.splitByItems = true;
+      twoLines();
+      await payPickedLineByCard(1);
+      itemBalances = () => {
+        throw new Error('gateway down');
+      };
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+
+      expect(host.querySelector('.split-items__pick')).toBeNull();
+      expect(host.textContent).toContain('Podela po stavkama trenutno nije dostupna');
+    });
+
+    it('drops the pick and re-reads the balances when the payment is refused', async () => {
+      features.splitByItems = true;
+      twoLines();
+      await payPickedLineByCard(0);
+      gateway.post.mockImplementationOnce(async () => {
+        throw conflict({ error: 'Račun je plaćen', code: 'ORDER_CLOSED' });
+      });
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+
+      // Back at the line list, nothing picked, balances read a second time.
+      expect(host.querySelector('.split-items')).not.toBeNull();
+      expect(host.textContent).not.toContain('Odabrane stavke');
+      expect(balanceReads()).toBe(2);
+    });
+
     it('says so when the balances cannot be read and still lets the whole bill be paid', async () => {
       features.splitByItems = true;
       itemBalances = () => {

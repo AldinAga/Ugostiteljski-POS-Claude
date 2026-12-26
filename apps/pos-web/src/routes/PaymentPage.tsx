@@ -104,11 +104,18 @@ export function PaymentPage() {
   const [byItems, setByItems] = useState(false);
   const [balances, setBalances] = useState<ItemBalance[] | null>(null);
   const [balancesError, setBalancesError] = useState<string | null>(null);
-  const [claim, setClaim] = useState<{ allocations: Allocation[]; totalMinor: number } | null>(
-    null
-  );
+  const [pickedClaim, setClaim] = useState<{
+    allocations: Allocation[];
+    totalMinor: number;
+    /** The ledger's paid sum when the lines were picked; any later payment makes the pick stale. */
+    atPaidMinor: number | undefined;
+  } | null>(null);
+  const [balancesNonce, setBalancesNonce] = useState(0);
   const [splitNotice, setSplitNotice] = useState<string | null>(null);
   const paidMinor = ledger.summary?.paidMinor;
+  // A pick is only valid against the balances it was made on: once the paid sum moves (this till
+  // or another one booked something) the lines are picked again from the re-read balances.
+  const claim = pickedClaim && pickedClaim.atPaidMinor === paidMinor ? pickedClaim : null;
   const splitActive = config.features.splitByItems && byItems;
 
   useEffect(() => {
@@ -134,21 +141,25 @@ export function PaymentPage() {
   useEffect(() => {
     if (!splitActive || !orderId) return;
     let cancelled = false;
+    // Never show the old balances while the new ones are on their way, or after a failed read:
+    // a line another guest just paid would still look open and be charged a second time.
+    setBalances(null);
+    setBalancesError(null);
     gatewayClient
       .get<ItemBalance[]>(`/orders/${orderId}/item-balances`)
       .then((next) => {
         if (cancelled) return;
         setBalances(next);
-        setBalancesError(null);
       })
       .catch(() => {
         if (cancelled) return;
+        setBalances(null);
         setBalancesError('Podela po stavkama trenutno nije dostupna. Naplatite ceo račun.');
       });
     return () => {
       cancelled = true;
     };
-  }, [splitActive, orderId, paidMinor]);
+  }, [splitActive, orderId, paidMinor, balancesNonce]);
 
   // Fetch the location's fiscal compliance mode up front so a payment-time fiscal failure can
   // be judged correctly. The fetch never blocks the payment flow; when it cannot produce an
@@ -427,6 +438,12 @@ export function PaymentPage() {
       );
     } catch {
       setIsSubmitting(false);
+      // A refused or lost payment says nothing about which lines are still open: drop the pick
+      // and re-read the balances, so the cashier picks again from what the gateway really holds.
+      if (allocations) {
+        setClaim(null);
+        setBalancesNonce((n) => n + 1);
+      }
       return false; // the hook already put the Serbian reason in the error banner
     }
     setIsSubmitting(false);
@@ -712,7 +729,7 @@ export function PaymentPage() {
                 confirmLabel="Dalje"
                 onConfirm={(allocations, totalMinor) => {
                   setSplitNotice(null);
-                  setClaim({ allocations, totalMinor });
+                  setClaim({ allocations, totalMinor, atPaidMinor: paidMinor });
                 }}
               />
             ) : balancesError ? (
