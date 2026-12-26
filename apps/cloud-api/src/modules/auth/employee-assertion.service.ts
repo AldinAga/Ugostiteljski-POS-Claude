@@ -107,7 +107,7 @@ export interface ApprovalClaim {
 }
 
 export type AssertionVerification =
-  { ok: true; permissions: ReadonlySet<string> } | { ok: false; reason: string };
+  { ok: true; permissions: ReadonlySet<string>; issuedAt: Date } | { ok: false; reason: string };
 
 @Injectable()
 export class EmployeeAssertionService {
@@ -137,8 +137,10 @@ export class EmployeeAssertionService {
       throw new ForbiddenException('Zaposleni ili firma nisu aktivni.');
     }
 
-    const effective = new Set(await this.rbac.getEffectivePermissions(tenantId, employeeId));
+    // Taken BEFORE the permissions are read: a role change landing in between is then stamped after
+    // issuedAt, so the sync check refuses this assertion instead of trusting stale permissions.
     const issuedAt = new Date();
+    const effective = new Set(await this.rbac.getEffectivePermissions(tenantId, employeeId));
     const payload: AssertionPayload = {
       typ: 'pos.employee_assertion',
       v: 1,
@@ -317,7 +319,7 @@ export class EmployeeAssertionService {
       return { ok: false, reason: 'OUTSIDE_VALIDITY_WINDOW' };
     }
     if (!Array.isArray(payload.permissions)) return { ok: false, reason: 'MALFORMED' };
-    return { ok: true, permissions: new Set(payload.permissions) };
+    return { ok: true, permissions: new Set(payload.permissions), issuedAt: new Date(issued) };
   }
 
   private signingKey(): { privateKey: string; keyId: string } {

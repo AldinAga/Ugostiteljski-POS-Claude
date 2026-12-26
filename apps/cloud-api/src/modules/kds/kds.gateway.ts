@@ -4,6 +4,7 @@ import type { IncomingMessage } from 'http';
 import type { WebSocket } from 'ws';
 import { AuthTokenService } from '../auth/auth-token.service';
 import { RbacService } from '../auth/rbac.service';
+import { SessionFreshnessService } from '../auth/session-freshness.service';
 import { KdsService } from './kds.service';
 import { LicenceStateService } from '../licence/licence-state.service';
 import { KdsEventsService, KdsOrderReadyEvent } from './kds-events.service';
@@ -70,7 +71,9 @@ function cacheKey(state: ClientState, permission: string): string {
   const principal = principalOf(state);
   const who =
     principal.kind === 'employee' ? principal.employeeId : `terminal:${principal.terminalId}`;
-  return `${state.tenantId}:${who}:${permission}`;
+  // The session's issue time is part of the key: a socket whose session was ended must not write
+  // its refusal over the answer of a fresh socket of the same employee, nor read its answer.
+  return `${state.tenantId}:${who}:${state.tokenIat ?? ''}:${permission}`;
 }
 
 function resolveAuthTimeoutMs(): number {
@@ -82,6 +85,12 @@ interface ClientState {
   tenantId: string;
   /** Set for an employee socket; absent for a kitchen screen (see SocketPrincipal). */
   employeeId?: string;
+  /**
+   * Issue time (seconds) of the access token or ws-ticket this socket authenticated with. Kept so
+   * a re-check can tell the socket's session ended with a later PIN, role or deactivation change.
+   * Absent for a kitchen screen (no employee) and for a token without an iat.
+   */
+  tokenIat?: number;
   /** Set only for a kitchen screen authenticated through its gateway. */
   principal?: Extract<SocketPrincipal, { kind: 'kdsTerminal' }>;
   locationId?: string;
@@ -184,8 +193,17 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     private readonly licenceState: LicenceStateService,
     // Only a kitchen-screen socket needs it (to see a revocation); absent, such a socket is
     // refused every permission rather than trusted blindly.
-    @Optional() @Inject('DRIZZLE_DB') private readonly db?: any
+    @Optional() @Inject('DRIZZLE_DB') private readonly db?: any,
+    // The WS path does not pass through JwtAuthGuard either, so a staff access token is checked
+    // here against the employee's last PIN, role or active-flag change.
+    @Optional() private readonly sessions?: SessionFreshnessService
   ) {}
+
+  /** True for a staff access token issued before the employee's last credential change. */
+  private async isStaleStaffToken(decoded: AccessTokenPayload | null): Promise<boolean> {
+    if (!decoded || decoded.guestTableId || !this.sessions) return false;
+    return this.sessions.isStale(decoded.tenantId, decoded.employeeId, decoded.iat);
+  }
 
   /**
    * What a socket of this tenant may be shown: the REST board is behind LicenceGuard, the
@@ -233,9 +251,24 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       allowed =
         KDS_TERMINAL_PERMISSIONS.includes(permission) &&
         (await this.kdsTerminalStillActive(state, principal, client));
+    } else if (
+      state.tokenIat !== undefined &&
+      !state.isGuest &&
+      this.sessions &&
+      (await this.sessions.isStale(state.tenantId, principal.employeeId, state.tokenIat))
+    ) {
+      // The PIN, role or active flag changed after this socket signed in: end it, not just mute it.
+      this.logger.warn('KDS WS closed: session predates the last credential change');
+      if (client) {
+        this.clients.delete(client);
+        client.close(1008, 'unauthorized');
+      }
+      allowed = false;
     } else {
       allowed = await this.rbacService.canAccess(state.tenantId, principal.employeeId, permission);
     }
+    // Keys now carry the session issue time, so they multiply with every reconnect: bound the map.
+    if (this.permissionCache.size >= 10_000) this.permissionCache.clear();
     this.permissionCache.set(cacheKey(state, permission), { allowed, at: Date.now() });
     return allowed;
   }
@@ -327,9 +360,13 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     if (token) {
       // Legacy `query` mode — unchanged: a token on the URL is verified at
       // handshake time and a bad one is rejected right here, before any frame.
-      const decoded =
-        this.authTokenService.verifyAccessToken(token) ??
-        (await this.authTokenService.verifyWsTicket(token));
+      const access = this.authTokenService.verifyAccessToken(token);
+      if (await this.isStaleStaffToken(access)) {
+        this.logger.warn('KDS WS handshake rejected: token predates the last credential change');
+        client.close(1008, 'unauthorized');
+        return;
+      }
+      const decoded = access ?? (await this.authTokenService.verifyWsTicket(token));
       if (!decoded) {
         this.logger.warn('KDS WS handshake rejected: invalid token');
         client.close(1008, 'unauthorized');
@@ -420,6 +457,12 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
         typeof payload.token === 'string'
           ? this.authTokenService.verifyAccessToken(payload.token)
           : null;
+      if (await this.isStaleStaffToken(access)) {
+        this.logger.warn('KDS WS closed: token predates the last credential change');
+        this.clearPending(client);
+        client.close(1008, 'unauthorized');
+        return;
+      }
       const decoded =
         access ??
         (typeof payload.token === 'string'
@@ -525,6 +568,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     return {
       tenantId: decoded.tenantId,
       employeeId: decoded.employeeId,
+      ...('iat' in decoded && typeof decoded.iat === 'number' ? { tokenIat: decoded.iat } : {}),
       isGuest: 'guestTableId' in decoded && typeof decoded.guestTableId === 'string',
     };
   }

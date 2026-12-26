@@ -495,8 +495,10 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     });
   });
 
-  it('refuses a till (pos) on its own valid credential with 403 and applies NO business effect', async () => {
-    const till = await pairDevice(TENANT_A, LOCATION_A, 'pos');
+  // A till or kitchen screen no longer gets a typed pairing code (it pairs through its gateway), so
+  // the non-gateway device that still holds a cloud credential here is a print agent.
+  it('refuses a non-gateway device (print_agent) on its own valid credential with 403 and applies NO business effect', async () => {
+    const till = await pairDevice(TENANT_A, LOCATION_A, 'print_agent');
     const res = await httpCall(app, 'POST', SYNC, orderEvent('evt-till'), {
       'x-device-id': till.id,
       'x-device-credential': till.credential,

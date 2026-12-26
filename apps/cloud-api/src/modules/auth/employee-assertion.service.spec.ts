@@ -103,6 +103,7 @@ describe('EmployeeAssertionService', () => {
       expect(result).toEqual({
         ok: true,
         permissions: new Set(['payments.void', 'settings.manage']),
+        issuedAt: expect.any(Date),
       });
     });
 
