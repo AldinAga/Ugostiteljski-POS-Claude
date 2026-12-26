@@ -103,6 +103,36 @@ describe('readInputs', () => {
     );
   });
 
+  it.each([
+    ['issued_at with 9 decimals', (k) => (k.issued_at = '2026-12-01T00:00:00.123456789Z')],
+    ['issued_at with 4 decimals', (k) => (k.issued_at = '2026-12-01T00:00:00.1234Z')],
+    ['issued_at on a day that does not exist', (k) => (k.issued_at = '2026-02-30T00:00:00Z')],
+    ['active_from with 4 decimals', (k) => (k.keys[0].active_from = '2026-12-01T00:00:00.0001Z')],
+    [
+      'active_from on a day that does not exist',
+      (k) => (k.keys[0].active_from = '2026-11-31T00:00:00Z'),
+    ],
+    [
+      'active_until with 9 decimals',
+      (k) => (k.keys[0].active_until = '2027-12-01T00:00:00.000000001Z'),
+    ],
+  ])('refuses a pin the gateway would refuse: %s', (_name, mutate) => {
+    const set = JSON.parse(VALID_KEYSET);
+    mutate(set);
+    expect(() =>
+      readInputs({ ...required, UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: JSON.stringify(set) })
+    ).toThrow(/ROOT_KEYSET/);
+  });
+
+  it('takes a pin with 0 or 3 decimals on its times', () => {
+    const set = JSON.parse(VALID_KEYSET);
+    set.issued_at = '2026-12-01T00:00:00.123Z';
+    set.keys[0].active_from = '2026-12-01T00:00:00.000Z';
+    expect(() =>
+      readInputs({ ...required, UGPOS_CENTRAL_ADMIN_ROOT_KEYSET: JSON.stringify(set) })
+    ).not.toThrow();
+  });
+
   it('names every missing optional value in the summary', () => {
     const inputs = readInputs(required);
     expect(inputs.missing.join('\n')).toMatch(/zaključan/);

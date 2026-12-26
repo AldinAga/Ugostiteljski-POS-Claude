@@ -992,7 +992,12 @@ export class LocalKdsService {
         course: null,
         displayOrder: null,
         sentAt: r.sent_at,
-        elapsedSeconds: secondsBetween(r.sent_at, nowMs),
+        // A ready item counts from when it became ready, as the cloud board does (T-042): otherwise
+        // one order shows the cloud's 00:50 beside the local 03:44 after an outage.
+        elapsedSeconds: secondsBetween(
+          r.status === 'ready' && r.ready_at ? r.ready_at : r.sent_at,
+          nowMs
+        ),
         slaState: 'ok',
         modifiers: parseModifiers(r.modifiers_json),
         pendingSync: r.pending_sync === 1,
