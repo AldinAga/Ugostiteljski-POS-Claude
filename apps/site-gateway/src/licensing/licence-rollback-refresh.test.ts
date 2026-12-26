@@ -9,14 +9,14 @@ import { HardLockManager } from '../components/hard-lock.js';
 import type { Config } from '../config/index.js';
 import { LicenceStore } from './licence-store.js';
 import { LicenceClient } from './licence-client.js';
-import { LicenceManager } from './licence-manager.js';
+import { DEFAULT_LICENCE_INTERVAL_MS, LicenceManager } from './licence-manager.js';
 import { TrustedClock } from './trusted-clock.js';
 
 /**
  * After a clock rollback the Centralni admin re-signs a licence only on a GET /v1/license (the
  * heartbeat never announces a new revision), so while the rollback lock is on the gateway must
- * GET on every heartbeat cycle instead of waiting for the hourly interval. Everything outside
- * the lock keeps the hourly cadence.
+ * GET on every heartbeat cycle instead of waiting for the normal interval. Everything outside
+ * the lock keeps the normal cadence (DEFAULT_LICENCE_INTERVAL_MS, 10 minutes).
  */
 
 const MIN = 60 * 1000;
@@ -33,6 +33,8 @@ let gwMs: number;
 let attempts: string[];
 /** When on, a GET /v1/license makes the parent sign a NEW revision at the true time first. */
 let resignOnGet: boolean;
+/** How long a GET /v1/license takes: the clock moves on while the gateway waits for the answer. */
+let getTakesMs: number;
 
 const gwNow = () => new Date(gwMs);
 const licenceGets = () => attempts.filter((a) => a === 'GET /v1/license').length;
@@ -46,6 +48,7 @@ beforeEach(() => {
   gwMs = realMs;
   attempts = [];
   resignOnGet = false;
+  getTakesMs = 0;
   double = new ParentDouble(new Date(realMs));
   // The parent checks request timestamps against the gateway clock, so a set-back clock is not
   // refused as skew; its serverTime and a re-signed issued_at are the true time (see below).
@@ -70,7 +73,12 @@ const fetchImpl = (async (input: any, init?: any) => {
       double.now = keep;
     }
   }
-  return double.fetch(input, init);
+  const answer = await double.fetch(input, init);
+  if (method === 'GET' && url.pathname === '/v1/license') {
+    realMs += getTakesMs;
+    gwMs += getTakesMs;
+  }
+  return answer;
 }) as typeof fetch;
 
 function gateway(opts: { client?: boolean } = {}) {
@@ -152,7 +160,7 @@ describe('rollback lock: the licence is pulled on every heartbeat cycle', () => 
     expect(g.licence.evaluate().reason).toBe('clock_rollback');
   });
 
-  it('a 304 each time keeps the lock, records no error and resumes the hourly cadence once the clock is right', async () => {
+  it('a 304 each time keeps the lock, records no error and resumes the normal cadence once the clock is right', async () => {
     const g = await activated();
     for (let i = 1; i <= 3; i++) {
       tick(5, 30);
@@ -167,29 +175,50 @@ describe('rollback lock: the licence is pulled on every heartbeat cycle', () => 
       lastRefreshError: null,
     });
 
-    // Clock fixed: the 304 refreshed the interval bookkeeping, so the next GET is an hour away.
+    // Clock fixed: it jumps 35 min forward on the gateway's own clock (30 back-set + 5), more than one
+    // interval since the last 304, so the first corrected heartbeat asks once and the lock lifts.
     const before = licenceGets();
     tick(5, 0);
     await g.licence.heartbeat();
+    expect(licenceGets()).toBe(before + 1);
+    expect(g.licence.evaluate().state).toBe('VALID');
+    // From there the normal cadence: 5 min after that GET nothing, one interval after it another.
     tick(5, 0);
     await g.licence.heartbeat();
-    expect(licenceGets()).toBe(before);
-    expect(g.licence.evaluate().state).toBe('VALID');
-    tick(50, 0);
-    await g.licence.heartbeat();
     expect(licenceGets()).toBe(before + 1);
+    tick(DEFAULT_LICENCE_INTERVAL_MS / 60_000 - 5, 0);
+    await g.licence.heartbeat();
+    expect(licenceGets()).toBe(before + 2);
   });
 });
 
-describe('outside the rollback lock the licence keeps its hourly cadence', () => {
-  it('GETs only when an hour has passed', async () => {
+describe('outside the rollback lock the licence keeps its normal cadence', () => {
+  it('GETs only when one interval has passed', async () => {
     const g = await activated();
     for (let i = 1; i <= 24; i++) {
       tick(5, 0);
       await g.licence.heartbeat();
     }
-    // 24 heartbeats over two hours: at +60 and +120 minutes only.
+    // 24 heartbeats over two hours: one GET per interval (every second heartbeat), not one per heartbeat.
     expect(heartbeats()).toBe(24);
+    expect(DEFAULT_LICENCE_INTERVAL_MS).toBe(10 * 60 * 1000); // the promise: a change reaches a till within 10 min
+    expect(licenceGets()).toBe(12);
+  });
+});
+
+describe('a licence GET that takes time does not push the next one to every third heartbeat', () => {
+  it('with a 200 ms GET the licence is still asked on every second 5-minute heartbeat', async () => {
+    const g = await activated();
+    getTakesMs = 200;
+    // Heartbeats start 5 minutes apart on the timer; a GET's 200 ms is spent inside its heartbeat.
+    tick(5);
+    await g.licence.heartbeat(); // 5 min after activation: not yet
+    tick(5);
+    await g.licence.heartbeat(); // 10 min: the first GET
+    tick(5 - getTakesMs / MIN);
+    await g.licence.heartbeat(); // 5 min later: no
+    tick(5 - getTakesMs / MIN);
+    await g.licence.heartbeat(); // 9 min 59.6 s after the last GET ended: still due
     expect(licenceGets()).toBe(2);
   });
 });

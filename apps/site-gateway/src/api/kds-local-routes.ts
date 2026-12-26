@@ -165,6 +165,12 @@ function overlayPendingBumps(
   // hold time, has no held copy but is still live on the cloud's board until the cloud hears it.
   const isTillCancelled = (item: CloudBoardItem) =>
     typeof item.id === 'string' && voided.has(item.id);
+  // Orders that had a dish when the cloud sent them: if this function leaves one with none, the
+  // card would be a number and a table with nothing under it, so it is dropped (below). An order the
+  // cloud itself sent empty is left as it came.
+  const hadDishes = new Set(
+    board.orders.filter((o) => (o.items?.length ?? 0) + (o.readyItems?.length ?? 0) > 0)
+  );
   for (const order of board.orders) {
     if (Array.isArray(order.readyItems) && order.readyItems.some(isTillCancelled)) {
       changed = true;
@@ -223,6 +229,11 @@ function overlayPendingBumps(
       board.orders.push({ ...extra, items, readyItems } as never);
     }
   }
+  const before = board.orders.length;
+  board.orders = board.orders.filter(
+    (o) => !hadDishes.has(o) || (o.items?.length ?? 0) + (o.readyItems?.length ?? 0) > 0
+  );
+  if (board.orders.length !== before) changed = true;
   return changed ? JSON.stringify(board) : answer.body;
 }
 
