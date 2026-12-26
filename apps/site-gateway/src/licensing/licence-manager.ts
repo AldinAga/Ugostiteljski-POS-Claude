@@ -122,6 +122,14 @@ function packageUtc(value: unknown): number {
   return new Date(ms).toISOString().slice(0, 19) === value.slice(0, 19) ? ms : NaN;
 }
 
+/**
+ * How often the licence (and the key set) is fetched when nothing announces a change. The heartbeat
+ * never announces a suspension (the Centralni admin re-signs only on a GET), so this is how long a
+ * paid-up restaurant, or one that was suspended, can be out of date on a till that stays unlocked.
+ * Was an hour; ten minutes is one conditional GET (a 304 when unchanged) per gateway.
+ */
+export const DEFAULT_LICENCE_INTERVAL_MS = 10 * 60 * 1000;
+
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /** See recordServerTime. */
@@ -320,7 +328,7 @@ export class LicenceManager {
       safeModeAllowed: new Set(options.safeModeAllowed ?? []),
     });
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 5 * 60 * 1000;
-    this.licenceIntervalMs = options.licenceIntervalMs ?? 60 * 60 * 1000;
+    this.licenceIntervalMs = options.licenceIntervalMs ?? DEFAULT_LICENCE_INTERVAL_MS;
     this.revalidateKeySet();
   }
 

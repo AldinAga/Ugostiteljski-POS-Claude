@@ -14,7 +14,7 @@ import { registerHealthRoutes } from '../api/health.js';
 import type { Config } from '../config/index.js';
 import { LicenceStore } from './licence-store.js';
 import { LicenceClient } from './licence-client.js';
-import { LicenceManager } from './licence-manager.js';
+import { DEFAULT_LICENCE_INTERVAL_MS, LicenceManager } from './licence-manager.js';
 import { TrustedClock } from './trusted-clock.js';
 
 /**
@@ -291,11 +291,11 @@ describe('licence lifecycle, offline first: activation to renewal in one story',
         bump: 200,
       });
       expect(gw.licence.decide('orders')).toEqual({ allowed: true, reason: 'ok' });
-      // 5-minute heartbeat: 24 in two hours (+1 for the immediate first tick), the licence GET hourly.
+      // 5-minute heartbeat: 24 in two hours (+1 for the immediate first tick), the licence GET every interval.
       const warm = takeCounts();
       expect(warm.heartbeats).toBeGreaterThanOrEqual(24);
       expect(warm.heartbeats).toBeLessThanOrEqual(26);
-      expect(warm.licenceGets).toBe(2);
+      expect(warm.licenceGets).toBe((2 * HOUR) / DEFAULT_LICENCE_INTERVAL_MS);
 
       // (3) CONNECTION LOSS: 72 hours, hour by hour. Nothing may break or lock because the parent
       // is silent while valid_until has not passed; the heartbeat retries on its 5-minute rhythm.
@@ -319,12 +319,12 @@ describe('licence lifecycle, offline first: activation to renewal in one story',
         });
         expect(p.error, label).toMatch(UNREACHABLE);
         expect(p.reason, label).toBe('OK');
-        // No tight loop: one heartbeat per 5 minutes (12 an hour) and the hourly key sync; no licence
+        // No tight loop: one heartbeat per 5 minutes (12 an hour) and a key sync per interval; no licence
         // GET is even tried while the heartbeat itself cannot get through.
         expect(c.heartbeats, label).toBeGreaterThanOrEqual(11);
         expect(c.heartbeats, label).toBeLessThanOrEqual(13);
         expect(c.licenceGets, label).toBe(0);
-        expect(c.total, label).toBeLessThanOrEqual(14);
+        expect(c.total, label).toBeLessThanOrEqual(13 + HOUR / DEFAULT_LICENCE_INTERVAL_MS + 1);
         // The last successful contact is the moment the line went down, and does not move.
         expect(Date.parse(p.contactAt!), label).toBeLessThanOrEqual(LOSS);
         expect(Date.parse(p.contactAt!), label).toBeGreaterThanOrEqual(LOSS - 5 * MIN);
@@ -849,7 +849,7 @@ describe('GET /v1/license cadence while the licence is EXPIRED (online)', () => 
   }
 
   it(
-    'asks exactly once per heartbeat cycle, not in a loop and not hourly; after renewal it is hourly again',
+    'asks exactly once per heartbeat cycle, not in a loop and not on the normal interval; after renewal it is back on the interval',
     LONG,
     async () => {
       await expiredAndLocked();
@@ -858,7 +858,7 @@ describe('GET /v1/license cadence while the licence is EXPIRED (online)', () => 
       for (let i = 1; i <= 12; i++) {
         const c = await cycle();
         expect(c, `expired cycle ${i}`).toMatchObject({ heartbeats: 1, licenceGets: 1 });
-        expect(c.total, `expired cycle ${i}`).toBeLessThanOrEqual(3); // + the hourly key sync
+        expect(c.total, `expired cycle ${i}`).toBeLessThanOrEqual(3); // + the key sync
       }
       expect(await probe()).toMatchObject({ state: 'EXPIRED', locked: true });
 
@@ -868,10 +868,13 @@ describe('GET /v1/license cadence while the licence is EXPIRED (online)', () => 
       expect(renewalCycle).toMatchObject({ heartbeats: 1, licenceGets: 1 });
       expect(await probe()).toMatchObject({ state: 'VALID', revision: 2, locked: false });
 
-      // Back to the normal cadence: no GET on most cycles, one when the hour is up (2 h = 24 cycles).
+      // Back to the normal cadence: no GET on most cycles, one when the interval is up (24 cycles).
+      const every = DEFAULT_LICENCE_INTERVAL_MS / CYCLE;
       const perCycle: number[] = [];
       for (let i = 1; i <= 24; i++) perCycle.push((await cycle()).licenceGets);
-      expect(perCycle).toEqual(Array.from({ length: 24 }, (_, i) => ((i + 1) % 12 === 0 ? 1 : 0)));
+      expect(perCycle).toEqual(
+        Array.from({ length: 24 }, (_, i) => ((i + 1) % every === 0 ? 1 : 0))
+      );
     }
   );
 
