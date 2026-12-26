@@ -436,6 +436,12 @@ export class OutboxWorker {
   private polling = false;
   /** So the "not paired" error below is loud but logged once per process, not once per row. */
   private warnedMissingCredential = false;
+  /**
+   * The cloud was not reached (a transport failure) since the last delivery. Starts true so the
+   * first delivery after a restart also wakes rows that were backing off before it. See
+   * wakeAfterOutage.
+   */
+  private transportFailed = true;
   private snapshotHook: ((ctx: SyncAnswerContext) => void | Promise<void>) | undefined;
   private nextSnapshotReplayAt = 0;
   private snapshotPass: Promise<void> | null = null;
@@ -611,9 +617,42 @@ export class OutboxWorker {
     const fresh = messages.filter((m) => !attempted.has(m.id)).slice(0, this.cfg.batchSize);
     for (const message of fresh) {
       attempted.add(message.id);
-      if ((await this.deliverMessage(message)) !== 'retry') settled++;
+      const outcome = await this.deliverMessage(message);
+      if (outcome !== 'retry') settled++;
+      if (outcome === 'delivered') this.wakeAfterOutage();
     }
     return settled;
+  }
+
+  /**
+   * The cloud has just answered after it had not: rows that failed in the meantime are still
+   * waiting out backoffs of up to retryMaxMs, each with its own jitter, so a queue would drain one
+   * row every 15-30 s (T-041) although the cloud is back. Their wait is cleared once, so the next
+   * round of this poll takes them. Only rows that never got a verdict from the cloud are woken
+   * (no refusal, no unknown answer) and never a licence hold, which has its own timer. retry_count
+   * stays, so the stuck alarm and the next backoff still reflect how long a row has been failing.
+   * It runs once per outage (transportFailed), so a row the cloud keeps failing with an HTTP
+   * status is not retried on every delivery of another row.
+   */
+  private wakeAfterOutage(): void {
+    if (!this.transportFailed) return;
+    this.transportFailed = false;
+    try {
+      const woken = this.db
+        .prepare(
+          `UPDATE outbox SET next_attempt_at = NULL
+           WHERE processed_at IS NULL AND dead_lettered_at IS NULL
+             AND next_attempt_at IS NOT NULL
+             AND rejection_count = 0 AND unknown_answer_count = 0
+             AND COALESCE(last_error, '') NOT LIKE '${HELD_PREFIX}%'`
+        )
+        .run().changes;
+      if (woken > 0) {
+        this.logger.info({ woken }, 'Cloud reachable again; waiting outbox rows are sent now');
+      }
+    } catch (error) {
+      this.logger.error({ err: error }, 'Failed to wake outbox rows after an outage');
+    }
   }
 
   private hasDeviceCredential(): boolean {
@@ -808,6 +847,7 @@ export class OutboxWorker {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       const httpStatus = error instanceof DeliveryError ? error.httpStatus : null;
       const body = error instanceof DeliveryError ? error.body : undefined;
+      if (httpStatus === null) this.transportFailed = true;
       return this.recordFailure(message, errorMessage, classifyDeliveryFailure(httpStatus, body));
     }
   }
