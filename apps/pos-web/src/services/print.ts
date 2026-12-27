@@ -212,7 +212,12 @@ export interface EnqueuePreBillPrintInput {
   orderId: string;
   /** The live lines of the open bill (voided ones are the caller's to leave out). */
   items: PrintReceiptItem[];
+  /** The bill's total as the gateway holds it. */
   totalMinor: number;
+  /** Captured payments so far, from the gateway's ledger (0 when nothing was paid). */
+  paidMinor: number;
+  /** What is still owed, from the gateway's ledger: the figure printed as ZA NAPLATU. */
+  remainingMinor: number;
   currency: string;
   tableLabel?: string | null;
   requestedBy?: string;
@@ -238,8 +243,20 @@ function buildPreBillLines(input: EnqueuePreBillPrintInput): ReceiptLine[] {
     });
   }
 
+  // A part-paid bill must not ask for the whole amount again: show what was paid and only the rest
+  // as owed. Both figures come from the gateway's ledger, never from the cart.
+  if (input.paidMinor > 0) {
+    lines.push({
+      text: `UKUPNO: ${formatMinor(input.totalMinor, input.currency)}`,
+      align: 'right',
+    });
+    lines.push({
+      text: `Plaćeno: ${formatMinor(input.paidMinor, input.currency)}`,
+      align: 'right',
+    });
+  }
   lines.push({
-    text: `ZA NAPLATU: ${formatMinor(input.totalMinor, input.currency)}`,
+    text: `ZA NAPLATU: ${formatMinor(input.remainingMinor, input.currency)}`,
     bold: true,
     align: 'right',
   });

@@ -21,6 +21,8 @@ import { readableTextColor } from '@/utils/color';
 import { appPath } from '@/utils/gatewayMode';
 import { licenceLockMessage } from '@/utils/licenceLock';
 import { printPreBill } from '@/services/print';
+import { gatewayClient } from '@/api/gatewayClient';
+import type { PaymentSummary } from '@/features/payment/usePaymentSummary';
 import { getActiveTenantId } from '@/utils/tenant';
 
 const FALLBACK_CATEGORY_COLOR = '#f5a524';
@@ -99,31 +101,64 @@ export function OrdersPage() {
   const billLines = items.filter((item) => item.status !== 'voided');
   const canPrintPreBill = !!orderId && billLines.length > 0 && !preBillBusy;
 
-  // The pre-bill only shows what is owed: it pays nothing and closes nothing. Failure is told as
-  // failure; "queued" is the most the till knows, so that is all the success text claims.
+  // The pre-bill only shows what is owed: it pays nothing and closes nothing. What is owed comes
+  // from the gateway's ledger, read right before printing: a part-paid bill (480, paid 200) must
+  // ask for 280, not 480 again. If the ledger cannot be read nothing is printed, because any
+  // figure from the cart would be a guess at money. Failure is told as failure; "queued" is the
+  // most the till knows, so that is all the success text claims.
   async function handlePreBill() {
     if (!canPrintPreBill || !orderId) return;
     setPreBillBusy(true);
     setPreBillStatus(null);
+    const fail = (text: string) => setPreBillStatus({ ok: false, text });
     try {
-      await printPreBill({
-        tenantId: getActiveTenantId(),
-        locationId: locationId ?? undefined,
-        orderId,
-        items: billLines.map((item) => ({
-          name: item.productName,
-          quantity: item.quantity,
-          unitPriceMinor: item.unitPriceMinor,
-          lineTotalMinor: item.lineTotalMinor,
-        })),
-        totalMinor,
-        currency,
-        tableLabel,
-        requestedBy: user?.id,
-      });
-      setPreBillStatus({ ok: true, text: 'Predračun je poslat na štampač.' });
-    } catch {
-      setPreBillStatus({ ok: false, text: 'Predračun nije odštampan: štampač nije dostupan.' });
+      let summary: PaymentSummary;
+      try {
+        summary = await gatewayClient.get<PaymentSummary>(`/orders/${orderId}/payments`);
+        if (
+          typeof summary?.totalMinor !== 'number' ||
+          typeof summary.paidMinor !== 'number' ||
+          typeof summary.remainingMinor !== 'number'
+        ) {
+          throw new Error('unreadable ledger');
+        }
+      } catch {
+        fail('Predračun nije odštampan: stanje plaćanja nije moguće pročitati.');
+        return;
+      }
+      if (summary.closed) {
+        fail('Predračun nije odštampan: račun je već plaćen.');
+        return;
+      }
+      const linesMinor = billLines.reduce((sum, item) => sum + item.lineTotalMinor, 0);
+      if (summary.totalMinor !== linesMinor) {
+        fail(
+          'Predračun nije odštampan: stavke na kasi i račun se ne slažu. Otvorite račun ponovo.'
+        );
+        return;
+      }
+      try {
+        await printPreBill({
+          tenantId: getActiveTenantId(),
+          locationId: locationId ?? undefined,
+          orderId,
+          items: billLines.map((item) => ({
+            name: item.productName,
+            quantity: item.quantity,
+            unitPriceMinor: item.unitPriceMinor,
+            lineTotalMinor: item.lineTotalMinor,
+          })),
+          totalMinor: summary.totalMinor,
+          paidMinor: summary.paidMinor,
+          remainingMinor: summary.remainingMinor,
+          currency,
+          tableLabel,
+          requestedBy: user?.id,
+        });
+        setPreBillStatus({ ok: true, text: 'Predračun je poslat na štampač.' });
+      } catch {
+        fail('Predračun nije odštampan: štampač nije dostupan.');
+      }
     } finally {
       setPreBillBusy(false);
     }

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatMinor } from '@/utils/money';
 
 const getMock = vi.fn();
 const postMock = vi.fn();
@@ -126,6 +127,8 @@ describe('print service', () => {
       orderId: 'order-1',
       items: [{ name: 'Šljivovica', quantity: 2, unitPriceMinor: 24000, lineTotalMinor: 48000 }],
       totalMinor: 48000,
+      paidMinor: 0,
+      remainingMinor: 48000,
       currency: 'RSD',
       tableLabel: 'Sto 4',
     };
@@ -143,6 +146,27 @@ describe('print service', () => {
       expect(text).not.toContain('Primljeno');
       expect(text).not.toContain('Kusur');
       expect(text).not.toContain('UKUPNO');
+    });
+
+    it('asks only for the remainder of a part-paid bill and shows what was paid', () => {
+      const decoded = Buffer.from(
+        buildPreBillPayloadBase64({ ...billInput, paidMinor: 20000, remainingMinor: 28000 }),
+        'base64'
+      );
+      const has = (t: string) => decoded.includes(Buffer.from(encodeTextBytes(t)));
+      expect(has('Plaćeno: ' + formatMinor(20000, 'RSD'))).toBe(true);
+      expect(has('UKUPNO: ' + formatMinor(48000, 'RSD'))).toBe(true);
+      expect(has('ZA NAPLATU: ' + formatMinor(28000, 'RSD'))).toBe(true);
+      // Never the whole amount as owed again.
+      expect(has('ZA NAPLATU: ' + formatMinor(48000, 'RSD'))).toBe(false);
+    });
+
+    it('prints no paid line when nothing was paid', () => {
+      const decoded = Buffer.from(buildPreBillPayloadBase64(billInput), 'base64');
+      expect(decoded.includes(Buffer.from(encodeTextBytes('Plaćeno')))).toBe(false);
+      expect(
+        decoded.includes(Buffer.from(encodeTextBytes('ZA NAPLATU: ' + formatMinor(48000, 'RSD'))))
+      ).toBe(true);
     });
 
     it('posts a prebill job, never a receipt, with an id that fits the gateway cap', async () => {
