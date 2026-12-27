@@ -117,13 +117,13 @@ function makeHarness(): Harness {
   return { db, app, service, emp, noPermission, otherTenant, keys, requests, failures };
 }
 
-const saleBody = (orderId: string) => ({
+const saleBody = (orderId: string, paymentType: 'Cash' | 'Card' = 'Cash') => ({
   orderId,
   totalAmountMinor: 10000,
   items: [
     { name: 'Espreso', taxLabel: 'Đ', totalAmountMinor: 10000, unitPriceMinor: 5000, quantity: 2 },
   ],
-  payments: [{ amountMinor: 10000, paymentType: 'Cash' }],
+  payments: [{ amountMinor: 10000, paymentType }],
 });
 
 describe('POST /fiscal/invoices/:id/resend', () => {
@@ -159,13 +159,13 @@ describe('POST /fiscal/invoices/:id/resend', () => {
     });
 
   /** A sale the PFR rejected for good: failed_terminal after its first attempt. */
-  async function givenGivenUpSale(orderId = 'order-1') {
+  async function givenGivenUpSale(orderId = 'order-1', paymentType: 'Cash' | 'Card' = 'Cash') {
     h.failures.push(new FiscalProviderError('Odbijeno', false, 'REJECTED'));
     await h.app.inject({
       method: 'POST',
       url: '/fiscal/invoices',
       headers: { ...h.emp },
-      payload: saleBody(orderId),
+      payload: saleBody(orderId, paymentType),
     });
     const doc = h.db.prepare('SELECT id, status FROM fiscal_documents').get() as {
       id: string;
@@ -198,7 +198,7 @@ describe('POST /fiscal/invoices/:id/resend', () => {
   function seedOrder(
     orderId: string,
     paymentStatus: 'captured' | 'voided',
-    method: 'cash' | 'card' = 'cash'
+    method: 'cash' | 'card' | 'online' = 'cash'
   ) {
     h.db
       .prepare(
@@ -258,6 +258,13 @@ describe('POST /fiscal/invoices/:id/resend', () => {
     expect(res.json().code).toBe('PAYMENT_VOIDED');
     expect(row(id).status).toBe('failed_terminal');
     expect(audit()).toEqual([]);
+  });
+
+  it('is allowed for a QR bill whose guest paid online: the till fiscalizes method online as Card, so it matches', async () => {
+    const id = await givenGivenUpSale('order-q', 'Card'); // the receipt's tender is Card
+    seedOrder('order-q', 'captured', 'online'); // as adopted from the cloud (local-order.service.ts)
+    expect((await resend(id, approval(id))).statusCode).toBe(202);
+    expect(row(id).status).toBe('failed_retryable');
   });
 
   it('is atomic: when the record cannot be written the status stays failed_terminal and nothing is queued', async () => {

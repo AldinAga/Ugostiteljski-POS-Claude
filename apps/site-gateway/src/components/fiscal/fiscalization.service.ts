@@ -1123,16 +1123,21 @@ export class FiscalizationService {
     }
     const sumOf = (type: 'Cash' | 'Card') =>
       tender.filter((t) => t.paymentType === type).reduce((s, t) => s + t.amountMinor, 0);
-    const taken = (method: 'cash' | 'card') =>
-      (
+    // A QR bill taken over from the cloud carries its online card payment as 'online', which the
+    // till fiscalizes as Card (paymentMath.ts), so Card counts both.
+    const methods = { cash: ['cash'], card: ['card', 'online'] } as const;
+    const taken = (method: 'cash' | 'card') => {
+      const list = methods[method];
+      return (
         this.db
           .prepare(
             `SELECT COALESCE(SUM(amount_minor), 0) AS s FROM local_payments
               WHERE local_order_id = ? AND tenant_id = ? AND location_id = ?
-                AND status = 'captured' AND method_type = ?`
+                AND status = 'captured' AND method_type IN (${list.map(() => '?').join(',')})`
           )
-          .get(orderId, doc.tenant_id, doc.location_id, method) as { s: number }
+          .get(orderId, doc.tenant_id, doc.location_id, ...list) as { s: number }
       ).s;
+    };
     return sumOf('Cash') !== taken('cash') || sumOf('Card') !== taken('card');
   }
 
