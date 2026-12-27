@@ -1098,7 +1098,14 @@ export class LocalKdsService {
         order.items.push(item);
       } else if (shownStatus === 'ready') {
         const readyAt = ahead ? (overlay!.pending!.readyAt ?? m.readyAt) : m.readyAt;
-        order.readyItems.push({ ...item, status: 'ready', readyAt });
+        // A ready item counts from when it became ready, as the cloud board does and as the local
+        // rows above do (T-042); sent_at here would show 03:44 beside a local row's 00:50.
+        order.readyItems.push({
+          ...item,
+          status: 'ready',
+          readyAt,
+          ...(readyAt ? { elapsedSeconds: secondsBetween(readyAt, nowMs) } : {}),
+        });
       } else {
         order.items.push(item);
       }
