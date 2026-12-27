@@ -7,27 +7,27 @@ the rules below are in [CLAUDE.md](CLAUDE.md).
 
 ## Map
 
-| Path                       | What it is (`package name`)                                                     |
-| -------------------------- | ------------------------------------------------------------------------------- |
-| `apps/cloud-api`           | NestJS API, Drizzle on PostgreSQL (`@ugostiteljski-pos/cloud-api`)              |
-| `apps/cloud-worker`        | BullMQ background job worker (`@pos/cloud-worker`)                              |
-| `apps/site-gateway`        | Local gateway service on SQLite (`@ugostiteljski-pos/site-gateway`)             |
-| `apps/admin-web`           | Venue admin, Next.js (`@pos/admin-web`)                                         |
-| `apps/pos-web`             | Touch POS, React + Vite PWA (`@pos/pos-web`)                                    |
-| `apps/kds-web`             | Kitchen display PWA (`@pos/kds-web`)                                            |
-| `apps/guest-web`           | QR menu and guest ordering (`@pos/guest-web`)                                   |
-| `apps/owner-mobile`        | Owner app, Expo / React Native (`@pos/owner-mobile`)                            |
-| `packages/contracts`       | Shared API types and DTOs (`@pos/contracts`)                                    |
-| `packages/event-contracts` | Event definitions and schemas (`@pos/event-contracts`)                          |
-| `packages/module-registry` | Module dependencies, config validation, enablement (`@pos/module-registry`)     |
-| `packages/api-client`      | Shared API client (`@pos/api-client`)                                           |
-| `packages/config`          | Environment validation and config loading (`@pos/config`)                       |
-| `packages/logging`         | Structured logging (`@pos/logging`)                                             |
-| `packages/testing`         | Test utilities and fixtures (`@pos/testing`)                                    |
-| `packages/ui-web`          | Web UI components (`@pos/ui-web`)                                               |
-| `packages/ui-mobile`       | React Native components (`@ugostiteljski/ui-mobile`)                            |
-| `infrastructure/`          | Docker, deployment, backup, monitoring ([README](infrastructure/README.md))     |
-| `vendor/platform/`         | Vendored `@platform/*` tarballs (fiscal-rs, licensing, money, onboarding)       |
+| Path                       | What it is (`package name`)                                                 |
+| -------------------------- | --------------------------------------------------------------------------- |
+| `apps/cloud-api`           | NestJS API, Drizzle on PostgreSQL (`@ugostiteljski-pos/cloud-api`)          |
+| `apps/cloud-worker`        | BullMQ background job worker (`@pos/cloud-worker`)                          |
+| `apps/site-gateway`        | Local gateway service on SQLite (`@ugostiteljski-pos/site-gateway`)         |
+| `apps/admin-web`           | Venue admin, Next.js (`@pos/admin-web`)                                     |
+| `apps/pos-web`             | Touch POS, React + Vite PWA (`@pos/pos-web`)                                |
+| `apps/kds-web`             | Kitchen display PWA (`@pos/kds-web`)                                        |
+| `apps/guest-web`           | QR menu and guest ordering (`@pos/guest-web`)                               |
+| `apps/owner-mobile`        | Owner app, Expo / React Native (`@pos/owner-mobile`)                        |
+| `packages/contracts`       | Shared API types and DTOs (`@pos/contracts`)                                |
+| `packages/event-contracts` | Event definitions and schemas (`@pos/event-contracts`)                      |
+| `packages/module-registry` | Module dependencies, config validation, enablement (`@pos/module-registry`) |
+| `packages/api-client`      | Shared API client (`@pos/api-client`)                                       |
+| `packages/config`          | Environment validation and config loading (`@pos/config`)                   |
+| `packages/logging`         | Structured logging (`@pos/logging`)                                         |
+| `packages/testing`         | Test utilities and fixtures (`@pos/testing`)                                |
+| `packages/ui-web`          | Web UI components (`@pos/ui-web`)                                           |
+| `packages/ui-mobile`       | React Native components (`@ugostiteljski/ui-mobile`)                        |
+| `infrastructure/`          | Docker, deployment, backup, monitoring ([README](infrastructure/README.md)) |
+| `vendor/platform/`         | Vendored `@platform/*` tarballs (fiscal-rs, licensing, money, onboarding)   |
 
 ## Setup and commands
 
