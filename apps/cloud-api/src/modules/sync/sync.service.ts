@@ -107,6 +107,8 @@ interface OrderCreatedOfflinePayload {
   businessDate?: string;
   /** fiscal (default), training or non_fiscal: set while the till is in training mode. */
   receiptKind?: string | null;
+  /** Gateway-stamped creation time (ISO, Z); used only to accept a late order made before a licence lock. */
+  createdAt?: string;
 }
 
 /** Shape of the payload sent for `order.item_added.offline` events (see Site Gateway's
@@ -746,6 +748,28 @@ export class SyncService {
   }
 
   /**
+   * Owner ruling: an order taken while the licence was valid is accepted when it arrives late.
+   * The gateway stamps payload.createdAt (ISO with Z, its trusted clock: when the order was made).
+   * It counts only when it is a real, past time and createdAt + 1 s lies before a time the cloud
+   * holds itself (lockedSince: first seen locked, or the end of grace). occurredAt is the till
+   * computer's clock and is not used here. No createdAt, no known lock time, a future or senseless
+   * createdAt: refuse (the gateway keeps the event queued). A gateway that lies about createdAt
+   * can still claim a time inside a lock window it was not offline for.
+   */
+  private madeBeforeTheLock(createdAt: unknown, licence: RequestLicence): boolean {
+    if (licence.state !== 'EXPIRED' || !licence.lockedSince) return false;
+    if (
+      typeof createdAt !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(createdAt)
+    ) {
+      return false;
+    }
+    const at = Date.parse(createdAt);
+    if (Number.isNaN(at) || at < Date.UTC(2020, 0, 1) || at > Date.now()) return false;
+    return at + 1000 < licence.lockedSince.getTime();
+  }
+
+  /**
    * Creates the real `orders` row for an order that was created locally on the Site Gateway
    * while WAN was unavailable (Phase 2 offline slice — see
    * docs/superpowers/specs/2026-08-18-offline-order-creation.md). Delegates entirely to
@@ -753,20 +777,6 @@ export class SyncService {
    * logic (reference integrity, order_number generation, status history) — idempotent on
    * `clientOrderId`, which becomes the real order's id.
    */
-  /**
-   * Owner ruling: an order taken while the licence was valid is accepted when it arrives late.
-   * occurredAt comes from the till, so it only counts when it lies BEFORE a time the cloud holds
-   * itself (lockedSince: first seen locked, or the end of grace), and not in the future. No known
-   * lock time (NONE, or a lock from before the column) means refuse. A gateway that lies about
-   * occurredAt can still claim a time inside the lock window it was not offline for; see the
-   * report for the limit.
-   */
-  private madeBeforeTheLock(occurredAt: string | undefined, licence: RequestLicence): boolean {
-    if (licence.state !== 'EXPIRED' || !licence.lockedSince) return false;
-    const at = parseEventTime(occurredAt);
-    return !!at && at.getTime() < licence.lockedSince.getTime() && at.getTime() <= Date.now();
-  }
-
   private async applyOrderCreatedOffline(
     tenantId: string,
     deviceId: string,
@@ -787,7 +797,7 @@ export class SyncService {
           .from(schema.orders)
           .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)))
           .limit(1);
-        if (!known && !this.madeBeforeTheLock(dto.occurredAt, licence))
+        if (!known && !this.madeBeforeTheLock((dto.payload as any)?.createdAt, licence))
           throw licenceRefusal(licence);
       }
     }

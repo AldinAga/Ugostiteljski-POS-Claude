@@ -228,8 +228,9 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
   });
 
   describe('an order made BEFORE the lock is accepted late; one made after is refused', () => {
-    const at = (s: Seed, id: string, occurredAt: string) => ({
+    const at = (s: Seed, id: string, createdAt?: string) => ({
       ...envelope(s, 'order.created.offline', {
+        ...(createdAt === undefined ? {} : { createdAt }),
         clientOrderId: id,
         locationId: s.locationId,
         type: 'dine_in',
@@ -237,13 +238,12 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
         currency: 'EUR',
         businessDate: '2026-12-23',
       }),
-      occurredAt,
     });
     const count = async (id: string) =>
       (await db.select().from(schema.orders).where(eq(schema.orders.id, id))).length;
 
     it.each(Object.keys(STATES))(
-      '%s: dated before the cloud saw the lock -> accepted and created',
+      '%s: createdAt before the cloud saw the lock -> accepted and created',
       async (name) => {
         const s = await seed();
         await setLicence(s, STATES[name]);
@@ -264,6 +264,34 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
         });
         expect(await count(id)).toBe(0);
       }
+    });
+
+    it('without a usable createdAt the order is refused: missing, future, senseless, no Z, too old, or within 1 s of the lock', async () => {
+      const s = await seed();
+      await setLicence(s, STATES.suspended);
+      const bad: Array<string | undefined> = [
+        undefined,
+        'yesterday',
+        '2020-13-45T00:00:00Z',
+        '1999-01-01T00:00:00Z',
+        new Date(Date.now() - 3600_000).toISOString().replace('Z', '+00:00'),
+        new Date(Date.now() + 86_400_000).toISOString(),
+        new Date().toISOString(),
+      ];
+      for (const createdAt of bad) {
+        const id = randomUUID();
+        await expect(ingest(s, at(s, id, createdAt))).rejects.toMatchObject({ status: 402 });
+        expect(await count(id)).toBe(0);
+      }
+    });
+
+    it('the till computer clock (occurredAt) is not used: an old occurredAt with no createdAt is refused', async () => {
+      const s = await seed();
+      await setLicence(s, STATES.suspended);
+      const id = randomUUID();
+      const event = { ...at(s, id), occurredAt: new Date(Date.now() - 3600_000).toISOString() };
+      await expect(ingest(s, event)).rejects.toMatchObject({ status: 402 });
+      expect(await count(id)).toBe(0);
     });
 
     it('a lock the cloud has no time for refuses even an old-dated order (fail closed)', async () => {
