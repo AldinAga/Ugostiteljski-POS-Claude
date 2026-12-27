@@ -57,7 +57,7 @@ export interface BoardItem {
   syncFailed?: boolean;
   /**
    * Site gateway only: the gateway's raw reason (English, may hold JSON). Never shown as is. On an
-   * offBoard item one of: item_cancelled, order_not_found, no_kitchen_ticket, invalid_payload,
+   * offBoard item one of: item_cancelled, item_cancelled_at_till, order_not_found, no_kitchen_ticket, invalid_payload,
    * transition_not_allowed, unknown.
    */
   syncFailedReason?: string | null;
@@ -206,4 +206,8 @@ export interface ExpoOrder {
 
 export interface ExpoResponse {
   orders: ExpoOrder[];
+  /** Set by the gateway when it answered from its own rows (the cloud was away). */
+  source?: 'local';
+  /** Gateway answer: orders the cloud holds (QR, a till through the cloud) are not in orders. */
+  cloudOrdersHidden?: boolean;
 }

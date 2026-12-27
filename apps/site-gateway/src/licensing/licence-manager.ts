@@ -35,7 +35,7 @@ import { decodePin } from '../installer/test-trust-root.js';
  * it locally with @platform/licensing against the pinned trusted key set, every time, and never
  * needs the network. The network only refreshes it: a heartbeat every 5 minutes (records the
  * server's time, the rollback guard's anchor) and GET /v1/license when the heartbeat reports a
- * newer revision or at least hourly.
+ * newer revision or when a licence interval (10 minutes) has passed.
  *
  * What it never does: unlock because it does not know. No installation, no licence, an
  * unverifiable licence, a revoked installation -- all evaluate INVALID and hard-lock.
@@ -108,6 +108,31 @@ export interface LicenceManagerOptions {
 
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 
+/**
+ * The licensing package's own timestamp rule (parseUtc, not exported): at most 3 decimals and a
+ * real calendar date. acceptKeySet throws on a trusted set whose issued_at fails it, so the pin is
+ * held to the same rule up front; ISO_UTC above (up to 9 decimals) let such a pin through and the
+ * throw came after the activation code was spent. NaN when the package would refuse it.
+ */
+const PACKAGE_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+function packageUtc(value: unknown): number {
+  if (typeof value !== 'string' || !PACKAGE_UTC.test(value)) return NaN;
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return NaN;
+  return new Date(ms).toISOString().slice(0, 19) === value.slice(0, 19) ? ms : NaN;
+}
+
+/**
+ * How often the licence (GET /v1/license) and the key set (GET /v1/keys) are fetched when nothing
+ * announces a change. The heartbeat never announces a suspension (the Centralni admin re-signs only
+ * on a GET), so this is how long a paid-up restaurant, or one that was suspended, can be out of date
+ * on a till that stays unlocked. Was an hour; ten minutes is one conditional GET (a 304 when
+ * unchanged) per gateway. The check runs on heartbeat ticks, so see intervalElapsed for the rhythm.
+ */
+export const DEFAULT_LICENCE_INTERVAL_MS = 10 * 60 * 1000;
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
 /** See recordServerTime. */
 const MAX_SERVER_TIME_LEAD_MS = 24 * 60 * 60 * 1000;
 
@@ -121,6 +146,10 @@ const MSG_NO_ROOT =
 const MSG_NO_URL =
   'CENTRAL_ADMIN_URL nije podešen, pa gateway ne može da aktivira licencu. ' +
   'Podesite ga i pokrenite gateway ponovo; aktivacioni kod je sačuvan.';
+const MSG_ROOT_TIME =
+  'CENTRAL_ADMIN_ROOT_KEYSET ima vreme izdavanja koje licencni paket ne prihvata (najviše 3 decimale ' +
+  'sekunde, npr. 2026-12-26T10:00:00.123Z). Ispravite ga i pokrenite gateway ponovo; ' +
+  'aktivacioni kod nije potrošen.';
 const MSG_UNAVAILABLE =
   'Centralni admin trenutno nije dostupan; gateway će sam ponovo pokušati aktivaciju.';
 const MSG_UNAUTHENTICATED =
@@ -179,8 +208,8 @@ export function parseRootKeySet(
   // Same structural checks for both shapes. A signed payload runs them BEFORE the signature, so
   // a malformed set is reported as malformed and not as a bad signature.
   const checkShape = (keySet: KeySet): void => {
-    if (!ISO_UTC.test(keySet.issued_at) || Number.isNaN(Date.parse(keySet.issued_at))) {
-      fail('issued_at');
+    if (Number.isNaN(packageUtc(keySet.issued_at))) {
+      fail('issued_at: najviše 3 decimale sekunde');
     }
     if (Date.parse(keySet.issued_at) > now.getTime() + MAX_SERVER_TIME_LEAD_MS) {
       fail('issued_at je više od 24 h u budućnosti');
@@ -200,16 +229,10 @@ export function parseRootKeySet(
       if (raw32 === null || raw32.length !== 32) {
         fail(`public_key od ${k.key_id} nije base64url od 32 bajta`);
       }
-      const from =
-        typeof k.active_from === 'string' && ISO_UTC.test(k.active_from)
-          ? Date.parse(k.active_from)
-          : NaN;
+      const from = packageUtc(k.active_from);
       if (Number.isNaN(from)) fail(`active_from od ${k.key_id}`);
       if (k.active_until !== null) {
-        const until =
-          typeof k.active_until === 'string' && ISO_UTC.test(k.active_until)
-            ? Date.parse(k.active_until)
-            : NaN;
+        const until = packageUtc(k.active_until);
         if (Number.isNaN(until) || from > until) fail(`active_from/active_until od ${k.key_id}`);
       }
     }
@@ -306,7 +329,7 @@ export class LicenceManager {
       safeModeAllowed: new Set(options.safeModeAllowed ?? []),
     });
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 5 * 60 * 1000;
-    this.licenceIntervalMs = options.licenceIntervalMs ?? 60 * 60 * 1000;
+    this.licenceIntervalMs = options.licenceIntervalMs ?? DEFAULT_LICENCE_INTERVAL_MS;
     this.revalidateKeySet();
   }
 
@@ -523,6 +546,11 @@ export class LicenceManager {
         return this.activationFailed(this.rootKeySetError ?? MSG_NO_ROOT, true);
       }
       if (!this.client) return this.activationFailed(MSG_NO_URL, true);
+      // The package refuses a trusted set whose issued_at it cannot read, but only AFTER the parent
+      // has answered, with the code already spent. Check it now, while the code is still good.
+      if (Number.isNaN(packageUtc(this.rootKeySet.issued_at))) {
+        return this.activationFailed(MSG_ROOT_TIME, true);
+      }
 
       let response;
       try {
@@ -540,74 +568,121 @@ export class LicenceManager {
       }
 
       // The code is spent now, whatever follows: record the installation id no matter what, or
-      // this gateway could never sign a request for the installation it just created.
-      let trusted = this.rootKeySet;
-      const chain: SignedKeySet[] = [];
-      const acceptance = acceptKeySet(response.keySet, trusted);
-      if (acceptance.ok) {
-        trusted = acceptance.keySet;
-        chain.push(response.keySet);
-      } else if (acceptance.reason !== 'stale_keyset') {
-        this.logger.warn(
-          { reason: acceptance.reason },
-          'Key set from activation is not trusted by the pinned root; keeping the root'
-        );
+      // this gateway could never sign a request for the installation it just created. It is
+      // written FIRST, before anything reads the answer, so an exception in the checks below (a
+      // key set the package refuses, a failing disk write) cannot lose it. The licence is
+      // fetched again at the next refresh when this is all that got stored.
+      const at = this.now().toISOString();
+      let recorded = false;
+      try {
+        this.store.saveActivation({
+          installationId: response.installationId,
+          envelope: null,
+          keySet: this.rootKeySet,
+          keyChain: [],
+          memory: { ...EMPTY_MEMORY },
+          at,
+        });
+        recorded = true;
+        this.store.writeSecret({ ...secret, pendingActivationCode: null });
+      } catch (err) {
+        this.logger.error({ err, recorded }, 'Activation answer could not be stored');
+        if (recorded) {
+          // The installation id IS stored (only clearing the pending code failed): a retry would meet
+          // 'already activated', so it is not offered. The next licence refresh fetches the licence.
+          const stored = `Aktivacija je zabeležena, ali čuvanje nije završeno (${errorText(err)}); licenca se učitava pri sledećem osvežavanju.`;
+          this.tryRecordActivationError(stored);
+          return { ok: false, retryable: false, message: stored };
+        }
+        // Nothing was written: the code and the key stay pending, so the same pair is sent again and
+        // the parent answers with the same installation.
+        const message = `Aktivacija nije zabeležena (${errorText(err)}); gateway će ponoviti isti kod i ključ.`;
+        this.tryRecordActivationError(message);
+        return { ok: false, retryable: true, message };
       }
-      let evaluation = this.evaluateWith(
-        response.license,
-        response.installationId,
-        trusted,
-        EMPTY_MEMORY
-      );
-      if (LicenceManager.needsKeys(evaluation)) {
-        const walked = await this.walkKeyChain(trusted);
-        trusted = walked.keySet;
-        chain.push(...walked.accepted);
-        evaluation = this.evaluateWith(
+      try {
+        let trusted = this.rootKeySet;
+        const chain: SignedKeySet[] = [];
+        const acceptance = acceptKeySet(response.keySet, trusted);
+        if (acceptance.ok) {
+          trusted = acceptance.keySet;
+          chain.push(response.keySet);
+        } else if (acceptance.reason !== 'stale_keyset') {
+          this.logger.warn(
+            { reason: acceptance.reason },
+            'Key set from activation is not trusted by the pinned root; keeping the root'
+          );
+        }
+        let evaluation = this.evaluateWith(
           response.license,
           response.installationId,
           trusted,
           EMPTY_MEMORY
         );
-      }
-      const at = this.now().toISOString();
-      this.store.writeSecret({ ...secret, pendingActivationCode: null });
-      if (evaluation.state === 'INVALID') {
+        if (LicenceManager.needsKeys(evaluation)) {
+          const walked = await this.walkKeyChain(trusted);
+          trusted = walked.keySet;
+          chain.push(...walked.accepted);
+          evaluation = this.evaluateWith(
+            response.license,
+            response.installationId,
+            trusted,
+            EMPTY_MEMORY
+          );
+        }
+        if (evaluation.state === 'INVALID') {
+          this.store.saveActivation({
+            installationId: response.installationId,
+            envelope: null,
+            keySet: trusted,
+            keyChain: chain,
+            memory: { ...EMPTY_MEMORY },
+            at,
+          });
+          const message = `Licenca dobijena pri aktivaciji nije prošla proveru (${evaluation.reason}).`;
+          this.store.recordActivationError(message);
+          this.logger.error(
+            { reason: evaluation.reason },
+            'Licence from activation failed verification'
+          );
+          return { ok: false, retryable: false, message };
+        }
         this.store.saveActivation({
           installationId: response.installationId,
-          envelope: null,
+          envelope: response.license,
           keySet: trusted,
           keyChain: chain,
-          memory: { ...EMPTY_MEMORY },
+          memory: evaluation.memory,
           at,
         });
-        const message = `Licenca dobijena pri aktivaciji nije prošla proveru (${evaluation.reason}).`;
-        this.store.recordActivationError(message);
-        this.logger.error(
-          { reason: evaluation.reason },
-          'Licence from activation failed verification'
+        this.clearVerdicts(); // a new installation starts without the old one's verdicts
+        this.lastLicenceFetchAt = this.now().getTime();
+        this.logger.info(
+          { installationId: response.installationId, revision: response.license.payload.revision },
+          'Gateway activated as a Centralni admin installation'
         );
+        // Anchor the rollback guard on the server's clock straight away; not fatal if it fails.
+        await this.heartbeat().catch(() => undefined);
+        return { ok: true };
+      } catch (err) {
+        // The installation id is stored (recorded above); only the licence could not be read from
+        // the answer. Not retryable here: the next licence refresh asks the parent for it.
+        this.logger.error({ err, recorded }, 'Activation answer could not be processed');
+        const message = `Aktivacija je primljena i instalacija je zabeležena, ali licenca iz odgovora nije obrađena (${errorText(err)}); gateway je preuzima pri sledećem osvežavanju.`;
+        this.tryRecordActivationError(message);
         return { ok: false, retryable: false, message };
       }
-      this.store.saveActivation({
-        installationId: response.installationId,
-        envelope: response.license,
-        keySet: trusted,
-        keyChain: chain,
-        memory: evaluation.memory,
-        at,
-      });
-      this.clearVerdicts(); // a new installation starts without the old one's verdicts
-      this.lastLicenceFetchAt = this.now().getTime();
-      this.logger.info(
-        { installationId: response.installationId, revision: response.license.payload.revision },
-        'Gateway activated as a Centralni admin installation'
-      );
-      // Anchor the rollback guard on the server's clock straight away; not fatal if it fails.
-      await this.heartbeat().catch(() => undefined);
-      return { ok: true };
     } finally {
       this.activating = false;
+    }
+  }
+
+  /** The error is already being reported; a failing store must not replace it with a throw. */
+  private tryRecordActivationError(message: string): void {
+    try {
+      this.store.recordActivationError(message);
+    } catch (err) {
+      this.logger.error({ err }, 'Activation error could not be stored');
     }
   }
 
@@ -884,12 +959,12 @@ export class LicenceManager {
       return;
     }
     const held = this.store.getEnvelope()?.payload?.revision ?? null;
-    const stale = this.now().getTime() - this.lastLicenceFetchAt >= this.licenceIntervalMs;
+    const stale = this.intervalElapsed(this.lastLicenceFetchAt);
     // The Centralni admin re-signs a licence only on a GET and a revision rises only then, so a
     // heartbeat never announces it. While the till is locked for a reason a new licence ends (the
     // clock-rollback lock, an expired licence), ask every cycle (once per heartbeat; a 304 just
-    // keeps the lock) instead of waiting out the hourly interval: the owner who has just paid
-    // should not stand at a locked till for up to an hour.
+    // keeps the lock) instead of waiting out the licence interval: the owner who has just paid
+    // should not stand at a locked till for up to one interval.
     if (
       (latestRevision !== null && (held === null || latestRevision > held)) ||
       stale ||
@@ -897,6 +972,16 @@ export class LicenceManager {
     ) {
       await this.refreshLicence();
     }
+  }
+
+  /**
+   * Whether a licence interval has passed since `since`. Checked only on heartbeat ticks, and the
+   * time is recorded after the answer arrived, so the next-but-one tick lands a few hundred ms short
+   * of a full interval and the fetch would slip to every third tick (15 min). Half a heartbeat of
+   * margin keeps it on every second tick without ever fetching on two consecutive ticks.
+   */
+  private intervalElapsed(since: number): boolean {
+    return this.now().getTime() - since >= this.licenceIntervalMs - this.heartbeatIntervalMs / 2;
   }
 
   /**
@@ -947,16 +1032,16 @@ export class LicenceManager {
 
   // ---- timers ---------------------------------------------------------------------------------
 
-  /** Heartbeat every 5 minutes; the licence is pulled by the heartbeat (new revision or hourly). */
+  /** Heartbeat every 5 minutes; the licence is pulled by the heartbeat (new revision or each licence interval). */
   start(): void {
     if (this.heartbeatTimer || !this.client) return;
     const tick = () => {
       // Tracked so a shutdown keeps the database open until a refresh already running settled.
       const cycle = (async () => {
         await this.retryPendingActivation();
-        // Key rotations are picked up hourly even when no licence needs them yet, so a gateway
-        // that is offline across a rotation does not depend on one unknown_key to catch up.
-        // An expired trusted set is not left waiting for the hourly sync.
+        // Key rotations are picked up each licence interval even when no licence needs them yet, so a
+        // gateway that is offline across a rotation does not depend on one unknown_key to catch up.
+        // An expired trusted set is not left waiting for the next sync.
         // A database error here (SQLITE_BUSY) must not cost the heartbeat: log it, go on, and the
         // next tick looks again.
         let keysExpired = false;
@@ -966,7 +1051,7 @@ export class LicenceManager {
         } catch (err) {
           this.logger.warn({ err }, 'Local licence evaluation failed before the refresh; retrying');
         }
-        if (keysExpired || this.now().getTime() - this.lastKeySyncAt >= this.licenceIntervalMs) {
+        if (keysExpired || this.intervalElapsed(this.lastKeySyncAt)) {
           this.lastKeySyncAt = this.now().getTime();
           // Same as above: a failed key sync (SQLITE_BUSY, a parse error) must not skip the heartbeat.
           try {

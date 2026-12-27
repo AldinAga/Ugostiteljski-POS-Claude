@@ -31,6 +31,7 @@ import {
   forgetCloudBoard,
   forgetCloudStations,
   isMirroredItem,
+  findMirrorOrder,
   isOffBoardItem,
   readCloudStations,
   readMirror,
@@ -39,6 +40,7 @@ import {
   type CachedStation,
   type MirrorItemStatus,
 } from './kds-cloud-mirror.js';
+import type { ExpoItemStatus, ExpoRow } from './kds-local-expo.js';
 
 export type KdsItemStatus = 'queued' | 'preparing' | 'ready' | 'cancelled';
 export type KdsBumpTarget = 'preparing' | 'ready';
@@ -58,6 +60,8 @@ const mirrorRank = (status: string): number =>
 
 /** How long a finished (ready) item stays on the board, as the cloud's RECALL_WINDOW_SECONDS. */
 export const READY_WINDOW_SECONDS = 300;
+/** How long a finished local item stays on the offline expo view (the cloud board's 300 s is too short for a pass). */
+export const EXPO_READY_WINDOW_SECONDS = 3600;
 // There is deliberately no age cut on an open item: the cloud board has none, so a ticket sent
 // yesterday and never bumped is still on this board. Only the cloud COPY has a 12 h bound, and that
 // is "not refreshed for 12 h" (kds-cloud-mirror.ts MIRROR_MAX_AGE_HOURS), never the item's own age.
@@ -469,6 +473,24 @@ export class LocalKdsService {
     ];
   }
 
+  /**
+   * Every item the till has voided for this tenant and location. The cloud's board lists a dish as
+   * live until it has heard the void, and the held list only knows dishes inside its time windows
+   * or with a kitchen row, so the till's word needs this complete list to win.
+   * shortcut: unbounded (voided rows are few and stay for audit), upgrade to a business-date
+   * window if a location ever voids thousands of lines.
+   */
+  voidedItemIds(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): Set<string> {
+    const rows = this.db
+      .prepare(
+        `SELECT oi.id FROM local_order_items oi
+         JOIN local_orders o ON o.id = oi.local_order_id
+         WHERE o.tenant_id = ? AND o.location_id = ? AND oi.status = 'voided'`
+      )
+      .all(scope.tenantId, scope.locationId) as Array<{ id: string }>;
+    return new Set(rows.map((r) => r.id));
+  }
+
   /** Local changes the cloud has not acknowledged yet (the overlay the board has to show). */
   pendingSyncCount(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): number {
     this.reconcileDeadLettered(scope);
@@ -836,7 +858,7 @@ export class LocalKdsService {
     const rows = this.db
       .prepare(
         `SELECT k.item_id, k.local_order_id, k.station_id, k.status, k.local_revision,
-                k.pending_sync, k.sent_at, k.ready_at,
+                k.pending_sync, k.sent_at, k.ready_at, k.cancelled_by,
                 (SELECT b.sync_result FROM kds_bump_log b
                   WHERE b.tenant_id = k.tenant_id AND b.item_id = k.item_id
                   ORDER BY b.new_revision DESC LIMIT 1) AS last_sync_result,
@@ -848,9 +870,15 @@ export class LocalKdsService {
          JOIN local_orders o ON o.id = k.local_order_id
               AND o.tenant_id = k.tenant_id AND o.location_id = k.location_id
          WHERE k.tenant_id = ? AND k.location_id = ?
-           AND oi.status <> 'voided'
+           AND (oi.status <> 'voided' OR (k.status = 'cancelled' AND k.cancelled_by = 'local'))
            AND ((k.status IN ('queued', 'preparing', 'ready')
                  AND (k.status <> 'ready' OR k.ready_at >= ?))
+                -- Cancelled at the till (voidItem) after it was sent: stays struck through for the
+                -- hold time, so the kitchen sees the cancel instead of the dish vanishing.
+                -- Not a dish that was ready long ago (it already left the board): a late void must not
+                -- bring it back for 12 h.
+                OR (k.status = 'cancelled' AND k.cancelled_by = 'local' AND k.cancelled_at >= ?
+                    AND (k.ready_at IS NULL OR k.ready_at >= ?))
                 -- Cancelled in the cloud (by its snapshot) after the kitchen tapped it, and that tap
                 -- was refused: the kitchen must still see it, flagged, until the hold runs out.
                 OR (k.status = 'cancelled'
@@ -865,7 +893,14 @@ export class LocalKdsService {
                                         OR b.sync_result LIKE 'delivered:transition_not_allowed%'))))
          ORDER BY k.sent_at ASC, k.item_id ASC`
       )
-      .all(scope.tenantId, scope.locationId, readyAfter, heldSince) as BoardRow[];
+      .all(
+        scope.tenantId,
+        scope.locationId,
+        readyAfter,
+        heldSince,
+        readyAfter,
+        heldSince
+      ) as BoardRow[];
 
     let unroutedCount = 0;
     let otherStationCount = 0;
@@ -887,31 +922,60 @@ export class LocalKdsService {
 
       let order = orders.get(r.local_order_id);
       if (!order) {
-        order = {
-          orderId: r.local_order_id,
-          // The cloud number does not exist yet; the screen shows the local one and says so.
-          orderNumber: `L-${r.local_sequence}`,
-          orderNumberPending: true,
-          localOnly: true,
-          status: 'sent',
-          type: r.order_type,
-          guestCount: r.guest_count,
-          tableId: r.table_id,
-          tableName: null,
-          areaName: null,
-          note: r.order_note,
-          openedAt: r.sent_at,
-          elapsedSeconds: secondsBetween(r.sent_at, nowMs),
-          slaState: 'ok',
-          items: [],
-          readyItems: [],
-          cancelledItems: [],
-        };
+        // An order the cloud board has shown (taken over from the cloud, or a QR order) keeps the
+        // card the kitchen already knows: its number, table and age, not "L-n" and a fresh clock.
+        const known = findMirrorOrder(this.db, scope, r.local_order_id);
+        order = known
+          ? {
+              orderId: r.local_order_id,
+              orderNumber: known.orderNumber ?? r.local_order_id.slice(0, 8),
+              orderNumberPending: false,
+              localOnly: false,
+              mirrored: true,
+              status: known.status ?? 'sent',
+              type: known.type ?? r.order_type,
+              guestCount: known.guestCount ?? r.guest_count,
+              tableId: known.tableId ?? r.table_id,
+              tableName: known.tableName ?? null,
+              areaName: known.areaName ?? null,
+              note: known.note ?? r.order_note,
+              openedAt: known.openedAt ?? r.sent_at,
+              elapsedSeconds: secondsBetween(known.openedAt ?? r.sent_at, nowMs),
+              slaState: 'ok',
+              items: [],
+              readyItems: [],
+              cancelledItems: [],
+            }
+          : {
+              orderId: r.local_order_id,
+              // The cloud number does not exist yet; the screen shows the local one and says so.
+              orderNumber: `L-${r.local_sequence}`,
+              orderNumberPending: true,
+              localOnly: true,
+              status: 'sent',
+              type: r.order_type,
+              guestCount: r.guest_count,
+              tableId: r.table_id,
+              tableName: null,
+              areaName: null,
+              note: r.order_note,
+              openedAt: r.sent_at,
+              elapsedSeconds: secondsBetween(r.sent_at, nowMs),
+              slaState: 'ok',
+              items: [],
+              readyItems: [],
+              cancelledItems: [],
+            };
         orders.set(r.local_order_id, order);
       }
       // A held item is one the cloud cancelled (its snapshot set the row): its own status is
       // `cancelled`, never what the kitchen tapped, so no screen offers a button for it.
-      const syncFailed = held ? 'item_cancelled' : syncFailureReason(r.last_sync_result);
+      // Its own reason when the till cancelled it: "cancelled in the cloud" would be false here.
+      const syncFailed = held
+        ? r.cancelled_by === 'local'
+          ? 'item_cancelled_at_till'
+          : 'item_cancelled'
+        : syncFailureReason(r.last_sync_result);
       const item: LocalBoardItem = {
         id: r.item_id,
         productName: r.product_name,
@@ -931,7 +995,12 @@ export class LocalKdsService {
         course: null,
         displayOrder: null,
         sentAt: r.sent_at,
-        elapsedSeconds: secondsBetween(r.sent_at, nowMs),
+        // A ready item counts from when it became ready, as the cloud board does (T-042): otherwise
+        // one order shows the cloud's 00:50 beside the local 03:44 after an outage.
+        elapsedSeconds: secondsBetween(
+          r.status === 'ready' && r.ready_at ? r.ready_at : r.sent_at,
+          nowMs
+        ),
         slaState: 'ok',
         modifiers: parseModifiers(r.modifiers_json),
         pendingSync: r.pending_sync === 1,
@@ -1071,6 +1140,83 @@ export class LocalKdsService {
     return this.board(scope, { ...options, heldOnly: true }).orders;
   }
 
+  /**
+   * The live items of the expo view (see kds-local-expo.ts): the orders this gateway runs itself.
+   *
+   * - Local rows: queued/preparing always; ready only while the order is open (a paid order stays
+   *   on the board by its items, rule 4, but a finished dish of a closed bill is not expedited).
+   *   Voided and cancelled items are not rows. Nothing older than MIRROR_MAX_AGE_HOURS.
+   *
+   * Orders the cloud holds and this gateway has no kitchen row for (QR guest orders, a till that works
+   * through the cloud) are NOT shown: a station board copy of them can be hours old and bring back an
+   * order the cloud has since finished, cancelled or had paid, and the one cloud answer that could say
+   * which are still live goes just as stale. The route says so on the screen (cloudOrdersHidden).
+   */
+  expoRows(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): ExpoRow[] {
+    const nowIso = this.now().toISOString();
+    const oldest = new Date(Date.parse(nowIso) - MIRROR_MAX_AGE_HOURS * 3_600_000).toISOString();
+    const readyAfter = new Date(
+      Date.parse(nowIso) - EXPO_READY_WINDOW_SECONDS * 1000
+    ).toISOString();
+    const rows: ExpoRow[] = [];
+
+    const local = this.db
+      .prepare(
+        `SELECT k.item_id, k.local_order_id, k.station_id, k.status, k.sent_at, k.ready_at,
+                o.table_id, o.local_sequence
+         FROM local_kds_items k
+         JOIN local_order_items oi ON oi.id = k.item_id AND oi.local_order_id = k.local_order_id
+         JOIN local_orders o ON o.id = k.local_order_id
+              AND o.tenant_id = k.tenant_id AND o.location_id = k.location_id
+         WHERE k.tenant_id = ? AND k.location_id = ?
+           AND oi.status <> 'voided' AND k.sent_at >= ?
+           AND o.stale_at IS NULL
+           AND (k.status IN ('queued', 'preparing')
+                OR (k.status = 'ready' AND o.closed_at IS NULL))
+         ORDER BY k.sent_at ASC, k.item_id ASC`
+      )
+      .all(scope.tenantId, scope.locationId, oldest) as Array<{
+      item_id: string;
+      local_order_id: string;
+      station_id: string | null;
+      status: ExpoItemStatus;
+      sent_at: string;
+      ready_at: string | null;
+      table_id: string | null;
+      local_sequence: number;
+    }>;
+    // An order whose every item is finished waits on the pass only so long: one nobody collected for
+    // the window is no longer something the pass is waiting on. An order with a dish still cooking
+    // keeps its finished stations, however long ago they finished (the cell shows what is left).
+    const waiting = new Map<string, boolean>();
+    for (const r of local) {
+      const stillOnPass = r.status !== 'ready' || r.ready_at === null || r.ready_at >= readyAfter;
+      waiting.set(r.local_order_id, (waiting.get(r.local_order_id) ?? false) || stillOnPass);
+    }
+    const headers = new Map<string, Record<string, any> | null>();
+    for (const r of local) {
+      if (!waiting.get(r.local_order_id)) continue;
+      if (!headers.has(r.local_order_id)) {
+        headers.set(r.local_order_id, findMirrorOrder(this.db, scope, r.local_order_id));
+      }
+      const known = headers.get(r.local_order_id);
+      rows.push({
+        orderId: r.local_order_id,
+        orderNumber: known?.orderNumber ?? `L-${r.local_sequence}`,
+        orderStatus: known?.status ?? 'sent',
+        tableId: known?.tableId ?? r.table_id,
+        tableName: known?.tableName ?? null,
+        areaName: known?.areaName ?? null,
+        stationKey: r.station_id,
+        status: r.status,
+        sentAt: r.sent_at,
+        readyAt: r.ready_at,
+      });
+    }
+
+    return rows;
+  }
+
   /** Records the cloud's board answer for this screen. False = not a board, nothing written. */
   mirrorCloudBoard(
     scope: Pick<KdsScope, 'tenantId' | 'locationId'>,
@@ -1179,6 +1325,7 @@ interface BoardRow {
   status: KdsItemStatus;
   local_revision: number;
   pending_sync: number;
+  cancelled_by: 'local' | 'cloud' | null;
   last_sync_result: string | null;
   sent_at: string;
   ready_at: string | null;

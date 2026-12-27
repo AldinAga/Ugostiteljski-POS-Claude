@@ -397,6 +397,15 @@ describe('LocalKdsService', () => {
       expect(done.orders[0].readyItems[0]).toMatchObject({ id: 'order-1-grill', status: 'ready' });
     });
 
+    it('a ready item ages from when it became ready, not from the order send (T-042)', () => {
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'preparing' });
+      clock += 180_000;
+      kds.bump(SCOPE, 'order-1-grill', { orderId: 'order-1', toStatus: 'ready' });
+      clock += 50_000;
+      const ready = kds.board(SCOPE, { stationId: 'grill' }).orders[0].readyItems[0];
+      expect(ready.elapsedSeconds).toBe(50);
+    });
+
     it('an item sent WITHOUT a station is on every station board, flagged unrouted, never dropped', () => {
       for (const station of ['bar', 'grill', 'no-such-station']) {
         const board = kds.board(SCOPE, { stationId: station });
