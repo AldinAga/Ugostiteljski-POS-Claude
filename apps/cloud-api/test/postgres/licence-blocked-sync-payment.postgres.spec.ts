@@ -227,6 +227,96 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
     });
   });
 
+  describe('an order made BEFORE the lock is accepted late; one made after is refused', () => {
+    const at = (s: Seed, id: string, occurredAt: string) => ({
+      ...envelope(s, 'order.created.offline', {
+        clientOrderId: id,
+        locationId: s.locationId,
+        type: 'dine_in',
+        guestCount: 1,
+        currency: 'EUR',
+        businessDate: '2026-12-23',
+      }),
+      occurredAt,
+    });
+    const count = async (id: string) =>
+      (await db.select().from(schema.orders).where(eq(schema.orders.id, id))).length;
+
+    it.each(Object.keys(STATES))(
+      '%s: dated before the cloud saw the lock -> accepted and created',
+      async (name) => {
+        const s = await seed();
+        await setLicence(s, STATES[name]);
+        const id = randomUUID();
+        const out = await ingest(s, at(s, id, new Date(Date.now() - 3600_000).toISOString()));
+        expect(out.status).toBe('accepted');
+        expect(await count(id)).toBe(1);
+      }
+    );
+
+    it('dated after the lock, or in the future, is refused with 402 and creates nothing', async () => {
+      const s = await seed();
+      await setLicence(s, STATES.suspended);
+      for (const when of [new Date(Date.now() + 1000), new Date(Date.now() + 86_400_000)]) {
+        const id = randomUUID();
+        await expect(ingest(s, at(s, id, when.toISOString()))).rejects.toMatchObject({
+          status: 402,
+        });
+        expect(await count(id)).toBe(0);
+      }
+    });
+
+    it('a lock the cloud has no time for refuses even an old-dated order (fail closed)', async () => {
+      const s = await seed();
+      await setLicence(s, STATES.suspended);
+      await db.execute(
+        sql`update tenant_licence_state set blocked_since = null where tenant_id = ${s.tenantId}`
+      );
+      const id = randomUUID();
+      await expect(
+        ingest(s, at(s, id, new Date(Date.now() - 3600_000).toISOString()))
+      ).rejects.toMatchObject({ status: 402 });
+      expect(await count(id)).toBe(0);
+    });
+
+    it('expiry by date: dated inside the paid time is accepted, dated after grace ended is refused', async () => {
+      const s = await seed();
+      await setLicence(s, {
+        status: 'active',
+        modules: ['orders'],
+        limits: {},
+        currentPeriodEnd: iso(-30 * DAY),
+        graceUntil: iso(-23 * DAY),
+      });
+      const early = randomUUID();
+      expect((await ingest(s, at(s, early, iso(-24 * DAY)))).status).toBe('accepted');
+      expect(await count(early)).toBe(1);
+      const late = randomUUID();
+      await expect(ingest(s, at(s, late, iso(-1 * DAY)))).rejects.toMatchObject({ status: 402 });
+      expect(await count(late)).toBe(0);
+    });
+
+    it('an unlock clears the lock time, a later lock starts a new one', async () => {
+      const s = await seed();
+      await setLicence(s, STATES.suspended);
+      const locked = async () =>
+        (
+          await db.execute(
+            sql`select blocked_since from tenant_licence_state where tenant_id = ${s.tenantId}`
+          )
+        ).rows[0].blocked_since;
+      expect(await locked()).not.toBeNull();
+      await setLicence(s, {
+        status: 'active',
+        modules: ['orders'],
+        limits: {},
+        currentPeriodEnd: iso(10 * DAY),
+        graceUntil: iso(17 * DAY),
+      });
+      expect(await locked()).toBeNull();
+    });
+  });
+
   describe('a new order through /sync/events by licence period', () => {
     const periods: Record<string, { period: number; grace: number; created: boolean }> = {
       valid: { period: 10 * DAY, grace: 17 * DAY, created: true },

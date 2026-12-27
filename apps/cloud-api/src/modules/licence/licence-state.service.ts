@@ -22,6 +22,11 @@ export interface RequestLicence {
    * restaurant (may still settle open bills) from one that was never licensed.
    */
   parentNone?: boolean;
+  /**
+   * Server time the lock began, set with state EXPIRED. The earlier of the cloud's own record of
+   * when it first saw the lock and the end of the grace window. Undefined = unknown: refuse.
+   */
+  lockedSince?: Date;
 }
 
 const EMPTY: RequestLicence = { state: 'NONE', modules: new Set(), limits: {} };
@@ -34,6 +39,7 @@ interface LicenceRow {
   graceUntil: Date | null;
   /** The parent's subscription verdict ('cancelled', 'canceled', ...). Only read once the row is expired. */
   subscriptionStatus?: string | null;
+  blockedSince?: Date | null;
 }
 
 /**
@@ -68,6 +74,11 @@ function expiredReason(row: LicenceRow): LicenceReason {
  * 'active' must not outlive its own grace window. "Don't know" is never "unlocked" - a row
  * whose grace_until has passed is EXPIRED even though nobody told us so.
  */
+function earliest(...dates: Array<Date | null | undefined>): Date | undefined {
+  const real = dates.filter((d): d is Date => d instanceof Date);
+  return real.length ? new Date(Math.min(...real.map((d) => d.getTime()))) : undefined;
+}
+
 export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestLicence {
   // No row, never checked (status NULL) and the parent's own 'none' all mean "not licensed".
   if (row?.status === 'none') return { ...EMPTY, parentNone: true };
@@ -79,6 +90,10 @@ export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestL
     modules: new Set(),
     limits: {},
     reason,
+    lockedSince: earliest(
+      row.blockedSince,
+      row.graceUntil && row.graceUntil.getTime() <= now.getTime() ? row.graceUntil : null
+    ),
     // Only a genuine expiry may be read after the fact (the owner's rule); a block is locked completely.
     lapsedReadable: reason === 'expired',
   });

@@ -26,7 +26,7 @@ import {
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
 import { parseEventTime } from './event-time';
 import { FiscalMirrorService } from '../fiscal/fiscal-mirror.service';
-import { LicenceStateService } from '../licence/licence-state.service';
+import { LicenceStateService, type RequestLicence } from '../licence/licence-state.service';
 import { licenceRefusal } from '../licence/licence-refusal';
 
 /** The acting-employee fields every offline void event carries. */
@@ -598,6 +598,20 @@ export class SyncService {
    * logic (reference integrity, order_number generation, status history) — idempotent on
    * `clientOrderId`, which becomes the real order's id.
    */
+  /**
+   * Owner ruling: an order taken while the licence was valid is accepted when it arrives late.
+   * occurredAt comes from the till, so it only counts when it lies BEFORE a time the cloud holds
+   * itself (lockedSince: first seen locked, or the end of grace), and not in the future. No known
+   * lock time (NONE, or a lock from before the column) means refuse. A gateway that lies about
+   * occurredAt can still claim a time inside the lock window it was not offline for; see the
+   * report for the limit.
+   */
+  private madeBeforeTheLock(occurredAt: string | undefined, licence: RequestLicence): boolean {
+    if (licence.state !== 'EXPIRED' || !licence.lockedSince) return false;
+    const at = parseEventTime(occurredAt);
+    return !!at && at.getTime() < licence.lockedSince.getTime() && at.getTime() <= Date.now();
+  }
+
   private async applyOrderCreatedOffline(
     tenantId: string,
     deviceId: string,
@@ -618,7 +632,8 @@ export class SyncService {
           .from(schema.orders)
           .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)))
           .limit(1);
-        if (!known) throw licenceRefusal(licence);
+        if (!known && !this.madeBeforeTheLock(dto.occurredAt, licence))
+          throw licenceRefusal(licence);
       }
     }
 
