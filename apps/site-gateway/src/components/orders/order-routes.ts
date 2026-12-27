@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
+import { ReceiptModeError, type ReceiptModeService } from '../fiscal/receipt-mode.service.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
 import {
   requireEmployee,
@@ -74,7 +75,9 @@ export function registerOrderRoutes(
   // Required, not optional: a caller that forgot it would otherwise get void routes that check
   // only the device again (core/employee-assertion.ts).
   employeeAuth: EmployeeAssertionVerifier,
-  cloudOrders: CloudOrderClient = new UnconfiguredCloudOrderClient()
+  cloudOrders: CloudOrderClient = new UnconfiguredCloudOrderClient(),
+  // Without it a 'non_fiscal' closing is refused (fail closed) and no kind is stamped.
+  receiptMode?: ReceiptModeService
 ): void {
   gateway.post(
     '/orders',
@@ -574,6 +577,11 @@ export function registerOrderRoutes(
             reference: Type.Optional(Type.String({ maxLength: 150 })),
             employeeId: Type.Optional(Type.String({ maxLength: 64 })),
             cashSessionId: Type.Optional(Type.String({ maxLength: 64 })),
+            // Read only on the payment that closes the bill. 'fiscal' (default) or 'non_fiscal';
+            // what is APPLIED comes back in the response and is what the till prints.
+            receiptKind: Type.Optional(
+              Type.Union([Type.Literal('fiscal'), Type.Literal('non_fiscal')])
+            ),
             allocations: Type.Optional(
               Type.Array(
                 Type.Object(
@@ -594,6 +602,7 @@ export function registerOrderRoutes(
     async (request, reply) => {
       const { localOrderId } = request.params as { localOrderId: string };
       const body = request.body as {
+        receiptKind?: 'fiscal' | 'non_fiscal';
         id?: string;
         methodType?: string;
         amountMinor?: number;
@@ -610,7 +619,8 @@ export function registerOrderRoutes(
       // other tender a 400.
       const methodType = body.methodType ?? 'cash';
 
-      if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
+      const paidOrder = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
+      if (!paidOrder) {
         return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
       }
 
@@ -625,17 +635,40 @@ export function registerOrderRoutes(
           employeeId: body.employeeId,
           cashSessionId: body.cashSessionId,
           allocations: body.allocations,
+          closingGuard: (closes) => {
+            if (!receiptMode) {
+              if (body.receiptKind === 'non_fiscal') {
+                throw new ReceiptModeError(
+                  'NON_FISCAL_NOT_ALLOWED',
+                  'Nefiskalni račun nije dostupan na ovom gateway-u.'
+                );
+              }
+              return null;
+            }
+            const scope = { tenantId: paidOrder.tenant_id, locationId: paidOrder.location_id };
+            return receiptMode.resolveClosing(scope, localOrderId, body.receiptKind, closes);
+          },
         });
 
         if (!result) {
           return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
         }
 
+        // The kind that was really applied, never the one asked for: a 'fiscal' request in training
+        // mode comes back 'training', and the till prints by this field.
+        const applied = result.order.receipt_kind;
         return reply.status(201).send({
           ...toPaymentResponse(localOrderService, result.order, result.payment),
           summary: toSummaryResponse(localOrderService, result.order, result.summary),
+          receiptKind: applied,
+          trainingMode: applied === 'training',
         });
       } catch (error) {
+        if (error instanceof ReceiptModeError) {
+          return reply
+            .status(error.code === 'RECEIPT_KIND_NOT_ON_CLOSING_PAYMENT' ? 400 : 409)
+            .send({ error: error.message, code: error.code });
+        }
         if (error instanceof PaymentGuardError) return sendGuardError(reply, error);
         logger.error({ err: error }, 'Failed to record local payment');
         return reply.status(500).send({ error: 'Failed to record payment' });

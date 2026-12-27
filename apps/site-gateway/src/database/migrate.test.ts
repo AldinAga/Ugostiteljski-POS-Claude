@@ -809,3 +809,41 @@ describe('runMigrations v29 — local kitchen state', () => {
     db.close();
   });
 });
+
+describe('runMigrations v35 — receipt kind on documents and orders', () => {
+  it('a v34 database gains receipt_kind: old documents are real fiscal ones, old orders unstamped', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    db.exec(`ALTER TABLE fiscal_documents DROP COLUMN receipt_kind;
+             ALTER TABLE local_orders DROP COLUMN receipt_kind;
+             DROP TABLE fiscal_training_state; DROP TABLE fiscal_training_changes;
+             DROP TABLE fiscal_proforma_prints;
+             DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (34);`);
+    db.prepare(
+      `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type, total_amount_minor, status)
+       VALUES ('d1', 't', 'l', 'o', 'Normal', 'Sale', 100, 'succeeded')`
+    ).run();
+    db.prepare(
+      `INSERT INTO local_orders (id, tenant_id, location_id, type, currency, business_date, local_sequence) VALUES ('o1', 't', 'l', 'dine_in', 'RSD', '2026-12-01', 1)`
+    ).run();
+
+    runMigrations(db);
+
+    // A document issued before the choice existed was a real receipt. If the default said anything
+    // else it would not count as real and a location that already sold could switch training on.
+    expect(
+      (db.prepare('SELECT receipt_kind FROM fiscal_documents').get() as any).receipt_kind
+    ).toBe('fiscal');
+    expect(
+      (db.prepare('SELECT receipt_kind FROM local_orders').get() as any).receipt_kind
+    ).toBeNull();
+    expect(columns(db, 'fiscal_training_state')).toContain('closed_at');
+    expect(columns(db, 'fiscal_training_changes')).toContain('after_enabled');
+    expect(columns(db, 'fiscal_proforma_prints')).toContain('paid_minor');
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(
+      SCHEMA_VERSION
+    );
+    expect(() => runMigrations(db)).not.toThrow();
+    db.close();
+  });
+});
