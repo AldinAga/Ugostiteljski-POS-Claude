@@ -40,6 +40,40 @@ je `ENTITLEMENT_HARD_LOCK_ACTIONS`, podrazumevano:
 ## Poznate rupe
 
 - Nema upozorenja "licenca uskoro ističe". Test `tells the worker in Serbian that the licence is
-  about to expire` je `it.fails` i pocrveneće onog dana kad se upozorenje doda.
-- Pitanje da li nova narudžbina sme da stigne kroz `/sync/events` pod blokom još nije odlučeno
-  (LICENSING-100, tačka 3).
+about to expire` je `it.fails` i pocrveneće onog dana kad se upozorenje doda.
+- Da li cloud zaista prihvata staru narudžbinu (odluka ispod) i po kom vremenu, tek treba da
+  se uskladi sa cloud-api (chat 9); gateway danas ne šalje vreme koje se može proveriti (vidi dole).
+
+## Kasna narudžbina posle blokade
+
+Odluka vlasnika (27.12.2026): "Prihvati staru". Narudžbina napravljena PRE blokade prihvata se u
+cloudu čak i kad stigne posle nje; napravljena posle blokade ne.
+
+Šta gateway radi danas, po kodu:
+
+- Nova narudžbina posle zaključavanja se ne pravi (423 na kasi), pa kasna narudžbina može da
+  nastane samo iz reda koji je već bio napravljen pre blokade.
+- Red za slanje (`outbox`) ne staje zbog blokade na gateway-u. Kad cloud odgovori licencnim razlogom
+  (402, 423, `licence_blocked`, `subscription_expired`, `no_entitlement`), red se ne baca i ne računa
+  kao greška: ostaje u redu, označen `Held: `, i šalje se ponovo na `licenceHoldMs` (polovina do
+  cele vrednosti), uz očuvan redosled po narudžbini. Kad licenca ponovo važi, stiže sve što je čekalo.
+- Šta se šalje u svakom događaju (`POST /sync/events`): `eventId`, `aggregateId`, `eventType`
+  (npr. `order.created.offline`), `occurredAt`, `tenantId`, `gatewayId` i telo. Ključ
+  idempotentnosti je `X-Idempotency-Key = eventId`, pa ponovljeno slanje ne duplira.
+
+Šta cloud NE može da pouzdano utvrdi iz toga, i predlog za chat 9:
+
+- `occurredAt` je trenutak upisa u red, uzet iz SQLite (`datetime('now')`): oblik
+  `YYYY-MM-DD HH:MM:SS` u UTC, bez `T` i `Z`, sa sekundom, po satu računara, ne po pouzdanom satu.
+  Telo `order.created.offline` nema vreme nastanka narudžbine. Da bi "napravljena pre blokade" bilo
+  proverljivo, treba jedno od dva: (a) gateway u telo dodaje `createdAt` u ISO obliku sa `Z`, iz
+  pouzdanog sata (isti sat kojim se vodi `lockedAt`), ili (b) cloud poredi `occurredAt` sa trenutkom
+  blokade koji sam zna (suspenzija u Centralnom adminu), uz toleranciju od jedne sekunde.
+- Gateway zna svoj trenutak zaključavanja (`lockedAt`, donja granica: poslednji put kad je kasa
+  sigurno bila otključana), ali ga ne šalje. Treba odlučiti da li cloud ide po svom vremenu blokade
+  (suspenzija, otkazivanje) ili po `lockedAt` gateway-a; za istek roka važi `grace_until`.
+- Račun koji se u gateway-u fiskalizuje posle blokade već ima isto pravilo (`created_at + 1 s`
+  mora biti pre `lockedAt`, inače se odbija). Isto pravilo bi trebalo da vodi i cloud.
+
+Dok se ovo ne uskladi, gateway ništa ne menja: red čeka i šalje se čim cloud prihvati. Nijedan
+test na gateway-u ne dokazuje prihvatanje starih narudžbina, jer to odlučuje cloud.
