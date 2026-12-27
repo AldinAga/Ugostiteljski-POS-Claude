@@ -224,7 +224,9 @@ export class OrderAdoptionService {
         )
       )
       .orderBy(asc(schema.payments.createdAt));
-    const paymentIds = payments.map((p: any) => p.id);
+    // Only CAPTURED payments name lines, as in loadItemBalances: a refunded or partly refunded
+    // payment must not keep a line marked as paid on the till.
+    const paymentIds = payments.filter((p: any) => p.status === 'captured').map((p: any) => p.id);
     const allocationRows = paymentIds.length
       ? await tx
           .select({
@@ -278,12 +280,19 @@ export class OrderAdoptionService {
         methodType: p.methodType,
         status: p.status,
         amountMinor: netHeldAmount(p),
-        allocations: allocationRows
-          .filter((a: any) => a.paymentId === p.id)
-          .map((a: any) => ({ orderItemId: a.orderItemId as string, amountMinor: a.amountMinor })),
+        allocations: sumByLine(allocationRows.filter((a: any) => a.paymentId === p.id)),
       })),
     };
   }
+}
+
+/** One entry per line: a payment may hold several rows for the same line, the till needs the sum. */
+function sumByLine(
+  rows: Array<{ orderItemId: string; amountMinor: number }>
+): Array<{ orderItemId: string; amountMinor: number }> {
+  const byLine = new Map<string, number>();
+  for (const r of rows) byLine.set(r.orderItemId, (byLine.get(r.orderItemId) ?? 0) + r.amountMinor);
+  return [...byLine].map(([orderItemId, amountMinor]) => ({ orderItemId, amountMinor }));
 }
 
 /**
