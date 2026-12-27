@@ -242,7 +242,8 @@ export class ParentDouble {
       entry.publicKey === publicKey &&
       this.installations.get(entry.installationId)?.status === 'active'
     ) {
-      return json(201, {
+      // 200, as the Admin Panel answers a replay (docs/installation-api.md); the first one is 201.
+      return json(200, {
         installationId: entry.installationId,
         license: this.licence,
         keySet: this.keySets[this.keySets.length - 1],
