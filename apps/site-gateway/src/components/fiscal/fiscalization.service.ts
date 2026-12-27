@@ -675,7 +675,7 @@ export class FiscalizationService {
   }
 
   /** The document, only if it belongs to this tenant AND location; otherwise null (-> 404). */
-  private getScoped(scope: FiscalScope, documentId: string): FiscalDocumentRow | null {
+  getScoped(scope: FiscalScope, documentId: string): FiscalDocumentRow | null {
     const doc = this.getById(documentId);
     if (!doc || doc.tenant_id !== scope.tenantId || doc.location_id !== scope.locationId) {
       return null;
@@ -1005,6 +1005,140 @@ export class FiscalizationService {
     const profile = this.getActiveProfile(original.tenant_id, original.location_id);
     if (!profile) return false;
     return original.total_amount_minor > (profile.storno_approval_threshold_minor ?? 0);
+  }
+
+  /**
+   * A person puts a receipt that gave up (`failed_terminal`) back in the queue. It is the SAME
+   * document, so the worker sends the same RequestId and body (fiscal-retry-idempotency.test.ts):
+   * if the PFR did take an earlier attempt, a device that deduplicates by RequestId answers with
+   * that receipt instead of issuing a second one. No new row is created and nothing is sent from
+   * here; the next worker tick does the sending, so a double tap and the worker cannot both send.
+   *
+   * The guard is the UPDATE itself (claim, don't check-then-write): it only matches a row that is
+   * still `failed_terminal`, and `changes` says whether this call won. Only a sale can be resent;
+   * a failed storno already gives up its slot and is simply issued again from the till.
+   */
+  resend(scope: FiscalScope, documentId: string, employee: FiscalEmployee): FlowResult {
+    const doc = this.getScoped(scope, documentId);
+    if (!doc) return { kind: 'not_found' };
+    if (doc.transaction_type !== 'Sale' || doc.invoice_type === 'Copy') {
+      return refused('NOT_RESENDABLE', 'Ovaj dokument se ne može poslati ponovo.');
+    }
+    if (!doc.request_payload) {
+      return refused(
+        'REQUEST_UNAVAILABLE',
+        'Za ovaj račun nema sačuvanih stavki, ne može se poslati ponovo. Obavestite supervizora.'
+      );
+    }
+    if (!this.getActiveProfile(doc.tenant_id, doc.location_id)) {
+      return refused(
+        'FISCAL_PROFILE_NOT_CONFIGURED',
+        'Fiskalizacija nije podešena za ovu lokaciju. Obavestite supervizora.'
+      );
+    }
+    // A payment that was voided after the receipt gave up: the money is no longer taken, so a
+    // fiscal receipt for it would be a false one.
+    if (doc.status === 'failed_terminal' && this.paymentNoLongerCovers(doc)) {
+      return refused(
+        'PAYMENT_VOIDED',
+        'Uplata za ovaj račun je poništena ili promenjena, račun se ne šalje. Obavestite supervizora.'
+      );
+    }
+    // The claim and its record are one transaction: no resend without who did it and who approved.
+    const claimed = this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          `UPDATE fiscal_documents
+              SET status = 'failed_retryable', attempt_count = 0, next_attempt_at = NULL
+            WHERE id = ? AND tenant_id = ? AND location_id = ? AND status = 'failed_terminal'`
+        )
+        .run(doc.id, doc.tenant_id, doc.location_id);
+      if (result.changes === 1) {
+        this.db
+          .prepare(
+            `INSERT INTO fiscal_resends (id, fiscal_document_id, tenant_id, location_id,
+               resent_by_employee_id, approved_by_employee_id, approval_assertion,
+               previous_attempt_count, previous_error)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            randomUUID(),
+            doc.id,
+            doc.tenant_id,
+            doc.location_id,
+            employee.employeeId,
+            employee.approval?.approverId ?? '',
+            employee.approval?.assertion ?? '',
+            doc.attempt_count,
+            doc.last_error
+          );
+      }
+      return result;
+    })();
+    const now = this.getById(doc.id) ?? doc;
+    if (claimed.changes !== 1) {
+      // Lost the claim: someone else already resent it (or it was never given up).
+      return now.status === 'succeeded'
+        ? refused('ALREADY_FISCALIZED', 'Račun je već fiskalizovan.')
+        : refused('ALREADY_QUEUED', 'Račun je već vraćen u red za slanje.');
+    }
+    this.logger.warn(
+      {
+        documentId: doc.id,
+        employeeId: employee.employeeId,
+        approverId: employee.approval?.approverId,
+      },
+      'Fiscal document put back in the queue by a person'
+    );
+    return { kind: 'document', document: now };
+  }
+
+  /**
+   * True when this gateway has the order and its captured payments no longer reach the receipt's
+   * total (a payment was voided). Only a normal sale is judged: an advance has no order payments
+   * here. An order this gateway does not know cannot be judged, so it is not refused on a guess.
+   */
+  private paymentNoLongerCovers(doc: FiscalDocumentRow): boolean {
+    if (doc.invoice_type !== 'Normal') return false;
+    const orderId = realOrderId(doc.order_id);
+    const known = this.db
+      .prepare(`SELECT 1 AS x FROM local_orders WHERE id = ? AND tenant_id = ? AND location_id = ?`)
+      .get(orderId, doc.tenant_id, doc.location_id);
+    if (!known) return false;
+    const captured = (
+      this.db
+        .prepare(
+          `SELECT COALESCE(SUM(amount_minor), 0) AS s FROM local_payments
+            WHERE local_order_id = ? AND tenant_id = ? AND location_id = ? AND status = 'captured'`
+        )
+        .get(orderId, doc.tenant_id, doc.location_id) as { s: number }
+    ).s;
+    if (captured < doc.total_amount_minor) return true;
+    // The money may be there but taken another way since the receipt gave up (cash voided, paid by
+    // card): the receipt names the old tender, so it would be false. Judged only when every tender
+    // on the receipt is cash or card, the two methods this gateway records.
+    const tender = parseTender(doc.payments);
+    if (!tender || tender.some((t) => t.paymentType !== 'Cash' && t.paymentType !== 'Card')) {
+      return false;
+    }
+    const sumOf = (type: 'Cash' | 'Card') =>
+      tender.filter((t) => t.paymentType === type).reduce((s, t) => s + t.amountMinor, 0);
+    // A QR bill taken over from the cloud carries its online card payment as 'online', which the
+    // till fiscalizes as Card (paymentMath.ts), so Card counts both.
+    const methods = { cash: ['cash'], card: ['card', 'online'] } as const;
+    const taken = (method: 'cash' | 'card') => {
+      const list = methods[method];
+      return (
+        this.db
+          .prepare(
+            `SELECT COALESCE(SUM(amount_minor), 0) AS s FROM local_payments
+              WHERE local_order_id = ? AND tenant_id = ? AND location_id = ?
+                AND status = 'captured' AND method_type IN (${list.map(() => '?').join(',')})`
+          )
+          .get(orderId, doc.tenant_id, doc.location_id, ...list) as { s: number }
+      ).s;
+    };
+    return sumOf('Cash') !== taken('cash') || sumOf('Card') !== taken('card');
   }
 
   getActiveProfile(tenantId: string, locationId: string): FiscalProfileRow | null {

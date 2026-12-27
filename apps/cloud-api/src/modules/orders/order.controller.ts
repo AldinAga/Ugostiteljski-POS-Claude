@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   ForbiddenException,
@@ -12,6 +13,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { AllowApiKey, RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { licenceRefusal } from '../licence/licence-refusal';
@@ -38,6 +40,7 @@ import {
 
 @ApiTags('narudžbe')
 @Controller('orders')
+@AllowApiKey() // orders, kitchen and non-money status moves for MCP; anything that raises or lowers a bill or closes it is @RejectApiKey (owner: MCP never touches money)
 @RequireModule('orders')
 export class OrderController {
   constructor(
@@ -57,6 +60,16 @@ export class OrderController {
     // This prevents cross-tenant order creation where an attacker in Tenant A
     // could pass tenantId: "tenant-b-id" in the body to create orders for Tenant B.
     // The TenancyGuard validates request.tenantId matches the JWT's tenant claim.
+    // An automation key takes the venue's currency and business day from the server: letting a
+    // caller set them would book an order into another day or currency.
+    if (
+      request.authMethod === 'mcp' &&
+      (data.currency !== undefined || data.businessDate !== undefined)
+    ) {
+      throw new BadRequestException(
+        'currency and businessDate are set by the server for an API key'
+      );
+    }
     const order = { ...data, tenantId: request.tenantId };
     // From the token claim: a QR guest may not open a new bill at a table whose bill a till has
     // taken over (it would never be charged there). Staff calls are unchanged.
@@ -112,6 +125,7 @@ export class OrderController {
   }
 
   @Post(':id/items')
+  @RejectApiKey() // raises the amount of an open bill and a key cannot take it back; a person only
   @RequirePermission('orders.add_item')
   // guest-web cart submit (2/3).
   @GuestAllowed()
@@ -119,6 +133,10 @@ export class OrderController {
   @ApiResponse({ status: 201, description: 'Stavka je dodata' })
   async addItem(@Param('id') id: string, @Body() body: AddOrderItemDto, @Req() request: any) {
     const { employeeId, expectedRevision, ...item } = body;
+    // Owner decision: an automation key never touches money, and a line discount lowers the bill.
+    if (request.authMethod === 'mcp' && item.discountMinor) {
+      throw new ForbiddenException('An API key cannot set a discount; a person does that');
+    }
     // A discount needs orders.discount, checked for the AUTHENTICATED employee (set by the auth
     // guard chain) — never body.employeeId, which the caller writes. @RequirePermission cannot
     // express "only when the body carries a discount", so the check lives here, the same way
@@ -181,6 +199,10 @@ export class OrderController {
         'Otkazivanje i storno ne idu preko ove rute — koristite POST /orders/:id/cancel odnosno storno tok'
       );
     }
+    // Owner decision: closing a bill is money, so a key may move an order along but not close it.
+    if (request.authMethod === 'mcp' && body.status === 'closed') {
+      throw new ForbiddenException('An API key cannot close a bill; a person does that');
+    }
     // After a genuine licence expiry this route (the only status route marked
     // @AllowLapsedLicence) only FINISHES an order that is already in the kitchen: the target must
     // be a finishing status here, and the service checks the order's current status in the same
@@ -225,6 +247,7 @@ export class OrderController {
   // AUTHENTICATED employee and enforced by OrderService.voidItem inside the write. Same rule as
   // the Site Gateway's item-void route and the sync re-check.
   @Patch(':id/items/:itemId/void')
+  @RejectApiKey() // voiding a sent line can close the bill without payment; a person only
   @RequirePermission('orders.add_item')
   @ApiOperation({ summary: 'Poništi stavku narudžbe' })
   @ApiResponse({ status: 200, description: 'Stavka je poništena' })
@@ -251,6 +274,7 @@ export class OrderController {
   }
 
   @Patch(':id/items/:itemId/quantity')
+  @RejectApiKey() // changing a sent line can close the bill without payment; a person only
   @RequirePermission('orders.add_item')
   @ApiOperation({
     summary: 'Izmeni količinu stavke (i pošalji KDS delta event ako je već poslata)',
@@ -281,6 +305,7 @@ export class OrderController {
   }
 
   @Post(':id/cancel')
+  @RejectApiKey() // does not check what was already paid; a person only
   @RequirePermission('orders.cancel_order')
   @ApiOperation({ summary: 'Otkaži narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je otkazana' })
@@ -294,6 +319,7 @@ export class OrderController {
   }
 
   @Post(':id/close')
+  @RejectApiKey() // closing a bill is money (owner decision: MCP never touches money)
   @AllowLapsedLicence()
   @AllowBlockedLicence()
   @RequirePermission('orders.send')
@@ -315,6 +341,7 @@ export class OrderController {
   // orders.force_close ALONE: a manager role need not hold orders.send, and a waiter's
   // orders.send opens nothing here. Reason is mandatory; the service records it with the actor.
   @Post(':id/force-close')
+  @RejectApiKey() // skips payment checks: money bypass stays with a person until the owner decides
   @HttpCode(200)
   @RequirePermission('orders.force_close')
   @ApiOperation({ summary: 'Prinudno zatvori neplaćenu narudžbu (menadžer, uz razlog)' })
@@ -329,6 +356,7 @@ export class OrderController {
   }
 
   @Patch(':id/tip')
+  @RejectApiKey() // overwrites the tip, which is money; a person only
   @RequirePermission('orders.add_item')
   @ApiOperation({ summary: 'Ažuriraj napojnicu' })
   @ApiResponse({ status: 200, description: 'Napojnica je ažurirana' })

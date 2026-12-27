@@ -61,15 +61,16 @@ describe('withDeviceAuthHeaders — employee assertion', () => {
     }
   );
 
-  it.each(['/fiscal/invoices/d-1/refund', '/fiscal/invoices/d-1/copy'])(
-    'sends it on the fiscal till route %s',
-    (url) => {
-      setEmployeeAssertion('signed-assertion-1');
-      expect(withDeviceAuthHeaders(requestConfig(url)).headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe(
-        'signed-assertion-1'
-      );
-    }
-  );
+  it.each([
+    '/fiscal/invoices/d-1/refund',
+    '/fiscal/invoices/d-1/copy',
+    '/fiscal/invoices/d-1/resend',
+  ])('sends it on the fiscal till route %s', (url) => {
+    setEmployeeAssertion('signed-assertion-1');
+    expect(withDeviceAuthHeaders(requestConfig(url)).headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe(
+      'signed-assertion-1'
+    );
+  });
 
   it('does not send it on plain fiscal issuance or listing', () => {
     setEmployeeAssertion('signed-assertion-1');
@@ -255,6 +256,21 @@ describe('withDeviceAuthHeaders — storno approval', () => {
         APPROVAL_ASSERTION_HEADER
       )
     ).toBe('approval-1');
+  });
+
+  it('sends X-Approval-Assertion on the resend route too, and only on exactly that path', () => {
+    saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
+    setApprovalAssertion('approval-1');
+    expect(
+      withDeviceAuthHeaders(requestConfig('/fiscal/invoices/doc-1/resend')).headers.get(
+        APPROVAL_ASSERTION_HEADER
+      )
+    ).toBe('approval-1');
+    for (const url of ['/fiscal/invoices/doc-1/resend/x', '/fiscal/invoices/resend']) {
+      expect(
+        withDeviceAuthHeaders(requestConfig(url)).headers.get(APPROVAL_ASSERTION_HEADER)
+      ).toBeFalsy();
+    }
   });
 
   it.each([

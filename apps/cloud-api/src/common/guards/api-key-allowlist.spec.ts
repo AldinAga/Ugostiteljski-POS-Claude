@@ -19,13 +19,31 @@ const EXPECTED_PREFIXES = [
   '/roster',
 ];
 const EXPECTED_EXACT = [
-  'POST /payments/discounts',
   'PATCH /modules/:moduleKey',
   'PUT /employees/:id',
   'DELETE /employees/:id',
+  // Orders: exact routes, never a prefix, so a new /orders route stays closed until listed.
+  'POST /orders',
+  'POST /orders/:id/send-to-kitchen',
+  'PATCH /orders/:id/status',
+  'POST /kds/stations',
+  'PATCH /kds/stations/:id',
+  'PATCH /kds/items/:itemId/bump',
+  'PATCH /kds/items/:itemId/recall',
+  'POST /guest-requests/:id/acknowledge',
+  'POST /guest-requests/:id/close',
 ];
 /** Under an allowed prefix but still refused: fiscal or credential-like. */
-const EXPECTED_REJECTED = ['POST /catalog/tax-profiles'];
+const EXPECTED_REJECTED = [
+  'POST /catalog/tax-profiles',
+  'POST /orders/:id/items', // raises an open bill, no way back for a key
+  'POST /orders/:id/close', // closing a bill is money (owner decision)
+  'POST /orders/:id/force-close', // skips payment checks
+  'POST /orders/:id/cancel', // does not check paidMinor
+  'PATCH /orders/:id/items/:itemId/void', // can close a bill without payment
+  'PATCH /orders/:id/items/:itemId/quantity', // same
+  'PATCH /orders/:id/tip', // overwrites the tip
+];
 
 const walk = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -109,9 +127,7 @@ describe('mutating routes an automation key can reach', () => {
       return forbidden.some((f) => p === f || p.startsWith(f + '/'));
     });
     expect(hit).toEqual([]);
-    expect(
-      reachable.filter((id) => id.includes('/payments') && id !== 'POST /payments/discounts')
-    ).toEqual([]);
+    expect(reachable.filter((id) => id.includes('/payments'))).toEqual([]);
   });
 
   it('routes refused under an allowed controller are exactly the recorded ones', () => {

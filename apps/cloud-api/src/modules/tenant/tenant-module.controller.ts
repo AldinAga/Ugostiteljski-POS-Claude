@@ -32,6 +32,12 @@ export const KEY_PROTECTED_MODULE_KEYS: ReadonlySet<string> = new Set([
   'subscription',
   'fiscalization',
   'audit',
+  // Money chain (owner decision: an automation key never touches money), with what it needs.
+  'catalog',
+  'orders',
+  'payments',
+  'cash',
+  'receipts',
 ]);
 
 /**

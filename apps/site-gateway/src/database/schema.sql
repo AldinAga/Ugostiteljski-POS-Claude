@@ -317,6 +317,25 @@ CREATE TABLE IF NOT EXISTS fiscal_attempts (
 
 CREATE INDEX IF NOT EXISTS idx_fiscal_attempts_document ON fiscal_attempts(fiscal_document_id);
 
+-- A person put a given-up (failed_terminal) receipt back in the send queue: who did it, who
+-- approved it, and what it had failed with. Written in the same transaction as the status change,
+-- so there is no resend without its record. Local on purpose: the cloud's event list is fixed and
+-- does not know this event yet. No FK, like fiscal_attempts: it must outlive a purged document.
+CREATE TABLE IF NOT EXISTS fiscal_resends (
+  id TEXT PRIMARY KEY,
+  fiscal_document_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  resent_by_employee_id TEXT NOT NULL,
+  approved_by_employee_id TEXT NOT NULL,
+  approval_assertion TEXT NOT NULL,
+  previous_attempt_count INTEGER NOT NULL,
+  previous_error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_fiscal_resends_document ON fiscal_resends(fiscal_document_id);
+
 -- Local-first order CREATE (Phase 2 offline-POS slice 1 of N; see
 -- docs/superpowers/specs/2026-08-18-offline-order-creation.md). Only order creation is
 -- local-first as of this slice -- add-item / send-to-kitchen / payment / cash-shifts remain
@@ -427,6 +446,25 @@ CREATE TABLE IF NOT EXISTS local_payments (
 
 CREATE INDEX IF NOT EXISTS idx_local_payments_order ON local_payments(local_order_id);
 CREATE INDEX IF NOT EXISTS idx_local_payments_created ON local_payments(created_at);
+
+-- v32: split by item. A payment may be allocated to order items (one payment, many items; one
+-- item, many payments when guests share it). The allocations of a payment sum to its amount and
+-- an item is never allocated past its line total -- both enforced in recordPayment's transaction.
+-- Rows of a voided payment stay for audit and stop counting (joins filter on status = 'captured').
+-- Travels to the cloud inside the order.payment_recorded.offline outbox event. New table, so no
+-- ALTER step is needed.
+CREATE TABLE IF NOT EXISTS local_payment_allocations (
+  id TEXT PRIMARY KEY,
+  payment_id TEXT NOT NULL REFERENCES local_payments(id),
+  local_order_id TEXT NOT NULL REFERENCES local_orders(id),
+  order_item_id TEXT NOT NULL REFERENCES local_order_items(id),
+  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (payment_id, order_item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_local_payment_allocations_item ON local_payment_allocations(order_item_id);
+CREATE INDEX IF NOT EXISTS idx_local_payment_allocations_order ON local_payment_allocations(local_order_id);
 -- v20: a new till or kitchen screen asks this gateway to be approved (instead of typing a code).
 -- The owner approves it in the cloud admin; the gateway relays the request up and the outcome
 -- back. Only the SHA-256 of the secret the device polls with is stored -- the secret itself and

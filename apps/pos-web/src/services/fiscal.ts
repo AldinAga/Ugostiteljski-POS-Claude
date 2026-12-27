@@ -444,6 +444,18 @@ export async function refundFiscalInvoice(id: string, employeeId: string): Promi
   return response.document;
 }
 
+/**
+ * Puts a receipt the gateway gave up on (`failed_terminal`) back in the send queue. It is the SAME
+ * document (same RequestId), never a new one. Needs a supervisor approval header, like a storno.
+ */
+export async function resendFiscalInvoice(id: string, employeeId: string): Promise<FiscalDocument> {
+  const response = await gatewayClient.post<IssueFiscalInvoiceResponse>(
+    `/fiscal/invoices/${encodeURIComponent(id)}/resend`,
+    { employeeId }
+  );
+  return response.document;
+}
+
 /** Copy (Kopija) of document `id`; same gateway-built shape as refund. */
 export async function copyFiscalInvoice(id: string, employeeId: string): Promise<FiscalDocument> {
   const response = await gatewayClient.post<IssueFiscalInvoiceResponse>(

@@ -1,3 +1,5 @@
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { REJECT_API_KEY_KEY } from '../../common/guards/jwt-auth.decorator';
 import { OrderController } from './order.controller';
 
 /**
@@ -34,6 +36,21 @@ describe('OrderController -- guest flag from the token claim', () => {
     expect(service.create.mock.calls[1]).toHaveLength(1);
   });
 
+  it('create: an API key may not set currency or businessDate, and the service is not reached', async () => {
+    const key = { tenantId: TENANT, employeeId: 'owner', authMethod: 'mcp' };
+    for (const body of [{ currency: 'EUR' }, { businessDate: '2020-01-01' }]) {
+      await expect(
+        controller.create({ locationId: 'loc', ...body } as any, key)
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(service.create).not.toHaveBeenCalled();
+    await controller.create({ locationId: 'loc' } as any, key);
+    expect(service.create).toHaveBeenCalledTimes(1);
+    // a signed-in person keeps both fields
+    await controller.create({ locationId: 'loc', currency: 'EUR' } as any, staff);
+    expect(service.create).toHaveBeenCalledTimes(2);
+  });
+
   it('add-item: guest true only for a guest token', async () => {
     const body = { productName: 'Pivo', quantity: 1, unitPriceMinor: 100 } as any;
     await controller.addItem('o-1', body, guest);
@@ -47,5 +64,18 @@ describe('OrderController -- guest flag from the token claim', () => {
     expect(service.sendItemsToKitchen.mock.calls[0][2]).toMatchObject({ guestTableId: 'table-7' });
     await controller.sendToKitchen('o-1', {} as any, staff);
     expect(service.sendItemsToKitchen.mock.calls[1][2]).toMatchObject({ guestTableId: undefined });
+  });
+
+  it('an API key gets 403 on a line discount and on closing via status, service not reached', async () => {
+    const key = { tenantId: TENANT, employeeId: 'owner', authMethod: 'mcp' };
+    await expect(
+      controller.addItem('o-1', { productName: 'Pivo', quantity: 1, discountMinor: 50 } as any, key)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.addItem).not.toHaveBeenCalled();
+    await expect(
+      controller.changeStatus('o-1', { status: 'closed' } as any, key)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(Reflect.getMetadata(REJECT_API_KEY_KEY, OrderController.prototype.addItem)).toBe(true);
+    expect(Reflect.getMetadata(REJECT_API_KEY_KEY, OrderController.prototype.close)).toBe(true);
   });
 });

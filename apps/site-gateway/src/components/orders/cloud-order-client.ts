@@ -35,7 +35,14 @@ export interface CloudOrderSnapshot {
       quantity: number;
     }>;
   }>;
-  payments: Array<{ id: string; methodType: string; status: string; amountMinor: number }>;
+  payments: Array<{
+    id: string;
+    methodType: string;
+    status: string;
+    amountMinor: number;
+    /** Lines this payment paid in the cloud (split by item); absent on older clouds. */
+    allocations?: Array<{ orderItemId: string; amountMinor: number }>;
+  }>;
 }
 
 export interface CloudOrderClient {

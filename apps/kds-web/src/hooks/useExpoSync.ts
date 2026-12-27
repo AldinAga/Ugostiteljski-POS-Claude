@@ -36,6 +36,8 @@ export function useExpoSync(locationId: string | null) {
   const [outage, setOutage] = useState(false);
   /** Orders on screen are the saved snapshot from this time, not live. */
   const [cachedAt, setCachedAt] = useState<number | null>(null);
+  /** The gateway answered from its own rows: not live, and the cloud's orders are not in the list. */
+  const [localOnly, setLocalOnly] = useState(false);
 
   // Holds the locationId the latest fetch belongs to; cleared on unmount, so a
   // response for a previous location (or after unmount) is dropped.
@@ -71,7 +73,10 @@ export function useExpoSync(locationId: string | null) {
       setOutage(false);
       setCachedAt(null);
       setLastUpdatedAt(Date.now());
-      saveBoardCache(boardCacheKey(lid, 'expo'), res.orders);
+      const local = res.source === 'local';
+      setLocalOnly(local);
+      // Not saved when local: it is a partial view, and must not replace a snapshot of the whole one.
+      if (!local) saveBoardCache(boardCacheKey(lid, 'expo'), res.orders);
       useKDSStore.getState().recheckLicenceIfLocked();
     } catch (err) {
       if (currentLocation.current !== lid) return;
@@ -131,6 +136,7 @@ export function useExpoSync(locationId: string | null) {
     setRefused(false);
     setOutage(false);
     setCachedAt(null);
+    setLocalOnly(false);
     setLastUpdatedAt(null);
     setLoading(!!locationId);
     void fetchExpo();
@@ -151,6 +157,7 @@ export function useExpoSync(locationId: string | null) {
     loadedLive.current = false;
     setOrders([]);
     setCachedAt(null);
+    setLocalOnly(false);
     setLastUpdatedAt(null);
   }, [blocked, fetchExpo]);
 
@@ -159,5 +166,5 @@ export function useExpoSync(locationId: string | null) {
     !locationId ? null : refused ? LICENCE_LOCK_POLL_INTERVAL_MS : EXPO_POLL_INTERVAL_MS
   );
 
-  return { orders, error, loading, lastUpdatedAt, refused, cachedAt, outage };
+  return { orders, error, loading, lastUpdatedAt, refused, cachedAt, outage, localOnly };
 }

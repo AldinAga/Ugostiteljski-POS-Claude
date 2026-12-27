@@ -437,12 +437,14 @@ describe('LocalOrderService', () => {
       seedItem(service, 'order-pay-2', 100000);
 
       service.recordPayment('order-pay-2', { id: 'payment-x', amountMinor: 100000 });
-      const second = service.recordPayment('order-pay-2', {
-        id: 'payment-x',
-        amountMinor: 999999, // different amount ignored -- first write wins
-      });
-
+      // The same request again is a quiet replay.
+      const second = service.recordPayment('order-pay-2', { id: 'payment-x', amountMinor: 100000 });
       expect(second!.payment.amount_minor).toBe(100000);
+      // The same id with another amount is a conflict, not a replay (a 201 would tell the till
+      // its new amount was recorded when it was not).
+      expect(() =>
+        service.recordPayment('order-pay-2', { id: 'payment-x', amountMinor: 999999 })
+      ).toThrowError(expect.objectContaining({ code: 'PAYMENT_ID_CONFLICT' }));
 
       const paymentCount = db
         .prepare('SELECT COUNT(*) AS c FROM local_payments WHERE id = ?')

@@ -27,6 +27,8 @@ interface SplitByItemsPanelProps {
   balances: ReadonlyArray<ItemBalance>;
   currency: string;
   submitting?: boolean;
+  /** The confirm button's text; PaymentPage uses "Dalje" because the tender is chosen next. */
+  confirmLabel?: string;
   /** Receives exactly what the payment should be allocated to; the total is their sum. */
   onConfirm(allocations: Allocation[], totalMinor: number): void;
 }
@@ -34,14 +36,14 @@ interface SplitByItemsPanelProps {
 /**
  * Pick the lines this guest pays, or one of N shares of a line (a bottle of wine for four).
  * Controlled by data only: it fetches nothing and books nothing, so the same panel serves the
- * online and the offline balances. Not mounted anywhere yet: PaymentPage will render it behind
- * config.features.splitByItems once the gateway endpoint is merged.
+ * online and the offline balances. PaymentPage mounts it behind config.features.splitByItems.
  */
 export function SplitByItemsPanel({
   lines,
   balances,
   currency,
   submitting = false,
+  confirmLabel = 'Naplati',
   onConfirm,
 }: SplitByItemsPanelProps) {
   const [selection, setSelection] = useState<Selection>({});
@@ -146,7 +148,7 @@ export function SplitByItemsPanel({
           disabled={submitting || totalMinor <= 0}
           onClick={() => onConfirm(buildAllocations(balances, selection), totalMinor)}
         >
-          Naplati
+          {confirmLabel}
         </TouchButton>
       </div>
     </section>

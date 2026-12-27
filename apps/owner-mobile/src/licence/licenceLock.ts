@@ -15,25 +15,27 @@
  * Lock codes, each carrying a mode:
  *  - subscription_expired: the server said reason 'expired'. Changes locked, loaded reports stay readable.
  *  - no_entitlement: server state NONE (never licensed or cancelled). Everything locked, cache hidden.
- *  - licence_unconfirmed: the server refused but gave no reason (old servers answered
- *    subscription_expired without reason for suspended too). Changes locked, cache shown, cause not claimed.
  *  - licence_blocked: reason suspended / revoked / cancelled or any value we do not know. Everything locked.
  * The decision never looks at the phone clock or at dates.
  */
-import { REASON_TEXTS, normalizeReason, type LicenceReason } from './reasonTexts';
+import {
+  NO_LICENCE_TEXT,
+  REASON_TEXTS,
+  TAIL,
+  normalizeReason,
+  type LicenceReason,
+} from './reasonTexts';
 import { createDurableStore, type DurableStore } from '../utils/durableStore';
 
-export type LicenceLockCode =
-  'subscription_expired' | 'no_entitlement' | 'licence_unconfirmed' | 'licence_blocked';
-export type LicenceLockMode = 'read_only' | 'unconfirmed' | 'full';
+export type LicenceLockCode = 'subscription_expired' | 'no_entitlement' | 'licence_blocked';
+export type LicenceLockMode = 'read_only' | 'full';
 
 const MODES: Record<LicenceLockCode, LicenceLockMode> = {
   subscription_expired: 'read_only',
   no_entitlement: 'full',
-  licence_unconfirmed: 'unconfirmed',
   licence_blocked: 'full',
 };
-const SEVERITY: Record<LicenceLockMode, number> = { read_only: 0, unconfirmed: 1, full: 2 };
+const SEVERITY: Record<LicenceLockMode, number> = { read_only: 0, full: 2 };
 
 export function licenceLockMode(code: LicenceLockCode): LicenceLockMode {
   return MODES[code];
@@ -65,8 +67,6 @@ export function licenceLockCode(err: unknown): LicenceLockCode | null {
   return code === 'subscription_expired' ? lockFromReason(res.data?.reason) : 'licence_blocked';
 }
 
-const BODY_TAIL = ' Obratite se podršci ili agenciji koja vam održava sistem.';
-
 /** Reason as the server sent it on a 402 body, normalised; unknown when absent or new. */
 export function licenceLockReason(err: unknown): LicenceReason {
   return normalizeReason(
@@ -86,31 +86,16 @@ export function licenceLockMessage(
     return REASON_TEXTS[reason];
   switch (code) {
     case 'no_entitlement':
-      return {
-        title: 'Licenca nije aktivna',
-        body: 'Licenca nije aktivna, pa su zaključani i izmene i pregled podataka.' + BODY_TAIL,
-      };
-    case 'licence_unconfirmed':
-      return {
-        title: 'Licenca nije potvrđena',
-        body:
-          'Izmene su zaključane dok se licenca ne potvrdi. Prikazani podaci su sa vašeg telefona i mogu biti zastareli.' +
-          BODY_TAIL,
-      };
+      return NO_LICENCE_TEXT;
     case 'licence_blocked':
       return {
         title: 'Pristup je zaključan',
         body:
           'Licenca ovog objekta trenutno ne važi, pa su zaključani i izmene i pregled podataka.' +
-          BODY_TAIL,
+          TAIL,
       };
     default:
-      return {
-        title: 'Licenca je istekla',
-        body:
-          'Izmene su zaključane dok se licenca ne obnovi. Izveštaji i računi koje ste već učitali ostaju vidljivi.' +
-          BODY_TAIL,
-      };
+      return REASON_TEXTS.expired;
   }
 }
 

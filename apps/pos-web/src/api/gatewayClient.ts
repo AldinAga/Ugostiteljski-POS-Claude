@@ -64,15 +64,18 @@ function needsEmployeeAssertion(url: string | undefined): boolean {
   return (
     /^\/?orders\/[^/]+\/(payments|items)\/[^/]+\/void$/.test(path) ||
     // Till fiscal flows: storno and copy name the employee like a void does.
-    /^\/?fiscal\/invoices\/[^/]+\/(refund|copy)$/.test(path) ||
+    /^\/?fiscal\/invoices\/[^/]+\/(refund|copy|resend)$/.test(path) ||
     /^\/?api\/pairing\/requests(\/[^/]+\/approve-local)?$/.test(path)
   );
 }
 
-/** The approval is for the storno route only; it is a bearer token and goes nowhere else. */
+/**
+ * The approval is for the storno and the resend of a given-up receipt only; it is a bearer token
+ * and goes nowhere else.
+ */
 function needsApprovalAssertion(url: string | undefined): boolean {
   const path = ((url ?? '').split('?')[0] ?? '').replace(/^https?:\/\/[^/]+/, '');
-  return /^\/?fiscal\/invoices\/[^/]+\/refund$/.test(path);
+  return /^\/?fiscal\/invoices\/[^/]+\/(refund|resend)$/.test(path);
 }
 
 function isPairingRequest(url: string | undefined): boolean {

@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { orderIsOpen } from '../orders/close-order';
 
@@ -47,7 +47,14 @@ export interface OrderSnapshot {
       quantity: number;
     }>;
   }>;
-  payments: Array<{ id: string; methodType: string; status: string; amountMinor: number }>;
+  payments: Array<{
+    id: string;
+    methodType: string;
+    status: string;
+    amountMinor: number;
+    /** Lines this payment paid (split by item), so the till does not charge them again. */
+    allocations: Array<{ orderItemId: string; amountMinor: number }>;
+  }>;
 }
 
 /**
@@ -217,6 +224,26 @@ export class OrderAdoptionService {
         )
       )
       .orderBy(asc(schema.payments.createdAt));
+    // Only CAPTURED payments name lines, as in loadItemBalances: a refunded or partly refunded
+    // payment must not keep a line marked as paid on the till.
+    const paymentIds = payments.filter((p: any) => p.status === 'captured').map((p: any) => p.id);
+    const allocationRows = paymentIds.length
+      ? await tx
+          .select({
+            paymentId: schema.paymentAllocations.paymentId,
+            orderItemId: schema.paymentAllocations.orderItemId,
+            amountMinor: schema.paymentAllocations.amountMinor,
+          })
+          .from(schema.paymentAllocations)
+          .where(
+            and(
+              eq(schema.paymentAllocations.tenantId, order.tenantId),
+              eq(schema.paymentAllocations.orderId, order.id),
+              inArray(schema.paymentAllocations.paymentId, paymentIds),
+              isNotNull(schema.paymentAllocations.orderItemId)
+            )
+          )
+      : [];
 
     return {
       id: order.id,
@@ -253,9 +280,19 @@ export class OrderAdoptionService {
         methodType: p.methodType,
         status: p.status,
         amountMinor: netHeldAmount(p),
+        allocations: sumByLine(allocationRows.filter((a: any) => a.paymentId === p.id)),
       })),
     };
   }
+}
+
+/** One entry per line: a payment may hold several rows for the same line, the till needs the sum. */
+function sumByLine(
+  rows: Array<{ orderItemId: string; amountMinor: number }>
+): Array<{ orderItemId: string; amountMinor: number }> {
+  const byLine = new Map<string, number>();
+  for (const r of rows) byLine.set(r.orderItemId, (byLine.get(r.orderItemId) ?? 0) + r.amountMinor);
+  return [...byLine].map(([orderItemId, amountMinor]) => ({ orderItemId, amountMinor }));
 }
 
 /**
