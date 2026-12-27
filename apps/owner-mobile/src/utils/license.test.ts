@@ -118,7 +118,7 @@ describe('expired licence', () => {
 
   it('NONE is stated as no licence', () => {
     const v = view({ state: 'NONE', currentPeriodEnd: null, modules: [], limits: {} });
-    expect(v.statusLabel).toBe('Nema licence');
+    expect(v.statusLabel).toBe('Licenca nije aktivna');
     expect(v.active).toBe(false);
   });
 });

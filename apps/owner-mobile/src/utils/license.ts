@@ -4,7 +4,12 @@
  * apps tell the owner the same thing about the same licence.
  */
 
-import { REASON_TEXTS, normalizeReason, type LicenceReason } from '../licence/reasonTexts';
+import {
+  NO_LICENCE_TEXT,
+  REASON_TEXTS,
+  normalizeReason,
+  type LicenceReason,
+} from '../licence/reasonTexts';
 
 export type LicenseState = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
@@ -138,8 +143,8 @@ function bannerFor(
     if (s.state === 'NONE')
       return {
         ...expired,
-        title: 'Nema licence',
-        message: 'Za ovaj restoran nije aktivirana licenca.',
+        title: NO_LICENCE_TEXT.title,
+        message: NO_LICENCE_TEXT.body,
       };
     // Only the server's reason names the cause; without one the generic text stays.
     const why = reasonOf(s);
@@ -270,7 +275,7 @@ export function buildLicenseView(
     statusLabel: !known
       ? 'Stanje licence trenutno nije poznato'
       : s.state === 'NONE'
-        ? 'Nema licence'
+        ? NO_LICENCE_TEXT.title
         : unconfirmed
           ? cachedAging
             ? `Licenca je aktivna (poslednja provera ${ageDays === 0 ? 'danas' : `pre ${ageDays} ${dayWord(ageDays!)}`}, nije potvrđeno)`
