@@ -19,7 +19,6 @@ const EXPECTED_PREFIXES = [
   '/roster',
 ];
 const EXPECTED_EXACT = [
-  'POST /payments/discounts',
   'PATCH /modules/:moduleKey',
   'PUT /employees/:id',
   'DELETE /employees/:id',
@@ -28,7 +27,6 @@ const EXPECTED_EXACT = [
   'POST /orders/:id/items',
   'POST /orders/:id/send-to-kitchen',
   'PATCH /orders/:id/status',
-  'POST /orders/:id/close',
   'POST /kds/stations',
   'PATCH /kds/stations/:id',
   'PATCH /kds/items/:itemId/bump',
@@ -39,6 +37,7 @@ const EXPECTED_EXACT = [
 /** Under an allowed prefix but still refused: fiscal or credential-like. */
 const EXPECTED_REJECTED = [
   'POST /catalog/tax-profiles',
+  'POST /orders/:id/close', // closing a bill is money (owner decision)
   'POST /orders/:id/force-close', // skips payment checks
   'POST /orders/:id/cancel', // does not check paidMinor
   'PATCH /orders/:id/items/:itemId/void', // can close a bill without payment
@@ -129,7 +128,7 @@ describe('mutating routes an automation key can reach', () => {
     });
     expect(hit).toEqual([]);
     expect(
-      reachable.filter((id) => id.includes('/payments') && id !== 'POST /payments/discounts')
+      reachable.filter((id) => id.includes('/payments'))
     ).toEqual([]);
   });
 

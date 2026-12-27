@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { OrderController } from './order.controller';
 
 /**
@@ -63,5 +63,18 @@ describe('OrderController -- guest flag from the token claim', () => {
     expect(service.sendItemsToKitchen.mock.calls[0][2]).toMatchObject({ guestTableId: 'table-7' });
     await controller.sendToKitchen('o-1', {} as any, staff);
     expect(service.sendItemsToKitchen.mock.calls[1][2]).toMatchObject({ guestTableId: undefined });
+  });
+
+  it('an API key gets 403 on a line discount and on closing via status, service not reached', async () => {
+    const key = { tenantId: TENANT, employeeId: 'owner', authMethod: 'mcp' };
+    await expect(
+      controller.addItem('o-1', { productName: 'Pivo', quantity: 1, discountMinor: 50 } as any, key)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.addItem).not.toHaveBeenCalled();
+    await expect(
+      controller.changeStatus('o-1', { status: 'closed' } as any, key)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await controller.addItem('o-1', { productName: 'Pivo', quantity: 1 } as any, key);
+    expect(service.addItem).toHaveBeenCalledTimes(1);
   });
 });
