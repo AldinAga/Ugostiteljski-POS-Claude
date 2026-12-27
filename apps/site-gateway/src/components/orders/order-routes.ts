@@ -574,6 +574,18 @@ export function registerOrderRoutes(
             reference: Type.Optional(Type.String({ maxLength: 150 })),
             employeeId: Type.Optional(Type.String({ maxLength: 64 })),
             cashSessionId: Type.Optional(Type.String({ maxLength: 64 })),
+            allocations: Type.Optional(
+              Type.Array(
+                Type.Object(
+                  {
+                    orderItemId: Type.String({ minLength: 1, maxLength: 64 }),
+                    amountMinor: Type.Integer({ minimum: 1 }),
+                  },
+                  { additionalProperties: false }
+                ),
+                { minItems: 1, maxItems: 200 }
+              )
+            ),
           },
           { additionalProperties: false }
         ),
@@ -590,6 +602,7 @@ export function registerOrderRoutes(
         reference?: string;
         employeeId?: string;
         cashSessionId?: string;
+        allocations?: Array<{ orderItemId: string; amountMinor: number }>;
       };
 
       // Spec §3.3: card is recorded offline because the standalone terminal authorises with its
@@ -611,6 +624,7 @@ export function registerOrderRoutes(
           reference: body.reference,
           employeeId: body.employeeId,
           cashSessionId: body.cashSessionId,
+          allocations: body.allocations,
         });
 
         if (!result) {
@@ -647,6 +661,27 @@ export function registerOrderRoutes(
       }
       const summary = localOrderService.getPaymentSummary(localOrderId)!;
       return reply.send(toSummaryResponse(localOrderService, order, summary));
+    }
+  );
+
+  // Split by item: same shape as cloud-api GET /orders/:id/item-balances.
+  gateway.get(
+    '/orders/:localOrderId/item-balances',
+    {
+      schema: {
+        params: Type.Object(
+          { localOrderId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { localOrderId } = request.params as { localOrderId: string };
+      const order = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
+      if (!order) {
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+      }
+      return reply.send(localOrderService.getItemBalances(localOrderId));
     }
   );
 
@@ -737,6 +772,7 @@ function toSummaryResponse(
     remainingMinor: summary.remainingMinor,
     closed: summary.closed,
     payments: summary.payments.map((p) => toPaymentResponse(localOrderService, order, p)),
+    itemBalances: localOrderService.getItemBalances(order.id),
   };
 }
 
@@ -840,5 +876,6 @@ function toPaymentResponse(
     // v15: taken in the cloud before the till adopted the bill; voidable only there.
     adopted: payment.adopted === 1,
     synced: localOrderService.isSynced(order.id),
+    allocations: localOrderService.getAllocations(payment.id),
   };
 }
