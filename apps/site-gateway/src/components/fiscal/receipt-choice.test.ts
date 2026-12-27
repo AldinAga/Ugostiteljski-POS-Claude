@@ -1,0 +1,451 @@
+import Database from 'better-sqlite3';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runMigrations } from '../../database/migrate.js';
+import {
+  DeviceAuthService,
+  generateDeviceCredential,
+  registerDeviceAuth,
+  sha256Hex,
+} from '../../core/device-auth.js';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
+import {
+  makeAssertion,
+  makeKeyPair,
+  type TestKeyPair,
+} from '../../test-support/employee-assertion.js';
+import { LocalOrderService } from '../orders/local-order.service.js';
+import { registerOrderRoutes } from '../orders/order-routes.js';
+import { registerFiscalRoutes } from './fiscal-routes.js';
+import { FiscalizationService } from './fiscalization.service.js';
+import { ReceiptModeService } from './receipt-mode.service.js';
+import { registerReceiptRoutes } from './receipt-routes.js';
+
+/**
+ * Fiscal or non-fiscal receipt, and the training mode behind it, through the real routes and a real
+ * SQLite schema. The rule under test: a non-fiscal close exists only in training mode at a location
+ * that is not an obligor ('optional'); a 'required' location has no way to close a bill without
+ * fiscalising it; training ends for good with the first real receipt; every switch and every
+ * pro-forma leaves a record.
+ */
+
+const TENANT = 'tenant-rc';
+const LOCATION = 'loc-rc';
+
+describe('receipt choice and training mode', () => {
+  let db: Database.Database;
+  let app: FastifyInstance;
+  let keys: TestKeyPair;
+  let device: Record<string, string>;
+  let orders: LocalOrderService;
+  let fiscal: FiscalizationService;
+  let realPfrCalls: number;
+
+  const as = (employeeId: string, permissions: string[]) => ({
+    ...device,
+    'x-employee-assertion': makeAssertion(keys, {
+      tenant_id: TENANT,
+      employee_id: employeeId,
+      permissions,
+    }),
+  });
+  const owner = () => as('owner-1', ['fiscal.training.manage']);
+
+  const setProfile = (mode: 'required' | 'optional') =>
+    fiscal.upsertProfile({
+      id: 'p-1',
+      tenant_id: TENANT,
+      location_id: LOCATION,
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: mode,
+    });
+  const training = (enabled: boolean, headers = owner()) =>
+    app.inject({ method: 'PUT', url: '/fiscal/training-mode', headers, payload: { enabled } });
+  const mode = async () =>
+    (await app.inject({ method: 'GET', url: '/fiscal/receipt-mode', headers: device })).json();
+  const newOrder = (priceMinor = 480) => {
+    const id = randomUUID();
+    orders.createOrder({
+      id,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      type: 'dine_in',
+      currency: 'RSD',
+      businessDate: '2026-12-28',
+    });
+    orders.addItem(id, {
+      id: randomUUID(),
+      productName: 'Kafa',
+      quantity: 1,
+      unitPriceMinor: priceMinor,
+    });
+    return id;
+  };
+  const pay = (orderId: string, amountMinor: number, receiptKind?: string) =>
+    app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/payments`,
+      headers: device,
+      payload: { amountMinor, ...(receiptKind ? { receiptKind } : {}) },
+    });
+  const count = (sql: string, ...p: unknown[]) => (db.prepare(sql).get(...p) as { c: number }).c;
+  const invoice = (orderId: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: device,
+      payload: {
+        orderId,
+        totalAmountMinor: 480,
+        items: [
+          { name: 'Kafa', taxLabel: 'Đ', totalAmountMinor: 480, unitPriceMinor: 480, quantity: 1 },
+        ],
+        payments: [{ amountMinor: 480, paymentType: 'Cash' }],
+      },
+    });
+
+  beforeEach(async () => {
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
+    keys = makeKeyPair();
+    const credential = generateDeviceCredential();
+    db.prepare(
+      `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
+       VALUES ('dev-1', 'site-rc', 'dev-1', ?, ?, ?, 'active')`
+    ).run(sha256Hex(credential), TENANT, LOCATION);
+    device = { 'x-device-id': 'dev-1', 'x-device-credential': credential };
+
+    realPfrCalls = 0;
+    const receiptMode = new ReceiptModeService(db);
+    fiscal = new FiscalizationService(db, logger, {
+      // Stands for the real PFR: a training document must never get here.
+      provider: {
+        issueInvoice: async () => {
+          realPfrCalls++;
+          return {
+            invoiceNumber: 'REAL-1',
+            verificationUrl: 'https://example.invalid/v',
+            qrCodeBase64: 'qr',
+            signature: 'sig',
+            taxItems: [],
+            invoiceImageBase64: 'img',
+            sdcDateTime: '2026-12-28T10:00:00.0000000+01:00',
+            totalAmount: 0,
+          };
+        },
+      },
+      isTraining: (tenantId, locationId) => receiptMode.isTraining({ tenantId, locationId }),
+    });
+    orders = new LocalOrderService(db, logger);
+    const verifier = new EmployeeAssertionVerifier({
+      publicKey: keys.publicKey,
+      now: () => new Date(),
+      logger,
+      observeIssuedAt: () => {},
+    });
+    app = Fastify();
+    registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
+    registerFiscalRoutes(app, fiscal, logger, verifier, { receiptMode });
+    registerReceiptRoutes(app, receiptMode, orders, verifier);
+    registerOrderRoutes(app, orders, logger, verifier, undefined, receiptMode);
+    await app.ready();
+    setProfile('optional');
+  });
+  afterEach(async () => {
+    await app.close();
+    db.close();
+  });
+
+  describe('training mode switch', () => {
+    it('starts off and available; an owner switches it on and the switch is recorded', async () => {
+      expect(await mode()).toEqual({
+        trainingMode: false,
+        trainingAvailable: true,
+        complianceMode: 'optional',
+        canChooseNonFiscal: false,
+      });
+      const res = await training(true);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ trainingMode: true, canChooseNonFiscal: true });
+      const rows = db.prepare('SELECT * FROM fiscal_training_changes').all() as any[];
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        tenant_id: TENANT,
+        location_id: LOCATION,
+        employee_id: 'owner-1',
+        device_id: 'dev-1',
+        before_enabled: 0,
+        after_enabled: 1,
+      });
+    });
+
+    it('a waiter or manager without the owner permission cannot switch it, and nothing is recorded', async () => {
+      const res = await training(true, as('w-1', ['pos.payments.take', 'settings.manage']));
+      expect(res.statusCode).toBe(403);
+      expect((await mode()).trainingMode).toBe(false);
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_training_changes')).toBe(0);
+    });
+
+    it('switching to the value it already has writes no second record', async () => {
+      await training(true);
+      await training(true);
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_training_changes')).toBe(1);
+      await training(false);
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_training_changes')).toBe(2);
+    });
+
+    it('after a real fiscal receipt training is closed for good: 409 TRAINING_CLOSED, and it cannot be reopened', async () => {
+      const id = newOrder();
+      await pay(id, 480, 'fiscal');
+      const issued = await invoice(id);
+      expect(issued.statusCode).toBe(201);
+      expect(issued.json().document.invoice_number).toBe('REAL-1');
+
+      const res = await training(true);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('TRAINING_CLOSED');
+      expect(await mode()).toMatchObject({ trainingMode: false, trainingAvailable: false });
+    });
+
+    it('a mode that was on when the first real receipt appears is switched off, not left on', async () => {
+      await training(true);
+      db.prepare(
+        `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type,
+           total_amount_minor, invoice_number, status, receipt_kind)
+         VALUES ('d-real', ?, ?, 'o-x', 'Normal', 'Sale', 100, 'REAL-9', 'succeeded', 'fiscal')`
+      ).run(TENANT, LOCATION);
+      expect(await mode()).toMatchObject({
+        trainingMode: false,
+        trainingAvailable: false,
+        canChooseNonFiscal: false,
+      });
+      // Stays closed even if the evidence row were gone: the closing is its own record.
+      db.prepare('DELETE FROM fiscal_documents').run();
+      expect((await mode()).trainingAvailable).toBe(false);
+    });
+
+    it('a MOCK- or training document does not count as a real receipt', async () => {
+      db.prepare(
+        `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type,
+           total_amount_minor, invoice_number, status, receipt_kind)
+         VALUES ('d-m', ?, ?, 'o-m', 'Normal', 'Sale', 100, 'MOCK-1', 'succeeded', 'fiscal'),
+                ('d-t', ?, ?, 'o-t', 'Normal', 'Sale', 100, 'MOCK-2', 'succeeded', 'training')`
+      ).run(TENANT, LOCATION, TENANT, LOCATION);
+      expect((await mode()).trainingAvailable).toBe(true);
+    });
+  });
+
+  describe('closing a bill', () => {
+    it('non-fiscal in training at an optional location closes the bill, issues nothing, and the answer says so', async () => {
+      await training(true);
+      const id = newOrder();
+      const res = await pay(id, 480, 'non_fiscal');
+      expect(res.statusCode).toBe(201);
+      expect(res.json()).toMatchObject({ receiptKind: 'non_fiscal', trainingMode: false });
+      expect(res.json().summary.closed).toBe(true);
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_documents')).toBe(0);
+      expect(realPfrCalls).toBe(0);
+    });
+
+    it('a bill closed as non-fiscal cannot be fiscalised afterwards by POST /fiscal/invoices', async () => {
+      await training(true);
+      const id = newOrder();
+      await pay(id, 480, 'non_fiscal');
+      const res = await invoice(id);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('ORDER_CLOSED_NON_FISCAL');
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_documents')).toBe(0);
+    });
+
+    it('a fiscal request in training comes back as training, and its document never reaches the real PFR', async () => {
+      await training(true);
+      const id = newOrder();
+      const res = await pay(id, 480, 'fiscal');
+      expect(res.json()).toMatchObject({ receiptKind: 'training', trainingMode: true });
+
+      const issued = await invoice(id);
+      expect(issued.statusCode).toBe(201);
+      const doc = issued.json().document;
+      expect(doc.receipt_kind).toBe('training');
+      expect(doc.invoice_number).toMatch(/^MOCK-/);
+      expect(realPfrCalls).toBe(0);
+    });
+
+    it('outside training a plain payment closes the bill as a real fiscal one', async () => {
+      const id = newOrder();
+      const res = await pay(id, 480);
+      expect(res.json()).toMatchObject({ receiptKind: 'fiscal', trainingMode: false });
+      const issued = await invoice(id);
+      expect(issued.json().document).toMatchObject({
+        receipt_kind: 'fiscal',
+        invoice_number: 'REAL-1',
+      });
+      expect(realPfrCalls).toBe(1);
+    });
+
+    it('a required location has NO way to close without fiscalising, even in training: 409, and nothing is written', async () => {
+      setProfile('required');
+      await training(true);
+      const id = newOrder();
+      const res = await pay(id, 480, 'non_fiscal');
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('NON_FISCAL_NOT_ALLOWED');
+      expect(count('SELECT COUNT(*) AS c FROM local_payments')).toBe(0);
+      expect(count('SELECT COUNT(*) AS c FROM local_orders WHERE closed_at IS NOT NULL')).toBe(0);
+      expect((await mode()).canChooseNonFiscal).toBe(false);
+    });
+
+    it('an optional location outside training is refused too (the choice needs both)', async () => {
+      const id = newOrder();
+      const res = await pay(id, 480, 'non_fiscal');
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('NON_FISCAL_NOT_ALLOWED');
+      expect(count('SELECT COUNT(*) AS c FROM local_payments')).toBe(0);
+    });
+
+    it('a location with no profile is treated as required: no non-fiscal path', async () => {
+      db.prepare('DELETE FROM fiscal_profiles').run();
+      await training(true);
+      expect((await mode()).complianceMode).toBe('required');
+      const res = await pay(newOrder(), 480, 'non_fiscal');
+      expect(res.statusCode).toBe(409);
+    });
+
+    it('non-fiscal asked on a part-payment is a 400 and nothing is written; fiscal on a part-payment is ignored', async () => {
+      await training(true);
+      const id = newOrder(480);
+      const bad = await pay(id, 200, 'non_fiscal');
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().code).toBe('RECEIPT_KIND_NOT_ON_CLOSING_PAYMENT');
+      expect(count('SELECT COUNT(*) AS c FROM local_payments')).toBe(0);
+
+      const part = await pay(id, 200, 'fiscal');
+      expect(part.statusCode).toBe(201);
+      expect(part.json().receiptKind).toBeNull();
+      // The closing payment decides: the first part was 'fiscal', the last is non-fiscal.
+      const last = await pay(id, 280, 'non_fiscal');
+      expect(last.statusCode).toBe(201);
+      expect(last.json().receiptKind).toBe('non_fiscal');
+    });
+
+    it('a bill that already has a fiscal document cannot be closed as non-fiscal', async () => {
+      await training(true);
+      const id = newOrder();
+      await pay(id, 200);
+      expect((await invoice(id)).statusCode).toBeLessThan(300);
+      const res = await pay(id, 280, 'non_fiscal');
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('NON_FISCAL_NOT_ALLOWED');
+    });
+
+    it('a refused choice leaves the payment unrecorded, so a retry with the fiscal choice still closes it', async () => {
+      const id = newOrder();
+      expect((await pay(id, 480, 'non_fiscal')).statusCode).toBe(409);
+      const retry = await pay(id, 480, 'fiscal');
+      expect(retry.statusCode).toBe(201);
+      expect(retry.json().receiptKind).toBe('fiscal');
+    });
+  });
+
+  describe('pro-forma', () => {
+    it('shows the bill with the money in one reading, closes nothing, calls no PFR, and records who printed it', async () => {
+      const id = newOrder(480);
+      await pay(id, 200);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/fiscal/proforma',
+        headers: device,
+        payload: { orderId: id },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        receiptKind: 'proforma',
+        title: 'NIJE FISKALNI RAČUN',
+        currency: 'RSD',
+        totalMinor: 480,
+        paidMinor: 200,
+        remainingMinor: 280,
+        closed: false,
+        items: [{ name: 'Kafa', quantity: 1, unitPriceMinor: 480, lineTotalMinor: 480 }],
+      });
+      expect(typeof res.json().issuedAt).toBe('string');
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_documents')).toBe(0);
+      expect(count('SELECT COUNT(*) AS c FROM local_orders WHERE closed_at IS NOT NULL')).toBe(0);
+      expect(realPfrCalls).toBe(0);
+      expect(db.prepare('SELECT * FROM fiscal_proforma_prints').all()).toMatchObject([
+        { order_id: id, device_id: 'dev-1', total_minor: 480, paid_minor: 200 },
+      ]);
+    });
+
+    it('a closed bill answers 409 ORDER_CLOSED and no pro-forma record', async () => {
+      const id = newOrder(480);
+      await pay(id, 480);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/fiscal/proforma',
+        headers: device,
+        payload: { orderId: id },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('ORDER_CLOSED');
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_proforma_prints')).toBe(0);
+    });
+
+    it('an unknown order, or one of another tenant, is a 404', async () => {
+      const other = randomUUID();
+      orders.createOrder({
+        id: other,
+        tenantId: 'someone-else',
+        locationId: LOCATION,
+        type: 'dine_in',
+        currency: 'RSD',
+        businessDate: '2026-12-28',
+      });
+      for (const orderId of ['nope', other]) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/fiscal/proforma',
+          headers: device,
+          payload: { orderId },
+        });
+        expect(res.statusCode).toBe(404);
+      }
+    });
+  });
+
+  describe('follow-ups of a training document', () => {
+    it('a copy of a training document stays training and never reaches the real PFR, even after training is switched off', async () => {
+      await training(true);
+      const id = newOrder();
+      await pay(id, 480);
+      const original = (await invoice(id)).json().document;
+      await training(false);
+
+      const copy = fiscal.getById(original.id)!;
+      expect(copy.receipt_kind).toBe('training');
+      const made = await fiscal.copy({ tenantId: TENANT, locationId: LOCATION }, original.id, {
+        employeeId: 'e-1',
+        assertion: 'a',
+      } as any);
+      expect(made.kind).toBe('document');
+      if (made.kind === 'document') expect(made.document.receipt_kind).toBe('training');
+      const refund = await fiscal.refund({ tenantId: TENANT, locationId: LOCATION }, original.id, {
+        employeeId: 'e-1',
+        assertion: 'a',
+      });
+      expect(refund.kind).toBe('document');
+      if (refund.kind === 'document') expect(refund.document.receipt_kind).toBe('training');
+      await fiscal.tick();
+      expect(realPfrCalls).toBe(0);
+    });
+  });
+});

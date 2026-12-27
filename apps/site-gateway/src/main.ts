@@ -87,6 +87,8 @@ import { FiscalizationService } from './components/fiscal/fiscalization.service.
 import { HttpStornoThresholdClient } from './components/fiscal/storno-threshold-client.js';
 import { StornoThresholdPuller } from './components/fiscal/storno-threshold-puller.js';
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
+import { ReceiptModeService } from './components/fiscal/receipt-mode.service.js';
+import { registerReceiptRoutes } from './components/fiscal/receipt-routes.js';
 import { fiscalServiceOptions } from './components/fiscal/fiscal-lock-wiring.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
@@ -237,11 +239,11 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       'Zaštita od mock profila ISKLJUČENA (FISCAL_PRODUCTION nije 1): mock fiskalni profil može da izdaje MOCK- račune. Na produkcionom serveru ovo mora biti uključeno.'
     );
   }
-  const fiscalService = new FiscalizationService(
-    db,
-    logger,
-    fiscalServiceOptions(hardLockManager, fiscalProduction, () => trustedClock.getTrustedNow())
-  );
+  const receiptMode = new ReceiptModeService(db);
+  const fiscalService = new FiscalizationService(db, logger, {
+    ...fiscalServiceOptions(hardLockManager, fiscalProduction, () => trustedClock.getTrustedNow()),
+    isTraining: (tenantId, locationId) => receiptMode.isTraining({ tenantId, locationId }),
+  });
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
   });
@@ -356,8 +358,17 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger, employeeVerifier, {
     splitByItem: parseSplitByItem(config.FISCAL_SPLIT_BY_ITEM),
+    receiptMode,
   });
-  registerOrderRoutes(gateway, localOrderService, logger, employeeVerifier, cloudOrders);
+  registerReceiptRoutes(gateway, receiptMode, localOrderService, employeeVerifier);
+  registerOrderRoutes(
+    gateway,
+    localOrderService,
+    logger,
+    employeeVerifier,
+    cloudOrders,
+    receiptMode
+  );
   registerMetricsRoutes(gateway, metricsService);
 
   // The till and kitchen apps, and their cloud calls, from this gateway's own LAN origin.

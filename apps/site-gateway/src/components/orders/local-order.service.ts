@@ -31,6 +31,8 @@ export interface LocalOrderRow {
   adopted_at: string | null;
   /** v15: the cloud reported this order closed/cancelled; the local copy is never offered again. */
   stale_at: string | null;
+  /** v35: how the bill was closed through the receipt choice; NULL = open or closed before it existed. */
+  receipt_kind: string | null;
 }
 
 /** Cloud order statuses an adoptable (still collectable) bill can be in. */
@@ -247,6 +249,13 @@ export interface RecordLocalPaymentInput {
    * is not allocated). Omitted = a plain amount payment, as before.
    */
   allocations?: PaymentAllocationInput[];
+  /**
+   * Asked INSIDE the payment's transaction, after the closed/overpayment checks and before any row
+   * is written, whether this payment closes the bill. It may throw to refuse the payment (nothing
+   * is then recorded) or return the receipt kind the closed bill is stamped with. Omitted: no
+   * stamp, as before the receipt choice existed.
+   */
+  closingGuard?: (closes: boolean) => string | null;
 }
 
 export interface PaymentAllocationInput {
@@ -1224,6 +1233,8 @@ export class LocalOrderService {
           summary.remainingMinor
         );
       }
+      const closesBill = summary.paidMinor + input.amountMinor === summary.totalMinor;
+      const receiptKind = input.closingGuard ? input.closingGuard(closesBill) : null;
 
       this.db
         .prepare(
@@ -1280,12 +1291,13 @@ export class LocalOrderService {
         .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
         .run(orderId);
 
-      if (summary.paidMinor + input.amountMinor === summary.totalMinor) {
+      if (closesBill) {
         this.db
           .prepare(
-            `UPDATE local_orders SET closed_at = datetime('now') WHERE id = ? AND closed_at IS NULL`
+            `UPDATE local_orders SET closed_at = datetime('now'), receipt_kind = ?
+              WHERE id = ? AND closed_at IS NULL`
           )
-          .run(orderId);
+          .run(receiptKind, orderId);
       }
     });
 

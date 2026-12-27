@@ -21,6 +21,7 @@ import {
   PAYMENT_TYPES,
 } from '@platform/fiscal-rs';
 import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } from './types.js';
+import { ReceiptModeError, type ReceiptModeService } from './receipt-mode.service.js';
 
 /**
  * Fiscalization HTTP surface (Phase 5).
@@ -72,7 +73,7 @@ export function registerFiscalRoutes(
   fiscalService: FiscalizationService,
   logger: Logger,
   employeeAuth: EmployeeAssertionVerifier,
-  options: { splitByItem?: boolean } = {}
+  options: { splitByItem?: boolean; receiptMode?: ReceiptModeService } = {}
 ): void {
   gateway.post(
     '/fiscal/invoices',
@@ -229,6 +230,16 @@ export function registerFiscalRoutes(
           error: 'Identifikator porudžbine ne sme počinjati sa "advance:".',
           code: 'ORDER_ID_RESERVED',
         });
+      }
+
+      // A bill closed as non-fiscal is not fiscalised afterwards through another door.
+      try {
+        options.receiptMode?.assertNotClosedNonFiscal(scope, body.orderId);
+      } catch (error) {
+        if (error instanceof ReceiptModeError) {
+          return reply.status(409).send({ error: error.message, code: error.code });
+        }
+        throw error;
       }
 
       try {

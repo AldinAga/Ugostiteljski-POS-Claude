@@ -80,6 +80,8 @@ export interface FiscalDocumentRow {
   request_payload: string | null;
   /** JSON [{paymentType, amountMinor}]; null = unknown tender (rows older than schema v25). */
   payments: string | null;
+  /** 'fiscal' = a real receipt; 'training' = a marked test document that never reaches a real PFR. */
+  receipt_kind: 'fiscal' | 'training';
   created_at: string;
   completed_at: string | null;
 }
@@ -137,6 +139,11 @@ export interface FiscalizationServiceOptions {
    * for a location the cloud confirmed live. Off by default, so staging keeps using mock.
    */
   production?: boolean;
+  /**
+   * True while the location is in training mode: new documents are then marked 'training' and go
+   * to the mock provider only. Default: never.
+   */
+  isTraining?: (tenantId: string, locationId: string) => boolean;
   /** The hard-lock state, read on each worker tick only to log and report the draining. */
   lockState?: () => Promise<FiscalLockState>;
   /** How long the background lock read may take before /health says the state is unknown. */
@@ -304,6 +311,7 @@ export class FiscalizationService {
   private readonly db: Database.Database;
   private readonly logger: Logger;
   private readonly retryPolicy: RetryPolicy;
+  private readonly isTraining?: (tenantId: string, locationId: string) => boolean;
   private readonly pollIntervalMs: number;
   private readonly batchSize: number;
   private readonly explicitProvider: FiscalizationProvider | undefined;
@@ -339,6 +347,7 @@ export class FiscalizationService {
       baseBackoffMs: options.baseBackoffMs ?? DEFAULT_RETRY_POLICY.baseBackoffMs,
       maxBackoffMs: options.maxBackoffMs ?? DEFAULT_RETRY_POLICY.maxBackoffMs,
     };
+    this.isTraining = options.isTraining;
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
     this.explicitProvider = options.provider;
@@ -440,6 +449,7 @@ export class FiscalizationService {
         referentDocumentNumber: input.referentDocumentNumber ?? null,
         requestPayloadJson,
         paymentsJson: serializeTender(input.payments),
+        receiptKind: this.isTraining?.(tenantId, locationId) ? 'training' : 'fiscal',
       });
     } catch {
       const winner = this.findIssued(
@@ -646,6 +656,8 @@ export class FiscalizationService {
     referentDocumentNumber: string | null;
     requestPayloadJson: string;
     paymentsJson: string;
+    /** A storno or copy inherits its original's kind: a training document's follow-ups never go to a real PFR. */
+    receiptKind: 'fiscal' | 'training';
     employee?: FiscalEmployee;
   }): void {
     this.db
@@ -653,8 +665,9 @@ export class FiscalizationService {
         `INSERT INTO fiscal_documents (
            id, tenant_id, location_id, order_id, invoice_type, transaction_type,
            total_amount_minor, referent_document_number, request_payload, status, attempt_count,
-           employee_id, employee_assertion, payments, approved_by_employee_id, approval_assertion
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)`
+           employee_id, employee_assertion, payments, approved_by_employee_id, approval_assertion,
+           receipt_kind
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         row.id,
@@ -670,7 +683,8 @@ export class FiscalizationService {
         row.employee?.assertion ?? null,
         row.paymentsJson,
         row.employee?.approval?.approverId ?? null,
-        row.employee?.approval?.assertion ?? null
+        row.employee?.approval?.assertion ?? null,
+        row.receiptKind
       );
   }
 
@@ -786,6 +800,7 @@ export class FiscalizationService {
         orderId: original.order_id,
         invoiceType: original.invoice_type,
         transactionType: 'Refund',
+        receiptKind: original.receipt_kind,
         totalAmountMinor: original.total_amount_minor,
         referentDocumentNumber: original.invoice_number,
         requestPayloadJson: serializeIssuePayload({
@@ -884,9 +899,9 @@ export class FiscalizationService {
         `INSERT INTO fiscal_documents (
            id, tenant_id, location_id, order_id, invoice_type, transaction_type,
            total_amount_minor, referent_document_number, request_payload, status, attempt_count,
-           employee_id, employee_assertion, payments
+           employee_id, employee_assertion, payments, receipt_kind
          )
-         SELECT ?, ?, ?, ?, 'Copy', ?, ?, ?, ?, 'pending', 0, ?, ?, ?
+         SELECT ?, ?, ?, ?, 'Copy', ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?
           WHERE NOT EXISTS (
             SELECT 1 FROM fiscal_documents c
              WHERE c.tenant_id = ? AND c.location_id = ? AND c.invoice_type = 'Copy'
@@ -906,6 +921,7 @@ export class FiscalizationService {
         employee.employeeId,
         employee.assertion,
         serializeTender(stored.payments),
+        original.receipt_kind,
         original.tenant_id,
         original.location_id,
         original.invoice_number,
@@ -1642,7 +1658,12 @@ export class FiscalizationService {
     const requestJson = JSON.stringify(request);
 
     try {
-      const provider = this.resolveProvider(profile);
+      // A training document is chosen by the document, not by the profile or the current mode: the
+      // owner may switch training off with one still waiting, and it must still never reach a real PFR.
+      const provider =
+        doc.receipt_kind === 'training'
+          ? (this.forcedMock ??= new MockFiscalizationProvider())
+          : this.resolveProvider(profile);
       const result = await provider.issueInvoice(profile, request);
       this.recordAttempt(doc.id, attemptCount, requestJson, 200, null);
       if (this.succeed(doc.id, result)) this.enqueueOutboxEvent(doc);
