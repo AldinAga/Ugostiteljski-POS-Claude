@@ -404,6 +404,47 @@ export const employeeRoles = pgTable(
   })
 );
 
+// A sale made at the till's price while the catalog price had changed (0069). The cloud keeps the
+// catalog price; the gap stays an open item until a manager writes it off (who and when recorded).
+export const orderPriceDifferences = pgTable(
+  'order_price_differences',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    orderItemId: uuid('order_item_id')
+      .notNull()
+      .references(() => orderItems.id, { onDelete: 'cascade' }),
+    productName: varchar('product_name', { length: 255 }).notNull(),
+    quantity: integer('quantity').notNull(),
+    tillUnitPriceMinor: integer('till_unit_price_minor').notNull(),
+    catalogUnitPriceMinor: integer('catalog_unit_price_minor').notNull(),
+    // (catalog - till) * quantity: positive = the guest paid less than the bill now says.
+    differenceMinor: integer('difference_minor').notNull(),
+    status: varchar('status', { length: 20 }).notNull().default('open'),
+    resolvedBy: uuid('resolved_by'),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolutionNote: text('resolution_note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    itemIdx: uniqueIndex('order_price_differences_item_idx').on(table.orderItemId),
+    tenantStatusIdx: index('order_price_differences_tenant_status_idx').on(
+      table.tenantId,
+      table.status,
+      table.createdAt
+    ),
+    statusCheck: check(
+      'order_price_differences_status_check',
+      sql`${table.status} IN ('open', 'written_off')`
+    ),
+  })
+);
+
 // Automation keys (MCP). One row = one key of one restaurant, acting as the employee who made it.
 // Only the SHA-256 of the key is stored; see docs/superpowers/specs/mcp-api-keys-design.md.
 export const mcpApiKeys = pgTable(

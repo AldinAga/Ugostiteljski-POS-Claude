@@ -484,6 +484,13 @@
       "when": 1791600000000,
       "tag": "0068_employee_credentials_changed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1791700000000,
+      "tag": "0069_order_price_differences",
+      "breakpoints": true
     }
   ]
 }

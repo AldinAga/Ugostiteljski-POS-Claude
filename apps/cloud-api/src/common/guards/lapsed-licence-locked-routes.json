@@ -187,6 +187,7 @@
     "POST /payments/cash-sessions/:id/movements",
     "POST /payments/discounts",
     "POST /payments/methods",
+    "POST /price-differences/:id/write-off",
     "POST /roles",
     "POST /roles/:id/permissions",
     "POST /roster",
