@@ -52,7 +52,19 @@ export interface HardLockState {
    * false; it is never set while unlocked.
    */
   underlyingBlocked?: boolean;
+  /**
+   * Serbian heads-up while the till is still unlocked and the licence is VALID but ends within
+   * EXPIRY_WARNING_MS (7 days, so a renewal that is a few days late still lands before the
+   * lock). `reason` stays 'OK' here: consumers compare it, and the warning is not a lock.
+   * Absent otherwise; GRACE already says so in `reason`.
+   */
+  warning?: string;
+  /** valid_until of the licence the warning is about (ISO), present with `warning`. */
+  expiresAt?: string;
 }
+
+/** How long before valid_until the till starts saying the licence is about to end. */
+export const EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** What the hard lock reads: the licence, verified offline on every evaluation. */
 export interface LicenceSource {
@@ -761,6 +773,13 @@ export class HardLockManager {
       this.deps.clock.isRollbackSuspected();
     const { isLocked, reason, reasonCode } = this.classify(licence, clockTamper);
     const lockedAt = this.trackLockedAt(isLocked, licence, reasonCode);
+    const warnAt = licence.validUntil ? Date.parse(licence.validUntil) : NaN;
+    const nowMs = (this.deps.clock.getTrustedNow?.() ?? new Date()).getTime();
+    const expiringSoon =
+      !isLocked &&
+      licence.state === 'VALID' &&
+      Number.isFinite(warnAt) &&
+      warnAt - nowMs <= EXPIRY_WARNING_MS;
 
     this.cachedHardLockState = {
       isLocked,
@@ -770,6 +789,12 @@ export class HardLockManager {
       allowlistedActions: this.hardLockConfig.allowlistedActions,
       licence,
       clockTamperSuspected: clockTamper,
+      ...(expiringSoon
+        ? {
+            warning: `Licenca ističe ${formatDate(licence.validUntil)}; obnovite pretplatu u Centralnom adminu.`,
+            expiresAt: licence.validUntil!,
+          }
+        : {}),
       plainExpiry:
         isLocked &&
         reasonCode === 'ENTITLEMENT_EXPIRED' &&
@@ -1007,6 +1032,8 @@ export class HardLockManager {
     lastTrustedCentralTime: string | null;
     lastActivatedRevision: number;
     licence: LicenceSnapshot | null;
+    warning?: string;
+    expiresAt?: string;
   }> {
     const state = await this.getHardLockState();
     return {
@@ -1019,6 +1046,7 @@ export class HardLockManager {
       lastTrustedCentralTime: this.deps.clock.getLastTrustedTime(),
       lastActivatedRevision: state.licence?.revision ?? 0,
       licence: state.licence ?? null,
+      ...(state.warning ? { warning: state.warning, expiresAt: state.expiresAt } : {}),
     };
   }
 }
