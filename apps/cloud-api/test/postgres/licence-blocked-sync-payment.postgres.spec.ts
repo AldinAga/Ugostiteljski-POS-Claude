@@ -227,6 +227,41 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
     });
   });
 
+  describe('a new order through /sync/events by licence period', () => {
+    const periods: Record<string, { period: number; grace: number; created: boolean }> = {
+      valid: { period: 10 * DAY, grace: 17 * DAY, created: true },
+      'in grace (period over, grace running)': { period: -2 * DAY, grace: 5 * DAY, created: true },
+      'expired by date (grace over)': { period: -30 * DAY, grace: -23 * DAY, created: false },
+    };
+    it.each(Object.keys(periods))('%s', async (name) => {
+      const p = periods[name];
+      const s = await seed();
+      await setLicence(s, {
+        status: 'active',
+        modules: ['orders', 'payments'],
+        limits: {},
+        currentPeriodEnd: iso(p.period),
+        graceUntil: iso(p.grace),
+      });
+      const id = randomUUID();
+      const event = envelope(s, 'order.created.offline', {
+        clientOrderId: id,
+        locationId: s.locationId,
+        type: 'dine_in',
+        guestCount: 1,
+        currency: 'EUR',
+        businessDate: '2026-12-23',
+      });
+      if (p.created) {
+        expect((await ingest(s, event)).status).toBe('accepted');
+      } else {
+        await expect(ingest(s, event)).rejects.toMatchObject({ status: 402 });
+      }
+      const rows = await db.select().from(schema.orders).where(eq(schema.orders.id, id));
+      expect(rows).toHaveLength(p.created ? 1 : 0);
+    });
+  });
+
   describe.each(Object.keys(STATES))('a new order through /sync/events under %s', (name) => {
     const created = (s: Seed, id: string) =>
       envelope(s, 'order.created.offline', {
