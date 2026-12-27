@@ -920,12 +920,14 @@ describe('fiscalization under a hard lock', () => {
 });
 
 /**
- * CHARACTERISATION of what exists today, not a rule: a valid licence that does not carry the
- * 'fiscalization' module, and an installation with no entitlement at all. The module is answered by
- * ModuleAccessResolver (GET /api/entitlement/module/:id), but no fiscal or print route asks it; the
- * only thing that stops them is the hard lock, which looks at the licence STATE and not at modules.
- * Whether a restaurant without the module may issue fiscal documents is the owner's decision (open
- * question); if it is decided, this block is where the answer becomes a test.
+ * A RULE, decided by the owner (27.12.2026, his answer verbatim: "Da, ostaje"): a restaurant whose
+ * licence does not include the fiscalization module CAN still issue fiscal receipts. The module is
+ * answered by ModuleAccessResolver (GET /api/entitlement/module/:id), but no fiscal or print route
+ * asks it; the only thing that stops them is the hard lock, which looks at the licence STATE and not
+ * at modules. So a missing module never costs a restaurant its receipts. A change that gates a fiscal
+ * route on the module breaks this block on purpose and needs a new decision from the owner.
+ * Also covered: an installation with no entitlement at all (never activated), which is locked like
+ * any other lock (refund, copy, resend and profile write 423; issue and payment pass the door).
  */
 describe('a licence without the fiscalization module, and no entitlement', () => {
   async function doorAnswer(
