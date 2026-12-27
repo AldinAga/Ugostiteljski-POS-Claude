@@ -30,6 +30,8 @@ export function formatNumber(value: number): string {
 
 /** Format elapsed seconds as MM:SS (protekle vremena na board-u). */
 export function formatElapsedClock(seconds: number): string {
+  // An unreadable date upstream gives NaN; "NaN:NaN" on a kitchen ticket reads as a bug.
+  if (!Number.isFinite(seconds)) return '--:--';
   const total = Math.max(0, Math.floor(seconds));
   const m = Math.floor(total / 60);
   const s = total % 60;
