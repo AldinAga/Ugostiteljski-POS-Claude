@@ -80,6 +80,14 @@ beforeEach(() => {
     unavailable: false,
   });
   useCartStore.getState().reset();
+  // A test that leaves a request hanging or a cooldown running must not lock the next one.
+  useCartStore.setState({
+    isSubmitting: false,
+    rateLimited: false,
+    orderLocked: false,
+    error: null,
+    errorKey: null,
+  });
   useGuestRequestStore.getState().reset();
   useOrderStatusStore.getState().reset();
   api.get.mockImplementation(async (url: string) => {
@@ -123,8 +131,13 @@ describe.each(LANGS)('sending the order fails, guest sees (%s)', (lang) => {
     api.post.mockRejectedValue(httpError(409, { statusCode: 409, message: SERVER_SR }));
     const { dialog, send } = await openCart();
     await click(send());
-    expect(dialog.textContent).toContain(MESSAGES[lang]['cart.submitFailed']);
-    if (lang !== 'sr') expect(dialog.textContent).not.toContain(SERVER_SR);
+    // Serbian pages show the server's own Serbian sentence; EN/DE get the generic text instead.
+    if (lang === 'sr') {
+      expect(dialog.textContent).toContain(SERVER_SR);
+    } else {
+      expect(dialog.textContent).toContain(MESSAGES[lang]['cart.submitFailed']);
+      expect(dialog.textContent).not.toContain(SERVER_SR);
+    }
     expect(window.location.pathname).toBe('/meni');
     expect(useCartStore.getState().lastOrderId).toBeNull();
     // The cart stays, and the guest may try again.
