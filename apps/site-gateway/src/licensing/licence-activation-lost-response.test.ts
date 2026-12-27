@@ -94,6 +94,9 @@ describe('an activation whose answer was lost', () => {
     expect(secretFile().publicKey).toBe(keyBefore);
     expect(secretFile().pendingActivationCode ?? null).toBeNull();
     expect(g.licence.evaluate().state).toBe('VALID');
+    // The first answer was 201 (lost), the replay is 200: the client takes any 2xx.
+    const activations = double.calls.filter((c) => c.path === '/v1/installations/activate');
+    expect(activations.map((c) => c.status)).toEqual([201, 200]);
   });
 
   it('a different public key still gets the 409: the replay is not a way to take over a spent code', async () => {
