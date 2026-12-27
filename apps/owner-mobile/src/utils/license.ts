@@ -95,6 +95,17 @@ export interface LicenseBanner {
   message: string;
 }
 
+/** Same threshold as admin-web (licence.ts d7): from here the banner names the date. */
+const WARN_DATE_DAYS = 7;
+
+/** Belgrade calendar days from now to the end date (0 = same day); null if unparsable. */
+function calendarDaysLeft(iso: string | null | undefined, now: Date): number | null {
+  const end = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(end)) return null;
+  const dayNo = (ms: number) => Math.floor((ms + belgradeOffsetMs(new Date(ms))) / DAY_MS);
+  return dayNo(end) - dayNo(now.getTime());
+}
+
 const dayWord = (n: number) => (n === 1 ? 'dan' : 'dana');
 
 /** Cached answers older than this are not confirmed any more. */
@@ -156,27 +167,34 @@ function bannerFor(
       message: `Licenca je istekla, radite u prelaznom roku${until ? ` do ${until}` : ''}. Obnovite je što pre.`,
     };
   }
-  const level = warningLevel(days);
+  const baseLevel = warningLevel(days);
   // The server is the source of truth: a VALID state with a past date (phone clock, lag) is not
   // turned into "expired" here. The date only drives the "expires in N days" warning.
-  if (level === 'expired' || level === 'none' || days === null) return null;
+  if (baseLevel === 'expired' || baseLevel === 'none' || days === null) return null;
+  // Whole Belgrade calendar days, not 24 h steps: the owner reads "today", "tomorrow" or a date.
+  const cal = calendarDaysLeft(s.currentPeriodEnd, now);
+  const level: WarningLevel =
+    cal === null ? baseLevel : cal <= 1 ? 'd1' : cal <= WARN_DATE_DAYS ? 'd7' : 'd14';
   // A cached VALID keeps its warning, marked as unconfirmed data (never green).
   const note = unconfirmed ? ' Podatak nije potvrđen sa servera.' : '';
   if (level === 'd1') {
     return {
       tone: 'critical',
-      // days is 1 for anything under 24 h, so the Belgrade date decides between today and tomorrow.
-      title:
-        formatDay(s.currentPeriodEnd) === formatDay(now.toISOString())
-          ? 'Licenca ističe danas'
-          : 'Licenca ističe sutra',
+      title: cal === 1 ? 'Licenca ističe sutra' : 'Licenca ističe danas',
       message: `Obnovite pretplatu odmah da rad restorana ne bi bio prekinut.${note}`,
     };
   }
+  if (level === 'd7') {
+    return {
+      tone: 'urgent',
+      title: `Licenca ističe ${formatDay(s.currentPeriodEnd)}`,
+      message: `Obnovite pretplatu ove sedmice.${note}`,
+    };
+  }
   return {
-    tone: level === 'd7' ? 'urgent' : 'notice',
+    tone: 'notice',
     title: `Licenca ističe za ${days} ${dayWord(days)}`,
-    message: `${level === 'd7' ? 'Obnovite pretplatu ove sedmice.' : 'Planirajte obnovu pretplate.'}${note}`,
+    message: `Planirajte obnovu pretplate.${note}`,
   };
 }
 

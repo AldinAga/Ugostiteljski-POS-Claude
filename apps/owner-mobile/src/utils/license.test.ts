@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { THEME_CONFIG } from '../constants';
 import { contrastRatio } from './contrast';
 import {
@@ -101,7 +101,7 @@ describe('banner per threshold', () => {
     const b = [14, 7, 1].map((d) => view({ currentPeriodEnd: endIn(d) }).banner);
     expect(b.map((x) => x?.tone)).toEqual(['notice', 'urgent', 'critical']);
     expect(b[0]?.title).toBe('Licenca ističe za 14 dana');
-    expect(b[1]?.title).toBe('Licenca ističe za 7 dana');
+    expect(b[1]?.title).toBe(`Licenca ističe ${formatDay(endIn(7))}`);
     expect(b[2]?.title).toBe('Licenca ističe sutra');
     expect(view({ currentPeriodEnd: endIn(15) }).banner).toBeNull();
   });
@@ -384,5 +384,80 @@ describe('review followups: what cannot be confirmed is not green', () => {
 
   it('modules with non-string items do not reach <Text>', () => {
     expect(view({ modules: [{}, 'orders', 3] as never }).modules).toEqual(['orders']);
+  });
+});
+
+describe('d7 warning names the Belgrade expiry date', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const at = (nowIso: string, endIso: string, over: Partial<LicenseStatus> = {}, ctx = {}) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(nowIso));
+    return buildLicenseView({ ...base, currentPeriodEnd: endIso, ...over }, new Date(), ctx).banner;
+  };
+
+  it('exactly 7 days: date in the title, urgent tone', () => {
+    const b = at('2026-12-20T10:00:00Z', '2026-12-27T10:00:00Z');
+    expect(b?.title).toBe('Licenca ističe 27.12.2026.');
+    expect(b?.tone).toBe('urgent');
+  });
+
+  it('8 days: no date, the softer notice stays', () => {
+    const b = at('2026-12-20T10:00:00Z', '2026-12-28T10:00:00Z');
+    expect(b?.title).toBe('Licenca ističe za 8 dana');
+    expect(b?.tone).toBe('notice');
+  });
+
+  it('2 days: date; 1 day: sutra; last day: danas', () => {
+    expect(at('2026-12-20T10:00:00Z', '2026-12-22T10:00:00Z')?.title).toBe(
+      'Licenca ističe 22.12.2026.'
+    );
+    expect(at('2026-12-20T10:00:00Z', '2026-12-21T10:00:00Z')?.title).toBe('Licenca ističe sutra');
+    expect(at('2026-12-20T10:00:00Z', '2026-12-20T20:00:00Z')?.title).toBe('Licenca ističe danas');
+  });
+
+  it('winter midnight in Belgrade: 23:30Z is already the next day, 7 days out is still a date', () => {
+    // now 00:30 CET on the 20th; end 7 calendar days later at 00:10 CET (23:10Z on the 26th)
+    expect(at('2026-12-19T23:30:00Z', '2026-12-26T23:10:00Z')?.title).toBe(
+      'Licenca ističe 27.12.2026.'
+    );
+    // end 8 calendar days later at 00:10 CET: past the threshold
+    expect(at('2026-12-19T23:30:00Z', '2026-12-27T23:10:00Z')?.title).toBe(
+      'Licenca ističe za 8 dana'
+    );
+  });
+
+  it('summer midnight in Belgrade: 22:30Z is already the next day', () => {
+    // now 00:30 CEST on 1 July; end 7 calendar days later at 00:10 CEST (22:10Z on 7 July)
+    expect(at('2027-06-30T22:30:00Z', '2027-07-07T22:10:00Z')?.title).toBe(
+      'Licenca ističe 08.07.2027.'
+    );
+    expect(at('2027-06-30T22:30:00Z', '2027-07-08T22:10:00Z')?.title).toBe(
+      'Licenca ističe za 8 dana'
+    );
+  });
+
+  it('cached or clock-doubtful: the date warning stays marked as unconfirmed, never green', () => {
+    const now = '2026-12-20T10:00:00Z';
+    const end = '2026-12-25T10:00:00Z';
+    const b = at(now, end, {}, { offline: true, fetchedAt: Date.parse(now) - 3_600_000 });
+    expect(b?.title).toBe('Licenca ističe 25.12.2026.');
+    expect(b?.message).toContain('nije potvrđen');
+    const v = buildLicenseView({ ...base, currentPeriodEnd: end }, new Date(now), {
+      offline: true,
+      fetchedAt: Date.parse(now) - 3_600_000,
+    });
+    expect(v.unconfirmed).toBe(true);
+    expect(v.active).toBe(false);
+    expect(v.expiryText).toBe('Važi do 25.12.2026. (nepotvrđeno)');
+  });
+
+  it('GRACE is left alone', () => {
+    const b = at('2026-12-20T10:00:00Z', '2026-12-22T10:00:00Z', {
+      state: 'GRACE',
+      graceUntil: '2026-12-25T10:00:00Z',
+    });
+    expect(b?.title).toBe('Prelazni rok');
   });
 });
