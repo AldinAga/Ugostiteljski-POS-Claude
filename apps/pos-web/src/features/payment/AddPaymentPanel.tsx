@@ -32,6 +32,11 @@ interface AddPaymentPanelProps {
    */
   cashLoading?: boolean;
   cashNotice?: ReactNode;
+  /**
+   * Split by items: the amount is already decided by the lines the cashier picked, so the share
+   * chooser is hidden and exactly this amount is booked (the label says what it is for).
+   */
+  fixedDueMinor?: number;
   /** Resolves true when the payment was recorded (the panel then clears its inputs). */
   onSubmit(submission: AddPaymentSubmission): Promise<boolean>;
 }
@@ -58,10 +63,13 @@ export function AddPaymentPanel({
   cashBlocked,
   cashLoading = false,
   cashNotice,
+  fixedDueMinor,
   onSubmit,
 }: AddPaymentPanelProps) {
+  const fixed = fixedDueMinor !== undefined;
   const [method, setMethod] = useState<Method>(cashBlocked ? 'card' : 'cash');
-  const [shareMode, setShareMode] = useState<ShareMode>('full');
+  const [pickedShareMode, setShareMode] = useState<ShareMode>('full');
+  const shareMode: ShareMode = fixed ? 'full' : pickedShareMode;
   const [splitParts, setSplitParts] = useState(3);
   const [splitBaseCount, setSplitBaseCount] = useState(0);
   const [customDigits, setCustomDigits] = useState('');
@@ -84,11 +92,13 @@ export function AddPaymentPanel({
   const typedTenderMinor = digitsToMinor(tenderDigits);
 
   const dueMinor =
-    shareMode === 'full'
-      ? remainingMinor
-      : shareMode === 'split'
-        ? nextShare(remainingMinor, partsLeft)
-        : customMinor;
+    fixedDueMinor !== undefined
+      ? fixedDueMinor
+      : shareMode === 'full'
+        ? remainingMinor
+        : shareMode === 'split'
+          ? nextShare(remainingMinor, partsLeft)
+          : customMinor;
   // Nothing typed means the guest paid exactly: waiters confirm cash straight away and work out
   // the change in their heads rather than typing what they were handed.
   const tenderedMinor = typedTenderMinor > 0 ? typedTenderMinor : dueMinor;
@@ -168,7 +178,7 @@ export function AddPaymentPanel({
       {/* Shown on both tabs: when the till opens on card, this says why cash is unavailable. */}
       {cashBlocked && cashNotice}
 
-      <div className="share-modes" role="group" aria-label="Iznos uplate">
+      <div className="share-modes" role="group" aria-label="Iznos uplate" hidden={fixed}>
         <button
           type="button"
           className="share-mode"
@@ -231,7 +241,9 @@ export function AddPaymentPanel({
             <span>
               {shareMode === 'split'
                 ? `Deo ${Math.min(partsPaid + 1, splitParts)} od ${splitParts}`
-                : 'Za naplatu'}
+                : fixed
+                  ? 'Odabrane stavke'
+                  : 'Za naplatu'}
             </span>
             <span className="amount-field__value amount-field__value--due">
               {formatMinor(dueMinor, currency)}

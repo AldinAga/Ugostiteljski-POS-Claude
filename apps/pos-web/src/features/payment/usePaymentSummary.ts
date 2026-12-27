@@ -46,6 +46,8 @@ export interface RecordPaymentInput {
   reference?: string;
   /** Ruling R1: cash carries the location's open shift so the cloud books a cash movement. */
   cashSessionId?: string;
+  /** Split by items: which lines this payment covers; they add up to amountMinor. */
+  allocations?: ReadonlyArray<{ orderItemId: string; amountMinor: number }>;
 }
 
 /** A gateway refusal, already translated into the Serbian sentence the cashier sees. */
@@ -147,6 +149,7 @@ function attemptFingerprint(orderId: string, input: RecordPaymentInput): string 
     input.amountMinor,
     input.reference ?? null,
     input.cashSessionId ?? null,
+    input.allocations ?? null,
   ]);
 }
 
@@ -224,6 +227,7 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
             employeeId,
             ...(input.reference ? { reference: input.reference } : {}),
             ...(input.cashSessionId ? { cashSessionId: input.cashSessionId } : {}),
+            ...(input.allocations?.length ? { allocations: input.allocations } : {}),
           }
         );
         pendingAttempt.current = null;
