@@ -919,6 +919,102 @@ describe('fiscalization under a hard lock', () => {
   });
 });
 
+/**
+ * CHARACTERISATION of what exists today, not a rule: a valid licence that does not carry the
+ * 'fiscalization' module, and an installation with no entitlement at all. The module is answered by
+ * ModuleAccessResolver (GET /api/entitlement/module/:id), but no fiscal or print route asks it; the
+ * only thing that stops them is the hard lock, which looks at the licence STATE and not at modules.
+ * Whether a restaurant without the module may issue fiscal documents is the owner's decision (open
+ * question); if it is decided, this block is where the answer becomes a test.
+ */
+describe('a licence without the fiscalization module, and no entitlement', () => {
+  async function doorAnswer(
+    g: ReturnType<typeof gateway>,
+    method: string,
+    url: string,
+    routePattern: string
+  ) {
+    let status = 0;
+    const reply = {
+      code: (n: number) => ({
+        send: () => {
+          status = n;
+        },
+      }),
+    };
+    await g.hardLock.hardLockMiddleware(
+      { method, url, headers: {}, routeOptions: { url: routePattern } },
+      reply
+    );
+    return status;
+  }
+
+  const FISCAL_AND_PRINT: Array<[string, string, string]> = [
+    ['POST', '/fiscal/invoices', '/fiscal/invoices'],
+    ['POST', '/fiscal/invoices/abc/refund', '/fiscal/invoices/:id/refund'],
+    ['POST', '/fiscal/invoices/abc/copy', '/fiscal/invoices/:id/copy'],
+    ['POST', '/fiscal/invoices/abc/resend', '/fiscal/invoices/:id/resend'],
+    ['POST', '/fiscal/profiles', '/fiscal/profiles'],
+    ['POST', '/print/jobs', '/print/jobs'],
+    ['POST', '/orders/o-1/payments', '/orders/:id/payments'],
+  ];
+
+  it('the module is reported as not licensed, and the licence itself stays VALID and unlocked', async () => {
+    const g = await activated();
+    double.reissue({ modules: ['identity', 'tenancy', 'modules', 'subscription', 'orders'] });
+    await g.licence.heartbeat();
+
+    expect(g.modules.resolve({ tenantId: 't', moduleKey: 'fiscalization' })).toMatchObject({
+      enabled: false,
+      reason: 'MODULE_DISABLED_BY_CENTRAL',
+    });
+    expect(g.licence.evaluate().state).toBe('VALID');
+    expect(await g.hardLock.getHardLockState()).toMatchObject({
+      isLocked: false,
+      reasonCode: 'OK',
+    });
+  });
+
+  it.each(FISCAL_AND_PRINT)(
+    'without the module, %s %s still passes the door (no route asks the module; only the lock gates)',
+    async (method, url, pattern) => {
+      const g = await activated();
+      double.reissue({ modules: ['identity', 'tenancy', 'modules', 'subscription', 'orders'] });
+      await g.licence.heartbeat();
+      expect(await doorAnswer(g, method, url, pattern)).toBe(0);
+    }
+  );
+
+  it('with no entitlement at all (never activated) the lock is ENTITLEMENT_MISSING', async () => {
+    const g = gateway();
+    expect(await g.hardLock.getHardLockState()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'ENTITLEMENT_MISSING',
+    });
+  });
+
+  it.each([
+    ['POST', '/fiscal/invoices/abc/refund', '/fiscal/invoices/:id/refund'],
+    ['POST', '/fiscal/invoices/abc/copy', '/fiscal/invoices/:id/copy'],
+    ['POST', '/fiscal/invoices/abc/resend', '/fiscal/invoices/:id/resend'],
+    ['POST', '/fiscal/profiles', '/fiscal/profiles'],
+  ])('with no entitlement, %s %s is 423', async (method, url, pattern) => {
+    const g = gateway();
+    expect(await doorAnswer(g, method, url, pattern)).toBe(423);
+  });
+
+  it.each([
+    ['POST', '/fiscal/invoices', '/fiscal/invoices'],
+    ['POST', '/orders/o-1/payments', '/orders/:id/payments'],
+  ])(
+    'with no entitlement, %s %s passes the door like under any other lock (the service decides who may be issued)',
+    async (method, url, pattern) => {
+      const g = gateway();
+      expect(await doorAnswer(g, method, url, pattern)).toBe(0);
+    }
+  );
+});
+
 describe('licence refresh', () => {
   it('a module switched off in a new revision is refused after the refresh', async () => {
     const g = await activated();
