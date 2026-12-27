@@ -26,6 +26,8 @@ import {
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
 import { parseEventTime } from './event-time';
 import { FiscalMirrorService } from '../fiscal/fiscal-mirror.service';
+import { LicenceStateService } from '../licence/licence-state.service';
+import { licenceRefusal } from '../licence/licence-refusal';
 
 /** The acting-employee fields every offline void event carries. */
 interface OfflineVoidActor {
@@ -202,7 +204,9 @@ export class SyncService {
     private readonly fiscalMirror: FiscalMirrorService,
     // Optional so the existing specs that build SyncService by hand keep compiling; a missing one
     // answers 503 (retried), never a silent accept.
-    @Optional() private readonly kdsOffline?: KdsOfflineSyncService
+    @Optional() private readonly kdsOffline?: KdsOfflineSyncService,
+    // Optional for the same reason; /sync/* is @SkipAuth, so LicenceGuard never sees a new order.
+    @Optional() private readonly licence?: LicenceStateService
   ) {}
 
   /**
@@ -602,6 +606,21 @@ export class SyncService {
   ): Promise<void> {
     const payload = dto.payload as unknown as OrderCreatedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+
+    // Owner ruling: what exists is finished, new work is locked. A NEW bill is refused with 402
+    // under an expiry or a block (the gateway keeps it queued and resends it once the licence is
+    // back); a replay of a bill the cloud already holds is not new and passes.
+    if (this.licence) {
+      const licence = await this.licence.getForTenant(tenantId);
+      if (licence.state === 'EXPIRED' || licence.state === 'NONE') {
+        const [known] = await this.db
+          .select({ id: schema.orders.id })
+          .from(schema.orders)
+          .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)))
+          .limit(1);
+        if (!known) throw licenceRefusal(licence);
+      }
+    }
 
     // A device bound to a location creates orders at THAT location only (review R1). Without
     // this, one device of the tenant could open a staff-managed bill at a sibling location's
