@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { REJECT_API_KEY_KEY } from '../../common/guards/jwt-auth.decorator';
 import { OrderController } from './order.controller';
 
 /**
@@ -74,7 +75,7 @@ describe('OrderController -- guest flag from the token claim', () => {
     await expect(
       controller.changeStatus('o-1', { status: 'closed' } as any, key)
     ).rejects.toBeInstanceOf(ForbiddenException);
-    await controller.addItem('o-1', { productName: 'Pivo', quantity: 1 } as any, key);
-    expect(service.addItem).toHaveBeenCalledTimes(1);
+    expect(Reflect.getMetadata(REJECT_API_KEY_KEY, OrderController.prototype.addItem)).toBe(true);
+    expect(Reflect.getMetadata(REJECT_API_KEY_KEY, OrderController.prototype.close)).toBe(true);
   });
 });

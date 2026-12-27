@@ -24,7 +24,6 @@ const EXPECTED_EXACT = [
   'DELETE /employees/:id',
   // Orders: exact routes, never a prefix, so a new /orders route stays closed until listed.
   'POST /orders',
-  'POST /orders/:id/items',
   'POST /orders/:id/send-to-kitchen',
   'PATCH /orders/:id/status',
   'POST /kds/stations',
@@ -37,6 +36,7 @@ const EXPECTED_EXACT = [
 /** Under an allowed prefix but still refused: fiscal or credential-like. */
 const EXPECTED_REJECTED = [
   'POST /catalog/tax-profiles',
+  'POST /orders/:id/items', // raises an open bill, no way back for a key
   'POST /orders/:id/close', // closing a bill is money (owner decision)
   'POST /orders/:id/force-close', // skips payment checks
   'POST /orders/:id/cancel', // does not check paidMinor
@@ -127,9 +127,7 @@ describe('mutating routes an automation key can reach', () => {
       return forbidden.some((f) => p === f || p.startsWith(f + '/'));
     });
     expect(hit).toEqual([]);
-    expect(
-      reachable.filter((id) => id.includes('/payments'))
-    ).toEqual([]);
+    expect(reachable.filter((id) => id.includes('/payments'))).toEqual([]);
   });
 
   it('routes refused under an allowed controller are exactly the recorded ones', () => {

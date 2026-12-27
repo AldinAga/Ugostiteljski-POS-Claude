@@ -40,7 +40,7 @@ import {
 
 @ApiTags('narudžbe')
 @Controller('orders')
-@AllowApiKey() // orders, items, kitchen, cancel and close for MCP; confirmation is the MCP server's job
+@AllowApiKey() // orders, kitchen and non-money status moves for MCP; anything that raises or lowers a bill or closes it is @RejectApiKey (owner: MCP never touches money)
 @RequireModule('orders')
 export class OrderController {
   constructor(
@@ -125,6 +125,7 @@ export class OrderController {
   }
 
   @Post(':id/items')
+  @RejectApiKey() // raises the amount of an open bill and a key cannot take it back; a person only
   @RequirePermission('orders.add_item')
   // guest-web cart submit (2/3).
   @GuestAllowed()
