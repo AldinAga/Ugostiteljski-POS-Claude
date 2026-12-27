@@ -16,7 +16,7 @@ import {
   KEY_PROTECTED_MODULE_KEYS,
   TenantModuleController,
 } from '../../modules/tenant/tenant-module.controller';
-import { buildPosManifest } from '@pos/module-registry';
+import { buildPosManifest, getModuleDependencies } from '@pos/module-registry';
 
 /**
  * An automation key (mk_) must never create access that outlives the key, mint a login, or read
@@ -184,6 +184,34 @@ describe('modules a key may not switch off', () => {
       .modules.filter((m) => m.core)
       .map((m) => m.key);
     for (const k of core) expect(KEY_PROTECTED_MODULE_KEYS.has(k)).toBe(true);
+  });
+});
+
+describe('a key cannot switch off the money chain', () => {
+  it('payments, cash, receipts, orders, catalog and everything they depend on are protected', () => {
+    const seen = new Set<string>();
+    const walk = (k: string) => {
+      if (seen.has(k)) return;
+      seen.add(k);
+      getModuleDependencies(k).forEach(walk);
+    };
+    ['payments', 'cash', 'receipts', 'orders', 'catalog'].forEach(walk);
+    for (const k of seen) expect(KEY_PROTECTED_MODULE_KEYS.has(k)).toBe(true);
+  });
+
+  it('the route answers 403 for each of them and never reaches the service', async () => {
+    const svc = { setLocalDisable: jest.fn() };
+    const c = new TenantModuleController(svc as any);
+    for (const k of ['payments', 'cash', 'receipts', 'orders', 'catalog']) {
+      await expect(
+        c.setLocalDisable(k, { enabled: false } as any, {
+          tenantId: 't',
+          employeeId: 'e',
+          authMethod: 'mcp',
+        })
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    expect(svc.setLocalDisable).not.toHaveBeenCalled();
   });
 });
 

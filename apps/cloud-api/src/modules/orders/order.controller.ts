@@ -40,7 +40,7 @@ import {
 
 @ApiTags('narudžbe')
 @Controller('orders')
-@AllowApiKey() // orders, items, kitchen, cancel and close for MCP; confirmation is the MCP server's job
+@AllowApiKey() // orders, kitchen and non-money status moves for MCP; anything that raises or lowers a bill or closes it is @RejectApiKey (owner: MCP never touches money)
 @RequireModule('orders')
 export class OrderController {
   constructor(
@@ -125,6 +125,7 @@ export class OrderController {
   }
 
   @Post(':id/items')
+  @RejectApiKey() // raises the amount of an open bill and a key cannot take it back; a person only
   @RequirePermission('orders.add_item')
   // guest-web cart submit (2/3).
   @GuestAllowed()
@@ -132,6 +133,10 @@ export class OrderController {
   @ApiResponse({ status: 201, description: 'Stavka je dodata' })
   async addItem(@Param('id') id: string, @Body() body: AddOrderItemDto, @Req() request: any) {
     const { employeeId, expectedRevision, ...item } = body;
+    // Owner decision: an automation key never touches money, and a line discount lowers the bill.
+    if (request.authMethod === 'mcp' && item.discountMinor) {
+      throw new ForbiddenException('An API key cannot set a discount; a person does that');
+    }
     // A discount needs orders.discount, checked for the AUTHENTICATED employee (set by the auth
     // guard chain) — never body.employeeId, which the caller writes. @RequirePermission cannot
     // express "only when the body carries a discount", so the check lives here, the same way
@@ -193,6 +198,10 @@ export class OrderController {
       throw new ForbiddenException(
         'Otkazivanje i storno ne idu preko ove rute — koristite POST /orders/:id/cancel odnosno storno tok'
       );
+    }
+    // Owner decision: closing a bill is money, so a key may move an order along but not close it.
+    if (request.authMethod === 'mcp' && body.status === 'closed') {
+      throw new ForbiddenException('An API key cannot close a bill; a person does that');
     }
     // After a genuine licence expiry this route (the only status route marked
     // @AllowLapsedLicence) only FINISHES an order that is already in the kitchen: the target must
@@ -310,6 +319,7 @@ export class OrderController {
   }
 
   @Post(':id/close')
+  @RejectApiKey() // closing a bill is money (owner decision: MCP never touches money)
   @AllowLapsedLicence()
   @AllowBlockedLicence()
   @RequirePermission('orders.send')
