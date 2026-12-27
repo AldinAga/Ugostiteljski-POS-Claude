@@ -53,6 +53,13 @@ send-to-kitchen and storno, and closes sockets with 1012 on a mode change so kds
 back-off) and gets a snapshot. Never open it under a blocked licence. The registration scope must stay separate
 from the plugin scope in `registerLocalWebSocket`.
 
+**Status 2026-12-26: deferred, not built on master.** The local `/ws/kds` (branch
+`feat/gateway-kds-local-ws`, commit 1b3aa307) is not being merged. Reason: kds-web already polls the local
+board and expo every 3 s while the cloud is away, so a screen sees a bump within one poll; the socket would
+cut that to under a second at the price of a second, separately authorised entry point on the LAN and a
+hub that has to stay in step with every local write. It comes back if a restaurant reports that 3 s is too
+slow. Until then `/ws/kds` stays proxied to the cloud and a screen on a local source is served by polling.
+
 ## 4. Status changes and revisions
 
 One SQLite transaction (COMMIT before any 2xx): check licence; read `status` and `local_revision` (that is

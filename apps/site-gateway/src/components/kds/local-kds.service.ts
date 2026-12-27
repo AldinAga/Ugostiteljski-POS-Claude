@@ -40,6 +40,7 @@ import {
   type CachedStation,
   type MirrorItemStatus,
 } from './kds-cloud-mirror.js';
+import type { ExpoItemStatus, ExpoRow } from './kds-local-expo.js';
 
 export type KdsItemStatus = 'queued' | 'preparing' | 'ready' | 'cancelled';
 export type KdsBumpTarget = 'preparing' | 'ready';
@@ -59,6 +60,8 @@ const mirrorRank = (status: string): number =>
 
 /** How long a finished (ready) item stays on the board, as the cloud's RECALL_WINDOW_SECONDS. */
 export const READY_WINDOW_SECONDS = 300;
+/** How long a finished local item stays on the offline expo view (the cloud board's 300 s is too short for a pass). */
+export const EXPO_READY_WINDOW_SECONDS = 3600;
 // There is deliberately no age cut on an open item: the cloud board has none, so a ticket sent
 // yesterday and never bumped is still on this board. Only the cloud COPY has a 12 h bound, and that
 // is "not refreshed for 12 h" (kds-cloud-mirror.ts MIRROR_MAX_AGE_HOURS), never the item's own age.
@@ -1135,6 +1138,83 @@ export class LocalKdsService {
     options: { stationId?: string | string[] | null; mirrorKey?: string } = {}
   ): LocalBoardOrder[] {
     return this.board(scope, { ...options, heldOnly: true }).orders;
+  }
+
+  /**
+   * The live items of the expo view (see kds-local-expo.ts): the orders this gateway runs itself.
+   *
+   * - Local rows: queued/preparing always; ready only while the order is open (a paid order stays
+   *   on the board by its items, rule 4, but a finished dish of a closed bill is not expedited).
+   *   Voided and cancelled items are not rows. Nothing older than MIRROR_MAX_AGE_HOURS.
+   *
+   * Orders the cloud holds and this gateway has no kitchen row for (QR guest orders, a till that works
+   * through the cloud) are NOT shown: a station board copy of them can be hours old and bring back an
+   * order the cloud has since finished, cancelled or had paid, and the one cloud answer that could say
+   * which are still live goes just as stale. The route says so on the screen (cloudOrdersHidden).
+   */
+  expoRows(scope: Pick<KdsScope, 'tenantId' | 'locationId'>): ExpoRow[] {
+    const nowIso = this.now().toISOString();
+    const oldest = new Date(Date.parse(nowIso) - MIRROR_MAX_AGE_HOURS * 3_600_000).toISOString();
+    const readyAfter = new Date(
+      Date.parse(nowIso) - EXPO_READY_WINDOW_SECONDS * 1000
+    ).toISOString();
+    const rows: ExpoRow[] = [];
+
+    const local = this.db
+      .prepare(
+        `SELECT k.item_id, k.local_order_id, k.station_id, k.status, k.sent_at, k.ready_at,
+                o.table_id, o.local_sequence
+         FROM local_kds_items k
+         JOIN local_order_items oi ON oi.id = k.item_id AND oi.local_order_id = k.local_order_id
+         JOIN local_orders o ON o.id = k.local_order_id
+              AND o.tenant_id = k.tenant_id AND o.location_id = k.location_id
+         WHERE k.tenant_id = ? AND k.location_id = ?
+           AND oi.status <> 'voided' AND k.sent_at >= ?
+           AND o.stale_at IS NULL
+           AND (k.status IN ('queued', 'preparing')
+                OR (k.status = 'ready' AND o.closed_at IS NULL))
+         ORDER BY k.sent_at ASC, k.item_id ASC`
+      )
+      .all(scope.tenantId, scope.locationId, oldest) as Array<{
+      item_id: string;
+      local_order_id: string;
+      station_id: string | null;
+      status: ExpoItemStatus;
+      sent_at: string;
+      ready_at: string | null;
+      table_id: string | null;
+      local_sequence: number;
+    }>;
+    // An order whose every item is finished waits on the pass only so long: one nobody collected for
+    // the window is no longer something the pass is waiting on. An order with a dish still cooking
+    // keeps its finished stations, however long ago they finished (the cell shows what is left).
+    const waiting = new Map<string, boolean>();
+    for (const r of local) {
+      const stillOnPass = r.status !== 'ready' || r.ready_at === null || r.ready_at >= readyAfter;
+      waiting.set(r.local_order_id, (waiting.get(r.local_order_id) ?? false) || stillOnPass);
+    }
+    const headers = new Map<string, Record<string, any> | null>();
+    for (const r of local) {
+      if (!waiting.get(r.local_order_id)) continue;
+      if (!headers.has(r.local_order_id)) {
+        headers.set(r.local_order_id, findMirrorOrder(this.db, scope, r.local_order_id));
+      }
+      const known = headers.get(r.local_order_id);
+      rows.push({
+        orderId: r.local_order_id,
+        orderNumber: known?.orderNumber ?? `L-${r.local_sequence}`,
+        orderStatus: known?.status ?? 'sent',
+        tableId: known?.tableId ?? r.table_id,
+        tableName: known?.tableName ?? null,
+        areaName: known?.areaName ?? null,
+        stationKey: r.station_id,
+        status: r.status,
+        sentAt: r.sent_at,
+        readyAt: r.ready_at,
+      });
+    }
+
+    return rows;
   }
 
   /** Records the cloud's board answer for this screen. False = not a board, nothing written. */
