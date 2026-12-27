@@ -23,6 +23,11 @@ const GATEWAY_BUILD_SPECS = /(pairing-code|pin-login|adopt-origin|shared-origin)
 const BLOCKED_GATEWAY_PORT = Number(process.env.BLOCKED_E2E_GATEWAY_PORT ?? 3180);
 const BLOCKED_BASE_URL = `http://${HOST}:${BLOCKED_GATEWAY_PORT}`;
 const BLOCKED_SPECS = /blocked-licence.spec.ts$/;
+// Split by items is a build-time flag (VITE_ENABLE_SPLIT_BY_ITEMS), off in the main bundle, so its
+// spec runs against its own dev server with the flag on; the other specs keep the default build.
+const SPLIT_PORT = Number(process.env.E2E_SPLIT_PORT ?? PORT + 3);
+const SPLIT_BASE_URL = `http://${HOST}:${SPLIT_PORT}`;
+const SPLIT_SPECS = /split-by-items.spec.ts$/;
 
 export default defineConfig({
   testDir: './e2e/tests',
@@ -54,8 +59,13 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: [GATEWAY_BUILD_SPECS, BLOCKED_SPECS],
+      testIgnore: [GATEWAY_BUILD_SPECS, BLOCKED_SPECS, SPLIT_SPECS],
       use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'split-by-items',
+      testMatch: SPLIT_SPECS,
+      use: { ...devices['Desktop Chrome'], baseURL: SPLIT_BASE_URL },
     },
     {
       name: 'gateway-build',
@@ -93,6 +103,21 @@ export default defineConfig({
         // Empty disables the KDS order-ready WebSocket entirely (see utils/config.ts) —
         // there is no cloud-api to connect to and it is not under test here.
         VITE_WS_URL: '',
+      },
+    },
+    {
+      // The till with the split-by-items flag on. Same fakes as the main server (the gateway port
+      // is unused: the fixture intercepts it), only the flag differs.
+      command: `npx vite --host ${HOST} --port ${SPLIT_PORT} --strictPort`,
+      url: SPLIT_BASE_URL,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: {
+        VITE_GATEWAY_BASE_URL: GATEWAY_BASE_URL,
+        VITE_WS_URL: '',
+        VITE_ENABLE_SPLIT_BY_ITEMS: 'true',
       },
     },
     {
