@@ -5,7 +5,13 @@
  */
 export type LicenceReason = 'expired' | 'suspended' | 'revoked' | 'cancelled' | 'unknown';
 
-const TAIL = ' Obratite se podršci ili agenciji koja vam održava sistem.';
+export const TAIL = ' Obratite se podršci ili agenciji koja vam održava sistem.';
+
+/** No licence for the restaurant: never licensed or cancelled (the server sends no reason), so no cause is named. */
+export const NO_LICENCE_TEXT = {
+  title: 'Licenca nije aktivna',
+  body: 'Licenca nije aktivna, pa su zaključani i izmene i pregled podataka.' + TAIL,
+};
 
 export const REASON_TEXTS: Record<LicenceReason, { title: string; body: string }> = {
   expired: {

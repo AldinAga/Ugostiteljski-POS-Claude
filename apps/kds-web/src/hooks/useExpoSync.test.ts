@@ -2,9 +2,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useExpoSync } from './useExpoSync';
 import { expoApi } from '@/api/endpoints';
+import { saveBoardCache } from '@/utils/boardCache';
 import type { ExpoOrder } from '@/types/kds';
 
 vi.mock('@/api/endpoints', () => ({ expoApi: { get: vi.fn() } }));
+vi.mock('@/utils/boardCache', async (orig) => ({
+  ...(await orig<typeof import('@/utils/boardCache')>()),
+  saveBoardCache: vi.fn(),
+}));
 
 const get = vi.mocked(expoApi.get);
 const order = (id: string): ExpoOrder => ({
@@ -25,6 +30,7 @@ describe('useExpoSync', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     get.mockReset();
+    vi.mocked(saveBoardCache).mockClear();
   });
   afterEach(() => vi.useRealTimers());
 
@@ -37,6 +43,23 @@ describe('useExpoSync', () => {
     expect(result.current.orders).toEqual([order('a')]);
     expect(result.current.loading).toBe(false);
     expect(result.current.lastUpdatedAt).not.toBeNull();
+  });
+
+  it('a gateway answer from its own rows is marked as such, and a later live answer clears the mark', async () => {
+    get
+      .mockResolvedValueOnce({ orders: [order('a')], source: 'local', cloudOrdersHidden: true })
+      .mockResolvedValueOnce({ orders: [order('a'), order('q')] });
+    const { result } = renderHook(() => useExpoSync('loc-1'));
+    await act(async () => {});
+    expect(result.current.localOnly).toBe(true);
+    // A partial local view must never replace the saved snapshot of the whole one.
+    expect(saveBoardCache).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(result.current.localOnly).toBe(false);
+    expect(result.current.orders).toHaveLength(2);
+    expect(saveBoardCache).toHaveBeenCalledTimes(1); // the live answer is saved
   });
 
   it('refreshes after 3000 ms', async () => {

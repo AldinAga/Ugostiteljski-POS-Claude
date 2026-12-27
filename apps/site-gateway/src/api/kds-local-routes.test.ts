@@ -437,7 +437,13 @@ describe('local KDS routes (through the real cloud proxy)', () => {
           for (let i = 0; i < 3; i += 1) {
             tick += 11_000;
             const local = await get('/api/backend/kds/board');
-            expect(local.headers['x-kds-source']).toBe('local'); // the probe never delays the poll
+            if (i === 0) {
+              expect(local.headers['x-kds-source']).toBe('local'); // the probe never delays the poll
+            } else {
+              // The first probe already told us the cloud refuses this terminal: no local board now.
+              expect(local.statusCode).toBe(status);
+              expect(local.json().orders).toBeUndefined();
+            }
             await settle();
           }
           expect(selector.source()).toBe('cloud');
@@ -1318,7 +1324,10 @@ describe('local KDS routes (through the real cloud proxy)', () => {
         await get(BOARD);
         cloud.mode = 'revoked';
         expect((await get(BOARD)).statusCode).toBe(401);
-        expect(await mirroredIds()).not.toContain('qr-1');
+        // The cloud then cannot be asked: the refusal is repeated, the local board is not given.
+        const again = await cloudGoesDown();
+        expect(again.statusCode).toBe(401);
+        expect(again.json().orders).toBeUndefined();
         expect(db.prepare('SELECT COUNT(*) AS c FROM kds_cloud_mirror_state').get()).toEqual({
           c: 0,
         });

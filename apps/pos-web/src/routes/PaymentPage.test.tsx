@@ -1477,4 +1477,57 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(posts('/fiscal/invoices')).toHaveLength(0);
     });
   });
+
+  describe('under a licence lock', () => {
+    // The lock banner is an error banner too; the payment's own refusal is the other one.
+    const OWN_ERROR = '.banner--error:not([data-testid="licence-lock-banner"])';
+    const lockedBody = { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' };
+    const locked = () =>
+      Object.assign(new Error('423'), {
+        isAxiosError: true,
+        response: { status: 423, data: lockedBody },
+      });
+
+    beforeEach(() => {
+      useLicenceLockStore.getState().clear();
+      useLicenceLockStore.getState().report(locked());
+    });
+
+    afterEach(() => useLicenceLockStore.getState().clear());
+
+    it('still books a payment on an open bill and closes it', async () => {
+      await renderPage();
+      expect(useLicenceLockStore.getState().gateway).not.toBeNull();
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+
+      expect(posts(`/orders/${ORDER_ID}/payments`)).toHaveLength(1);
+      expect(posts('/fiscal/invoices')).toHaveLength(1);
+      expect(host.querySelector(OWN_ERROR)).toBeNull();
+    });
+
+    it('says why a refused void is refused, in the licence wording, and keeps the payment', async () => {
+      ledger.payments.push({
+        id: 'p-lock',
+        orderId: ORDER_ID,
+        methodType: 'card',
+        status: 'captured',
+        amountMinor: 3000,
+        reference: null,
+        cashSessionId: null,
+      });
+      await renderPage();
+      gateway.post.mockImplementationOnce(async () => {
+        throw locked();
+      });
+      await click(button('Storniraj'));
+      await click(button('Potvrdi storno'));
+
+      const alert = host.querySelector(OWN_ERROR)?.textContent ?? '';
+      expect(alert).toContain('Licenca je blokirana: pretplata je suspendovana.');
+      expect(alert).toContain('Storniranje uplate trenutno nije dostupno.');
+      expect(alert).not.toContain('Locked');
+      expect(host.textContent).toContain(`Plaćeno${formatMinor(3000, 'RSD')}`);
+    });
+  });
 });
