@@ -599,6 +599,25 @@ export default function PrvoPokretanjePage() {
             <CircleCheck className="mx-auto h-8 w-8 text-emerald-500" aria-hidden />
             <h2 className="text-lg font-semibold">Prvo pokretanje je završeno</h2>
             <SampleMenuAction />
+            {/* The wizard sets up the place, not the people or the licence: say where those live. */}
+            <nav
+              aria-label="Šta dalje"
+              className="space-y-2 text-sm text-gray-700 dark:text-gray-300"
+            >
+              <p className="font-medium">Šta dalje</p>
+              <ul className="space-y-1">
+                <li>
+                  <Link href="/staff" className="inline-flex min-h-11 items-center underline">
+                    Dodajte osoblje i uloge
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/pretplata" className="inline-flex min-h-11 items-center underline">
+                    Proverite licencu i rok važenja
+                  </Link>
+                </li>
+              </ul>
+            </nav>
             <Link href="/" className="btn-primary inline-flex items-center gap-2">
               Na početnu
             </Link>
