@@ -21,9 +21,16 @@ const ERROR_MESSAGES: Record<string, string> = {
   parent_unavailable: 'Centralni admin trenutno nije dostupan, pokušajte ponovo.',
 };
 
+// The route's own throttle (5 per minute) answers 429 with an English body and no code; the
+// server's coded 429 (activation_busy) carries its own Serbian message and is not matched here.
+const TOO_MANY_REQUESTS = 'Previše pokušaja. Sačekajte minut i pokušajte ponovo.';
+
 function messageFor(err: unknown): string {
   const code = (err as { code?: unknown } | null)?.code;
   if (typeof code === 'string' && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code];
+  if (code === undefined && (err as { status?: unknown } | null)?.status === 429) {
+    return TOO_MANY_REQUESTS;
+  }
   if (err instanceof Error && err.message) return err.message;
   return 'Aktivacija nije uspela. Pokušajte ponovo.';
 }

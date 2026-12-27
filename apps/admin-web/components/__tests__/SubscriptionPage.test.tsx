@@ -142,6 +142,23 @@ describe('SubscriptionPage', () => {
     expect(screen.queryByText(/nema modula/)).toBeNull();
   });
 
+  it('a 402 on the module list shows the licence text and no retry that cannot succeed', () => {
+    const refetch = vi.fn();
+    modulesQuery.mockReturnValue({
+      isLoading: false,
+      isError: true,
+      data: undefined,
+      refetch,
+      error: Object.assign(new Error('Licenca je istekla. Ova radnja nije dostupna.'), {
+        status: 402,
+      }),
+    });
+    render(<SubscriptionPage />);
+    const alert = screen.getByText(/Licenca je istekla\. Ova radnja nije dostupna\./);
+    expect(alert).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Pokušaj ponovo' })).toBeNull();
+  });
+
   it('without the permission shows a message instead of data', () => {
     perms = [];
     render(<SubscriptionPage />);

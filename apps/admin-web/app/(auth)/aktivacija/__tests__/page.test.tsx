@@ -110,6 +110,46 @@ describe('Aktivacija naloga', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it('turns the throttle 429 (English, no code) into Serbian, and keeps the coded busy message', async () => {
+    activateOwner.mockRejectedValueOnce(
+      Object.assign(new Error('ThrottlerException: Too Many Requests'), { status: 429 })
+    );
+    render(<ActivationPage />);
+    fill();
+    await act(async () => {
+      submit();
+    });
+    expect(screen.getByRole('alert').textContent).toContain('Previše pokušaja');
+    expect(screen.getByRole('alert').textContent).not.toContain('Throttler');
+
+    // activation_busy is also a 429 but carries the server's own Serbian text: it must win.
+    activateOwner.mockRejectedValueOnce(
+      Object.assign(new Error('Aktivacija je trenutno preopterećena.'), {
+        status: 429,
+        code: 'activation_busy',
+      })
+    );
+    await act(async () => {
+      submit();
+    });
+    expect(screen.getByRole('alert').textContent).toContain('preopterećena');
+  });
+
+  it('shows the server text for owner_not_created, which tells the owner not to reuse the code', async () => {
+    activateOwner.mockRejectedValue(
+      Object.assign(new Error('Pozivnica je iskorišćena, ali nalog nije napravljen zbog greške.'), {
+        status: 503,
+        code: 'owner_not_created',
+      })
+    );
+    render(<ActivationPage />);
+    fill();
+    await act(async () => {
+      submit();
+    });
+    expect(screen.getByRole('alert').textContent).toContain('nalog nije napravljen');
+  });
+
   it('allows a retry after a refusal', async () => {
     activateOwner.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'invite_invalid' }));
     render(<ActivationPage />);

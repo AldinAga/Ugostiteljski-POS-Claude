@@ -153,7 +153,8 @@ export function stateExplanation(s: LicenceState, reason?: string | null): strin
   if (isBlocked(s, reason)) return blockNotice(reason).text;
   switch (s) {
     case 'VALID':
-      return 'Svi moduli iz vaše licence rade bez ograničenja.';
+      // No promise about limits: the server only reports them, it never enforces them (only modules).
+      return 'Moduli iz vaše licence rade.';
     case 'GRACE':
       return 'Licenca je istekla, ali radite u prelaznom roku. Produžite licencu pre njegovog isteka.';
     case 'EXPIRED':

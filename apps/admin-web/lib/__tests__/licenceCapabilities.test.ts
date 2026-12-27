@@ -17,7 +17,7 @@ const KDS_NO = 'NE Kuhinja i prikaz porudžbina u kuhinji.';
 const NEW = 'NE Nove porudžbine i dodavanje stavki.';
 const EDIT = 'NE Izmene jelovnika, cena i podešavanja.';
 const REPORTS = 'NE Izveštaji, analitika, magacin i osoblje.';
-const ALL = 'DA Kasa, kuhinja i administracija rade u okviru uključenih modula i limita.';
+const ALL = 'DA Kasa, kuhinja i administracija rade u okviru modula iz licence.';
 
 describe('capabilitiesFor (state to items)', () => {
   it.each([
