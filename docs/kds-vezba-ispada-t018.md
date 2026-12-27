@@ -4,14 +4,14 @@ Samo test gateway `:13101`, Test KDS tenant. `:13100` i Dunja Caffe nisu diran. 
 
 ## Koraci i vremena (lokalno vreme NAS-a)
 
-| Korak | Vreme | Šta je urađeno | Šta se videlo na KDS ekranu (Kuhinja, `/kuhinja/station/2943fda2-…`) |
-| --- | --- | --- | --- |
-| 1 | 12:29:03 | Chat 13 šalje N1 (#1) i N2 (#2), po 2x Pica Kapričoza | „Povezano“, „Uživo“, #1 i #2 sa dugmetom Start, #62 (stara, „KASNI“, „Dugo čeka“) |
-| 2 | 12:29:28 | Veza gateway → cloud prekinuta | Posle prvog bumpa: „Lokalna tabla“, „Nije uživo od 12:29“, #1 je L-1, #2 je L-2, oba „čeka oblak“ |
-| 3 | 12:29:5x–12:30:11 | Svih 4 stavke Start pa Gotovo, bez veze | Sve stavke ✓ sa „⏱ čeka oblak“ |
-| 4 | 12:30:42 | Restart gateway-a `:13101`, veza i dalje prekinuta | Tabla preživela restart, L-1/L-2, „GOTOVO — DOSTUPNO ZA RECALL“, starost nastavlja (02:14 u 12:31:24), „Nije uživo od 12:29“ |
-| 5 | 12:31:24 | Pregled table posle restarta | Isto kao gore, #62 neizmenjen |
-| 6 | 12:31:49 | Veza vraćena | Vidi dole |
+| Korak | Vreme             | Šta je urađeno                                        | Šta se videlo na KDS ekranu (Kuhinja, `/kuhinja/station/2943fda2-…`)                                                         |
+| ----- | ----------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 1     | 12:29:03          | Chat 13 šalje N1 (#1) i N2 (#2), po 2x Pica Kapričoza | „Povezano“, „Uživo“, #1 i #2 sa dugmetom Start, #62 (stara, „KASNI“, „Dugo čeka“)                                            |
+| 2     | 12:29:28          | Veza gateway → cloud prekinuta                        | Posle prvog bumpa: „Lokalna tabla“, „Nije uživo od 12:29“, #1 je L-1, #2 je L-2, oba „čeka oblak“                            |
+| 3     | 12:29:5x–12:30:11 | Svih 4 stavke Start pa Gotovo, bez veze               | Sve stavke ✓ sa „⏱ čeka oblak“                                                                                               |
+| 4     | 12:30:42          | Restart gateway-a `:13101`, veza i dalje prekinuta    | Tabla preživela restart, L-1/L-2, „GOTOVO — DOSTUPNO ZA RECALL“, starost nastavlja (02:14 u 12:31:24), „Nije uživo od 12:29“ |
+| 5     | 12:31:24          | Pregled table posle restarta                          | Isto kao gore, #62 neizmenjen                                                                                                |
+| 6     | 12:31:49          | Veza vraćena                                          | Vidi dole                                                                                                                    |
 
 ## Posle povratka veze
 
