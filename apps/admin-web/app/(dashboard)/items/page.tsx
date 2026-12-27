@@ -49,6 +49,8 @@ export default function ItemsPage() {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // React nulls event.currentTarget once the handler yields, so keep the form for the reset after the await.
+    const formEl = event.currentTarget;
     setError(null);
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name') ?? '').trim();
@@ -80,7 +82,7 @@ export default function ItemsPage() {
       }
       setShowForm(false);
       setEditing(null);
-      event.currentTarget.reset();
+      formEl.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     }
