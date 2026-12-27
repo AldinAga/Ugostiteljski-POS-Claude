@@ -13,6 +13,7 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsUUID } from 'class-validator';
 import { AuthenticatedRequest, requireStaffPrincipal } from './guest-principal';
 import { GuestRequestsService } from './guest-requests.service';
+import { AllowApiKey } from '../../common/guards/jwt-auth.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 
@@ -32,6 +33,7 @@ class ListGuestRequestsQueryDto {
 // A waiter call or bill request is part of the QR ordering flow, so it follows 'orders'.
 @RequireModule('orders')
 @Controller('guest-requests')
+@AllowApiKey() // acknowledge and close guest requests for MCP
 export class GuestRequestsStaffController {
   constructor(private readonly service: GuestRequestsService) {}
 

@@ -189,6 +189,57 @@ describe('Order adoption by a Site Gateway on Postgres', () => {
     ]);
   });
 
+  it('snapshot allocations: captured only, one entry per line (summed), never a row without a line', async () => {
+    const s = await seed();
+    await orders.addItem(
+      s.order.id,
+      { productName: 'Pivo', quantity: 1, unitPriceMinor: 40000 },
+      { tenantId: s.tenant.id, priceSource: 'caller' }
+    );
+    const [line] = await db
+      .select()
+      .from(schema.orderItems)
+      .where(eq(schema.orderItems.orderId, s.order.id));
+    const base = {
+      tenantId: s.tenant.id,
+      locationId: s.here.id,
+      orderId: s.order.id,
+      currency: 'RSD',
+    };
+    const [captured, refunded] = await db
+      .insert(schema.payments)
+      .values([
+        { ...base, methodType: 'online', status: 'captured', amountMinor: 15000 },
+        {
+          ...base,
+          methodType: 'card',
+          status: 'partially_refunded',
+          amountMinor: 20000,
+          metadata: { refundedMinor: 5000 },
+        },
+      ])
+      .returning();
+    const row = (paymentId: string, orderItemId: string | null, amountMinor: number) => ({
+      tenantId: s.tenant.id,
+      paymentId,
+      orderId: s.order.id,
+      orderItemId,
+      amountMinor,
+    });
+    await db.insert(schema.paymentAllocations).values([
+      row(captured.id, line.id, 10000),
+      row(captured.id, line.id, 5000), // second row, same line: summed
+      row(captured.id, null, 777), // no line: never listed
+      row(refunded.id, line.id, 20000), // not captured: never listed
+    ]);
+
+    const snapshot = await claim(s.scope, s.order.id);
+
+    const byId = new Map(snapshot.payments.map((p) => [p.id, p.allocations]));
+    expect(byId.get(captured.id)).toEqual([{ orderItemId: line.id, amountMinor: 15000 }]);
+    expect(byId.get(refunded.id)).toEqual([]);
+  });
+
   it('is a 404 for an order of another location of the same tenant (and adopts nothing)', async () => {
     const s = await seed();
     const outside = { ...s.scope, locationId: s.elsewhere.id };

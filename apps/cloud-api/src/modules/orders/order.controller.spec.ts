@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { OrderController } from './order.controller';
 
 /**
@@ -32,6 +33,21 @@ describe('OrderController -- guest flag from the token claim', () => {
 
     await controller.create({ locationId: 'loc' } as any, staff);
     expect(service.create.mock.calls[1]).toHaveLength(1);
+  });
+
+  it('create: an API key may not set currency or businessDate, and the service is not reached', async () => {
+    const key = { tenantId: TENANT, employeeId: 'owner', authMethod: 'mcp' };
+    for (const body of [{ currency: 'EUR' }, { businessDate: '2020-01-01' }]) {
+      await expect(
+        controller.create({ locationId: 'loc', ...body } as any, key)
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(service.create).not.toHaveBeenCalled();
+    await controller.create({ locationId: 'loc' } as any, key);
+    expect(service.create).toHaveBeenCalledTimes(1);
+    // a signed-in person keeps both fields
+    await controller.create({ locationId: 'loc', currency: 'EUR' } as any, staff);
+    expect(service.create).toHaveBeenCalledTimes(2);
   });
 
   it('add-item: guest true only for a guest token', async () => {
