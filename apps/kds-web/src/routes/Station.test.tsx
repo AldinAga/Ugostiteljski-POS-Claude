@@ -115,6 +115,32 @@ describe('Station offline', () => {
     expect(screen.getByText('01:05')).toBeInTheDocument();
   });
 
+  it('keeps ageing tickets through an outage and takes the server age when the board returns, without adding the offset twice', () => {
+    vi.useFakeTimers();
+    const order = (elapsedSeconds: number) => ({
+      orderId: 'o1',
+      orderNumber: '1',
+      status: 'sent',
+      type: 'normal',
+      elapsedSeconds,
+      items: [],
+      readyItems: [],
+    });
+    useKDSStore.setState({
+      orders: [order(60)],
+      isConnected: true,
+      lastUpdatedAt: Date.now(),
+    } as never);
+    renderStation();
+    expect(screen.getByText('01:00')).toBeInTheDocument();
+    // The link drops: no new board, the clock still runs.
+    act(() => void vi.advanceTimersByTime(30_000));
+    expect(screen.getByText('01:30')).toBeInTheDocument();
+    // The board returns with the server's own age: shown as is, not 100 s + the 30 s already elapsed.
+    act(() => useKDSStore.setState({ orders: [order(100)], lastUpdatedAt: Date.now() } as never));
+    expect(screen.getByText('01:40')).toBeInTheDocument();
+  });
+
   it('promises reading only while the board is served live; a refused or failed read promises nothing', () => {
     const syncMock = vi.mocked(useBoardSync);
     const READABLE =

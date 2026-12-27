@@ -152,6 +152,43 @@ describe('Order adoption by a Site Gateway on Postgres', () => {
     expect(await adoptedBy(s.order.id)).toBe(s.gateway.id);
   });
 
+  it('the snapshot names the lines each payment paid, and only for this tenant and order', async () => {
+    const s = await seed();
+    await orders.addItem(
+      s.order.id,
+      { productName: 'Pivo', quantity: 1, unitPriceMinor: 40000 },
+      { tenantId: s.tenant.id, priceSource: 'caller' }
+    );
+    const [line] = await db
+      .select()
+      .from(schema.orderItems)
+      .where(eq(schema.orderItems.orderId, s.order.id));
+    const base = {
+      tenantId: s.tenant.id,
+      locationId: s.here.id,
+      orderId: s.order.id,
+      currency: 'RSD',
+    };
+    const [paid] = await db
+      .insert(schema.payments)
+      .values({ ...base, methodType: 'online', status: 'captured', amountMinor: 25000 })
+      .returning();
+    await db.insert(schema.paymentAllocations).values({
+      tenantId: s.tenant.id,
+      paymentId: paid.id,
+      orderId: s.order.id,
+      orderItemId: line.id,
+      amountMinor: 25000,
+    });
+
+    const snapshot = await claim(s.scope, s.order.id);
+
+    expect(snapshot.payments).toHaveLength(1);
+    expect(snapshot.payments[0].allocations).toEqual([
+      { orderItemId: line.id, amountMinor: 25000 },
+    ]);
+  });
+
   it('is a 404 for an order of another location of the same tenant (and adopts nothing)', async () => {
     const s = await seed();
     const outside = { ...s.scope, locationId: s.elsewhere.id };
