@@ -169,10 +169,26 @@ export interface EnqueueReceiptPrintInput {
   changeMinor?: number;
   cashier?: string;
   requestedBy?: string;
+  /**
+   * What the gateway says this document is. 'training' and 'non_fiscal' must say so in plain words
+   * at the top and the foot, so they can never pass for the real fiscal receipt. Absent = fiscal.
+   */
+  receiptKind?: 'fiscal' | 'training' | 'non_fiscal';
 }
 
+/** The words a non-fiscal slip must carry: contract wording from the gateway. */
+const NOT_FISCAL_BANNER: Record<'training' | 'non_fiscal', string> = {
+  training: 'PROBNI RAČUN - NIJE PRAVI FISKALNI',
+  non_fiscal: 'Ovo nije fiskalni račun',
+};
+
 function buildReceiptLines(input: EnqueueReceiptPrintInput): ReceiptLine[] {
+  const notFiscal =
+    input.receiptKind === 'training' || input.receiptKind === 'non_fiscal'
+      ? NOT_FISCAL_BANNER[input.receiptKind]
+      : null;
   const lines: ReceiptLine[] = [{ text: 'RAČUN', bold: true, align: 'center' }];
+  if (notFiscal) lines.push({ text: notFiscal.toUpperCase(), bold: true, align: 'center' });
 
   for (const item of input.items) {
     lines.push({ text: `${item.quantity} x ${item.name}` });
@@ -201,6 +217,7 @@ function buildReceiptLines(input: EnqueueReceiptPrintInput): ReceiptLine[] {
     });
   }
 
+  if (notFiscal) lines.push({ text: notFiscal.toUpperCase(), bold: true, align: 'center' });
   lines.push({ text: new Date().toLocaleString('sr-RS'), align: 'center' });
 
   return lines;

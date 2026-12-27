@@ -1530,4 +1530,107 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(host.textContent).toContain(`Plaćeno${formatMinor(3000, 'RSD')}`);
     });
   });
+
+  describe('receipt kind (test mode)', () => {
+    // Layer the receipt-mode answer over the stock gateway fake.
+    const withMode = (mode: Record<string, unknown> | Error) => {
+      const base = gateway.get.getMockImplementation()!;
+      gateway.get.mockImplementation(async (url: string) => {
+        if (url === '/fiscal/receipt-mode') {
+          if (mode instanceof Error) throw mode;
+          return mode;
+        }
+        return base(url);
+      });
+    };
+    const canChoose = { trainingMode: true, canChooseNonFiscal: true };
+    const payByCard = async () => {
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+    };
+
+    it('offers no non-fiscal choice and sends no receiptKind when the lookup fails (fail closed)', async () => {
+      withMode(new Error('Network Error'));
+      await renderPage();
+      expect(host.textContent).not.toContain('TEST REŽIM');
+      expect(host.textContent).not.toContain('Zatvori nefiskalno');
+      await payByCard();
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).not.toHaveProperty('receiptKind');
+      expect(posts('/fiscal/invoices')).toHaveLength(1);
+    });
+
+    it('shows no choice in test mode when the server does not allow it', async () => {
+      withMode({ trainingMode: true, canChooseNonFiscal: false });
+      await renderPage();
+      expect(host.textContent).toContain('TEST REŽIM');
+      expect(host.textContent).not.toContain('Zatvori nefiskalno');
+    });
+
+    it('closes non-fiscal: sends receiptKind, issues no fiscal document, prints the non-fiscal slip', async () => {
+      withMode(canChoose);
+      await renderPage();
+      expect(host.textContent).toContain('TEST REŽIM');
+      await click(button('Zatvori nefiskalno'));
+      await payByCard();
+
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).toMatchObject({ receiptKind: 'non_fiscal' });
+      expect(posts('/fiscal/invoices')).toHaveLength(0);
+      expect(printReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ receiptKind: 'non_fiscal' })
+      );
+      expect(host.textContent).toContain('NEFISKALNI');
+    });
+
+    it('does not send non_fiscal on a payment that leaves the bill open', async () => {
+      withMode(canChoose);
+      await renderPage();
+      await click(button('Zatvori nefiskalno'));
+      await click(button('Kartica'));
+      await click(button('Podeli na 3'));
+      await click(button('Plaćeno na terminalu'));
+
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).not.toHaveProperty('receiptKind');
+    });
+
+    it('prints a training receipt when the gateway answers training for a fiscal request', async () => {
+      withMode({ trainingMode: true, canChooseNonFiscal: true });
+      const base = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        const r = (await base(url, body)) as Record<string, unknown>;
+        return url === `/orders/${ORDER_ID}/payments` ? { ...r, receiptKind: 'training' } : r;
+      });
+      await renderPage();
+      await payByCard(); // choice left off: the till asked for a fiscal receipt
+
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).not.toHaveProperty('receiptKind');
+      expect(posts('/fiscal/invoices')).toHaveLength(1);
+      expect(printReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ receiptKind: 'training' })
+      );
+    });
+
+    it('NON_FISCAL_NOT_ALLOWED: nothing recorded, choice dropped, next tap is a plain fiscal payment', async () => {
+      withMode(canChoose);
+      const base = gateway.post.getMockImplementation()!;
+      let refused = false;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === `/orders/${ORDER_ID}/payments` && body.receiptKind && !refused) {
+          refused = true;
+          withMode({ trainingMode: false, canChooseNonFiscal: false }); // owner switched it off
+          throw conflict({ error: 'x', code: 'NON_FISCAL_NOT_ALLOWED' });
+        }
+        return base(url, body);
+      });
+      await renderPage();
+      await click(button('Zatvori nefiskalno'));
+      await payByCard();
+
+      expect(host.textContent).toContain('naplatite fiskalno');
+      expect(host.textContent).not.toContain('Zatvori nefiskalno');
+      expect(ledger.payments).toHaveLength(0);
+      await click(button('Plaćeno na terminalu'));
+      expect(posts(`/orders/${ORDER_ID}/payments`)[1]).not.toHaveProperty('receiptKind');
+      expect(posts('/fiscal/invoices')).toHaveLength(1);
+    });
+  });
 });

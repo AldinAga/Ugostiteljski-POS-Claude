@@ -520,3 +520,30 @@ export async function issueAdvance(
   );
   return { document, advanceKey };
 }
+
+/** What a document or a payment answer says it is: the till prints by this, never by what it asked for. */
+export type ReceiptKind = 'fiscal' | 'training' | 'non_fiscal' | 'proforma';
+
+export interface ReceiptMode {
+  trainingMode: boolean;
+  /** The server's verdict: training mode on, compliance 'optional', bill still open. The till has no rule of its own. */
+  canChooseNonFiscal: boolean;
+}
+
+/** What the till assumes while it has no answer: real fiscal receipts only, no choice offered. */
+export const FISCAL_ONLY: ReceiptMode = { trainingMode: false, canChooseNonFiscal: false };
+
+/**
+ * The location's receipt mode (GET /fiscal/receipt-mode). Fails closed: any failure or malformed
+ * answer is FISCAL_ONLY, so a broken lookup can never open a way to close a bill without a
+ * fiscal receipt.
+ */
+export async function getReceiptMode(): Promise<ReceiptMode> {
+  try {
+    const r = await gatewayClient.get<Partial<ReceiptMode>>('/fiscal/receipt-mode');
+    const trainingMode = r?.trainingMode === true;
+    return { trainingMode, canChooseNonFiscal: trainingMode && r?.canChooseNonFiscal === true };
+  } catch {
+    return FISCAL_ONLY;
+  }
+}
