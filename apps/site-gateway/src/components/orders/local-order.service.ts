@@ -5,6 +5,7 @@ import type { CloudOrderSnapshot } from './cloud-order-client.js';
 import { CLEAR_EMPLOYEE_ASSERTION_SQL } from '../outbox-bearer.js';
 import { findMirrorItem } from '../kds/kds-cloud-mirror.js';
 import { seedKdsItems } from '../kds/local-kds.service.js';
+import { effectiveLineTotals } from './item-balances.js';
 
 /** Operator-facing reason on events of a bill the cloud closed (outbox dead-letter list). */
 export const STALE_DEAD_LETTER_REASON = 'račun zatvoren u oblaku';
@@ -168,7 +169,11 @@ export type PaymentGuardCode =
   | 'PAYMENT_NOT_FOUND'
   | 'PAYMENT_ID_CONFLICT'
   | 'ITEM_NOT_FOUND'
-  | 'ITEM_VOID_BELOW_PAID';
+  | 'ITEM_VOID_BELOW_PAID'
+  | 'ALLOCATION_MISMATCH'
+  | 'ALLOCATION_ITEM_INVALID'
+  | 'ITEM_HAS_PAYMENT'
+  | 'ALLOCATION_EXCEEDS_ITEM';
 
 /**
  * Business-rule refusal from recordPayment/voidPayment/addItem/voidItem. The route maps it to
@@ -237,6 +242,25 @@ export interface RecordLocalPaymentInput {
   reference?: string;
   employeeId?: string;
   cashSessionId?: string;
+  /**
+   * Split by item: what part of this payment settles which item. Sums to `amountMinor` (the tip
+   * is not allocated). Omitted = a plain amount payment, as before.
+   */
+  allocations?: PaymentAllocationInput[];
+}
+
+export interface PaymentAllocationInput {
+  orderItemId: string;
+  amountMinor: number;
+}
+
+export interface ItemBalance {
+  /** Same name as cloud-api GET /orders/:id/item-balances. */
+  orderItemId: string;
+  lineTotalMinor: number;
+  allocatedMinor: number;
+  /** lineTotalMinor - allocatedMinor; never negative, because a payment past it is refused. */
+  remainingMinor: number;
 }
 
 export interface LocalOrderWithPayment {
@@ -590,6 +614,11 @@ export class LocalOrderService {
            currency, reference, status, adopted
          ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, 'captured', 1)`
       );
+      const insertAllocation = this.db.prepare(
+        `INSERT INTO local_payment_allocations (id, payment_id, local_order_id, order_item_id, amount_minor)
+         VALUES (?, ?, ?, ?, ?)`
+      );
+      const adoptedItemIds = new Set(snapshot.items.map((i) => i.id));
       for (const payment of snapshot.payments) {
         insertPayment.run(
           payment.id,
@@ -627,6 +656,15 @@ export class LocalOrderService {
           JSON.stringify(modifiers),
           item.note
         );
+      }
+
+      // After the items (the allocation rows reference them). Paid lines taken in the cloud stay
+      // paid here, so the till cannot charge them twice.
+      for (const payment of snapshot.payments) {
+        for (const a of payment.allocations ?? []) {
+          if (!adoptedItemIds.has(a.orderItemId)) continue;
+          insertAllocation.run(randomUUID(), payment.id, snapshot.id, a.orderItemId, a.amountMinor);
+        }
       }
     })();
 
@@ -675,6 +713,17 @@ export class LocalOrderService {
       if (!KNOWN_PAYMENT_METHODS.has(p.methodType)) refuse('Nepoznat način plaćanja');
       if (!isInt(p.amountMinor, 1)) refuse('Neispravan iznos uplate');
       held += p.amountMinor;
+      const seen = new Set<string>();
+      for (const a of p.allocations ?? []) {
+        if (
+          !isInt(a.amountMinor, 1) ||
+          typeof a.orderItemId !== 'string' ||
+          seen.has(a.orderItemId)
+        ) {
+          refuse('Neispravna raspodela uplate po stavkama');
+        }
+        seen.add(a.orderItemId);
+      }
     }
     if (held > s.totalMinor) refuse('Uplaćeno je više od iznosa računa');
   }
@@ -855,6 +904,15 @@ export class LocalOrderService {
         wasSent,
         employeeAssertion: input.employeeAssertion,
       };
+      // Cloud rejects order.item_voided.offline for an item with a captured allocation
+      // (item_paid_on_cloud, dead-letter), so the gateway must never emit it. Voided payments
+      // do not count (getAllocatedMinor only sums captured ones).
+      if (this.getAllocatedMinor(itemId) > 0) {
+        throw new PaymentGuardError(
+          'ITEM_HAS_PAYMENT',
+          'Stavka ima naplaćenu uplatu — prvo stornirajte uplatu'
+        );
+      }
       const newTotal = summary.totalMinor - current.line_total_minor;
       if (summary.paidMinor > newTotal) {
         throw new PaymentGuardError(
@@ -945,7 +1003,15 @@ export class LocalOrderService {
         .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
         .run(orderId);
 
-      if (summary.paidMinor > 0 && summary.paidMinor === newTotal) {
+      // Same rule as cloud-api's close claim: paid covers the total, or the total is 0 (comped)
+      // and a live item is still on the bill. An emptied bill (no live item) is never "settled".
+      const hasLiveItem = !!this.db
+        .prepare(
+          `SELECT 1 FROM local_order_items WHERE local_order_id = ? AND status <> 'voided' LIMIT 1`
+        )
+        .get(orderId);
+      const settledWithoutPayment = summary.paidMinor === 0 && newTotal === 0 && hasLiveItem;
+      if ((summary.paidMinor > 0 && summary.paidMinor === newTotal) || settledWithoutPayment) {
         this.db
           .prepare(
             `UPDATE local_orders SET closed_at = datetime('now') WHERE id = ? AND closed_at IS NULL`
@@ -1076,6 +1142,24 @@ export class LocalOrderService {
           'Identifikator plaćanja je već iskorišćen'
         );
       }
+      // Same id, different content is a conflict, not a replay: echoing the old payment as 201
+      // would tell the till its new split was recorded when it was not.
+      const wantKey = (list: PaymentAllocationInput[]) =>
+        list
+          .map((a) => a.orderItemId + ':' + a.amountMinor)
+          .sort()
+          .join('|');
+      if (
+        existingPayment.amount_minor !== input.amountMinor ||
+        existingPayment.tip_minor !== (input.tipMinor ?? 0) ||
+        existingPayment.method_type !== (input.methodType ?? 'cash') ||
+        wantKey(this.getAllocations(id)) !== wantKey(input.allocations ?? [])
+      ) {
+        throw new PaymentGuardError(
+          'PAYMENT_ID_CONFLICT',
+          'Identifikator plaćanja je već iskorišćen za drugu uplatu'
+        );
+      }
       this.logger.info(
         { orderId, paymentId: id },
         'Local payment already exists for this id (idempotent record); returning existing state'
@@ -1086,6 +1170,25 @@ export class LocalOrderService {
     const methodType = input.methodType ?? 'cash';
     const tipMinor = input.tipMinor ?? 0;
     const currency = input.currency ?? order.currency;
+    const allocations = input.allocations ?? [];
+    // Shape checks need no database; the checks that read item state run in the transaction.
+    if (allocations.length) {
+      const seen = new Set<string>();
+      let sum = 0;
+      for (const a of allocations) {
+        if (!Number.isInteger(a.amountMinor) || a.amountMinor <= 0 || seen.has(a.orderItemId)) {
+          throw new PaymentGuardError('ALLOCATION_MISMATCH', 'Raspodela po stavkama nije ispravna');
+        }
+        seen.add(a.orderItemId);
+        sum += a.amountMinor;
+      }
+      if (sum !== input.amountMinor) {
+        throw new PaymentGuardError(
+          'ALLOCATION_MISMATCH',
+          'Zbir raspodele po stavkama mora biti jednak iznosu uplate'
+        );
+      }
+    }
 
     const outboxPayload = {
       clientOrderId: orderId,
@@ -1099,12 +1202,18 @@ export class LocalOrderService {
       reference: input.reference ?? null,
       employeeId: input.employeeId ?? null,
       cashSessionId: input.cashSessionId ?? null,
+      // Only when present: the cloud falls back to one whole-amount allocation without it.
+      ...(allocations.length ? { allocations } : {}),
     };
 
     const runInTransaction = this.db.transaction(() => {
       // Guards evaluated inside the same transaction as the insert, so the remainder they check
       // is the one the write lands against.
       const summary = this.getPaymentSummary(orderId)!;
+      // Per-item remaining as the cloud computes it, read BEFORE this payment is inserted.
+      const itemRemaining = new Map(
+        this.getItemBalances(orderId).map((b) => [b.orderItemId, b.remainingMinor] as const)
+      );
       if (summary.closed) {
         throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
       }
@@ -1136,6 +1245,29 @@ export class LocalOrderService {
           input.employeeId ?? null,
           input.cashSessionId ?? null
         );
+
+      const insertAllocation = this.db.prepare(
+        `INSERT INTO local_payment_allocations (id, payment_id, local_order_id, order_item_id, amount_minor)
+         VALUES (?, ?, ?, ?, ?)`
+      );
+      for (const a of allocations) {
+        // Read in this transaction: item status and what other live payments already took.
+        const item = this.getItemById(a.orderItemId);
+        if (!item || item.local_order_id !== orderId || item.status === 'voided') {
+          throw new PaymentGuardError('ALLOCATION_ITEM_INVALID', 'Stavka nije na ovom računu');
+        }
+        // Per-item ceiling, same as the cloud's remaining per line: what other captured payments
+        // already took plus this share may not pass the line total. The check and the insert are
+        // in one SQLite transaction, so two tills cannot both take the last minor unit.
+        if (a.amountMinor > (itemRemaining.get(a.orderItemId) ?? 0)) {
+          throw new PaymentGuardError(
+            'ALLOCATION_EXCEEDS_ITEM',
+            'Iznos prelazi preostalo za stavku',
+            itemRemaining.get(a.orderItemId) ?? 0
+          );
+        }
+        insertAllocation.run(randomUUID(), id, orderId, a.orderItemId, a.amountMinor);
+      }
 
       this.db
         .prepare(
@@ -1278,6 +1410,62 @@ export class LocalOrderService {
       closed: order.closed_at !== null && order.closed_at !== undefined,
       payments,
     };
+  }
+
+  /** Live (captured-payment) allocations of one item, in minor units. */
+  private getAllocatedMinor(itemId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(pa.amount_minor), 0) AS sum
+         FROM local_payment_allocations pa JOIN local_payments p ON p.id = pa.payment_id
+         WHERE pa.order_item_id = ? AND p.status = 'captured'`
+      )
+      .get(itemId) as { sum: number };
+    return row.sum;
+  }
+
+  /**
+   * What each live item may still take, as cloud-api's item-balances: the bill's worth is the
+   * smaller of the total and the lines, less what was paid WITHOUT naming a line (a whole-amount
+   * payment), spread over the lines in proportion; only captured allocations count.
+   */
+  getItemBalances(orderId: string): ItemBalance[] {
+    const summary = this.getPaymentSummary(orderId);
+    if (!summary) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT i.id AS id, i.line_total_minor AS lineTotalMinor,
+                COALESCE((SELECT SUM(pa.amount_minor) FROM local_payment_allocations pa
+                          JOIN local_payments p ON p.id = pa.payment_id
+                          WHERE pa.order_item_id = i.id AND p.status = 'captured'), 0) AS allocatedMinor
+         FROM local_order_items i
+         WHERE i.local_order_id = ? AND i.status <> 'voided'
+         ORDER BY i.created_at ASC, i.rowid ASC`
+      )
+      .all(orderId) as Array<{ id: string; lineTotalMinor: number; allocatedMinor: number }>;
+    const onLines = rows.reduce((sum, r) => sum + r.allocatedMinor, 0);
+    const linesSum = rows.reduce((sum, r) => sum + r.lineTotalMinor, 0);
+    const wholeAmountPaid = Math.max(0, summary.paidMinor - onLines);
+    const base = Math.max(0, Math.min(summary.totalMinor, linesSum) - wholeAmountPaid);
+    const effective = effectiveLineTotals(rows, base);
+    return rows.map((r) => {
+      const lineTotalMinor = effective.get(r.id) ?? r.allocatedMinor;
+      return {
+        orderItemId: r.id,
+        lineTotalMinor,
+        allocatedMinor: r.allocatedMinor,
+        remainingMinor: Math.max(0, lineTotalMinor - r.allocatedMinor),
+      };
+    });
+  }
+
+  getAllocations(paymentId: string): PaymentAllocationInput[] {
+    return this.db
+      .prepare(
+        `SELECT order_item_id AS orderItemId, amount_minor AS amountMinor
+         FROM local_payment_allocations WHERE payment_id = ? ORDER BY rowid`
+      )
+      .all(paymentId) as PaymentAllocationInput[];
   }
 
   getPayments(orderId: string): LocalPaymentRow[] {

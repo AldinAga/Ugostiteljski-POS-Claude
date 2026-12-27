@@ -613,12 +613,12 @@ describe('runMigrations v30 — cloud board mirror', () => {
   });
 });
 
-describe('runMigrations v32 — fiscal resend record', () => {
-  it('a v31 database gains fiscal_resends, keeps its fiscal rows, and a second run changes nothing', () => {
+describe('runMigrations v33 — fiscal resend record', () => {
+  it('a v32 database gains fiscal_resends, keeps its fiscal rows, and a second run changes nothing', () => {
     const db = new Database(':memory:');
     runMigrations(db);
     db.exec(`DROP TABLE fiscal_resends;
-             DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (31);`);
+             DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (32);`);
     db.prepare(
       `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type, total_amount_minor, status)
        VALUES ('d1', 't', 'l', 'o', 'Normal', 'Sale', 100, 'failed_terminal')`
@@ -644,9 +644,36 @@ describe('runMigrations v32 — fiscal resend record', () => {
       `INSERT INTO fiscal_resends (id, fiscal_document_id, tenant_id, location_id, resent_by_employee_id, approved_by_employee_id, approval_assertion, previous_attempt_count)
        VALUES ('r1', 'd1', 't', 'l', 'e', 's', 'a', 5)`
     ).run();
-    db.exec('DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (31);');
+    db.exec('DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (32);');
     runMigrations(db);
     expect(db.prepare('SELECT COUNT(*) AS c FROM fiscal_resends').get()).toEqual({ c: 1 });
+    db.close();
+  });
+});
+
+describe('runMigrations v32 — payment allocations per item', () => {
+  it('a v31 database gains local_payment_allocations, keeps its payments, and a second run changes nothing', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    db.exec('DROP TABLE local_payment_allocations;');
+    db.exec('DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (31);');
+    db.prepare(
+      `INSERT INTO local_orders (id, tenant_id, location_id, type, currency, business_date, local_sequence) VALUES ('o1', 't', 'l', 'dine_in', 'RSD', '2026-12-27', 1)`
+    ).run();
+    db.prepare(
+      `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, method_type, amount_minor, currency) VALUES ('p1', 'o1', 't', 'l', 'cash', 500, 'RSD')`
+    ).run();
+
+    runMigrations(db);
+
+    expect(columns(db, 'local_payment_allocations')).toEqual(
+      expect.arrayContaining(['payment_id', 'local_order_id', 'order_item_id', 'amount_minor'])
+    );
+    expect(db.prepare('SELECT COUNT(*) AS c FROM local_payments').get()).toEqual({ c: 1 });
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(
+      SCHEMA_VERSION
+    );
+    expect(() => runMigrations(db)).not.toThrow();
     db.close();
   });
 });

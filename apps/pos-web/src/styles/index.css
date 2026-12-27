@@ -2544,6 +2544,11 @@ body {
   gap: var(--spacing-sm);
 }
 
+/* display: grid above would otherwise win over the hidden attribute (split by items hides it). */
+.share-modes[hidden] {
+  display: none;
+}
+
 .share-mode {
   border-color: var(--color-border-strong);
   padding: 0 var(--spacing-sm);
