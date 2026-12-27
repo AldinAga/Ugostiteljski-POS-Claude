@@ -53,6 +53,13 @@ describe('deriveProgress', () => {
     expect(deriveProgress(resp({ cancelled: 1, voided: 1 })).step).toBe('cancelled');
   });
 
+  it('a voided line plus a pending replacement is not cancelled and keeps polling', () => {
+    expect(deriveProgress(resp({ voided: 1, pending: 1 }))).toEqual({
+      step: null,
+      finished: false,
+    });
+  });
+
   it('a reply without itemCounts is "nothing sent yet", not a crash', () => {
     const r = { orderId: 'o1', orderStatus: 'sent' } as unknown as Parameters<
       typeof deriveProgress

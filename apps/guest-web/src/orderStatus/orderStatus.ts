@@ -54,7 +54,9 @@ export function deriveProgress(r: GuestOrderStatusResponse): Progress {
   if (active === 0) {
     if (n('served') > 0) return { step: 'ready', finished: true };
     // Every line was voided/cancelled: the guest must be told, and polling must stop.
-    if (n('voided') + n('cancelled') > 0) return { step: 'cancelled', finished: true };
+    // A pending line (void then replace) is still coming: not cancelled, keep polling.
+    if (n('voided') + n('cancelled') > 0 && n('pending') === 0)
+      return { step: 'cancelled', finished: true };
     return { step: null, finished: closed };
   }
   const step: OrderStep =
