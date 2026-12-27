@@ -24,9 +24,8 @@ import { closePostgresTestDb, getPostgresTestDb } from './db';
  * dead letters while the guest has already paid. Real SQL, the real LicenceGuard, the real
  * SyncService.
  *
- * Separately recorded, NOT decided here: what the same endpoint does today with a NEW order under
- * a block. That is an open owner decision; the last block pins today's behaviour so a change to it
- * is a deliberate one.
+ * A NEW order through the same endpoint is the opposite (owner ruling: what exists is finished, new
+ * work is locked): it answers 402 and writes nothing, and the gateway keeps it queued.
  */
 class FakeParent extends ParentLinkClient {
   verdict: LicenceVerdict = { status: 'none', modules: [], limits: {} };
@@ -87,7 +86,15 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
     parent = new FakeParent();
     parentSync = new ParentSyncService(db as any, parent, null as any);
     const orders = new OrderService(db as any);
-    sync = new SyncService(db as any, orders, new PaymentService(db), {} as any, {} as any);
+    sync = new SyncService(
+      db as any,
+      orders,
+      new PaymentService(db),
+      {} as any,
+      {} as any,
+      undefined,
+      new LicenceStateService(db)
+    );
   }, 120_000);
   afterAll(async () => {
     await closePostgresTestDb();
@@ -220,25 +227,31 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
     });
   });
 
-  describe('RECORDED, NOT DECIDED: a new order through /sync/events under a block (owner decision pending)', () => {
-    it('is accepted today, exactly like the payment', async () => {
+  describe.each(Object.keys(STATES))('a new order through /sync/events under %s', (name) => {
+    const created = (s: Seed, id: string) =>
+      envelope(s, 'order.created.offline', {
+        clientOrderId: id,
+        locationId: s.locationId,
+        type: 'dine_in',
+        guestCount: 1,
+        currency: 'EUR',
+        businessDate: '2026-12-23',
+      });
+
+    it('is refused with 402 and creates nothing', async () => {
       const s = await seed();
-      await setLicence(s, STATES.suspended);
+      await setLicence(s, STATES[name]);
       const newOrderId = randomUUID();
-      const outcome = await ingest(
-        s,
-        envelope(s, 'order.created.offline', {
-          clientOrderId: newOrderId,
-          locationId: s.locationId,
-          type: 'dine_in',
-          guestCount: 1,
-          currency: 'EUR',
-          businessDate: '2026-12-23',
-        })
-      );
+      await expect(ingest(s, created(s, newOrderId))).rejects.toMatchObject({ status: 402 });
+      const rows = await db.select().from(schema.orders).where(eq(schema.orders.id, newOrderId));
+      expect(rows).toHaveLength(0);
+    });
+
+    it('a replay for a bill the cloud already holds still passes', async () => {
+      const s = await seed();
+      await setLicence(s, STATES[name]);
+      const outcome = await ingest(s, created(s, s.orderId));
       expect(outcome.status).toBe('accepted');
-      const created = await db.select().from(schema.orders).where(eq(schema.orders.id, newOrderId));
-      expect(created).toHaveLength(1);
     });
   });
 });
