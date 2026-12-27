@@ -3,6 +3,7 @@ import { gatewayClient } from '@/api/gatewayClient';
 import { useAuthStore, useCartStore } from '@/stores';
 import { extractErrorMessage } from '@/utils/errors';
 import { newIdempotencyKey } from '@/utils/idempotency';
+import { licenceLockHeadline, licenceLockOf } from '@/utils/licenceLock';
 import { formatMinor } from '@/utils/money';
 
 /**
@@ -82,6 +83,20 @@ export function paymentErrorMessage(
   action: 'record' | 'void',
   currency: string
 ): PaymentRequestError {
+  // A locked licence is told apart by code, before the body's `error` is read: the gateway's 423
+  // body is the technical label "Locked", which must never reach the cashier. Paying an open bill
+  // stays allowed under a lock, so this mostly meets a refused void; the sentence says which.
+  const lock = licenceLockOf(err);
+  if (lock) {
+    return new PaymentRequestError(
+      `${licenceLockHeadline(lock)} ${
+        action === 'void'
+          ? 'Storniranje uplate trenutno nije dostupno.'
+          : 'Uplata nije evidentirana.'
+      }`,
+      null
+    );
+  }
   const res = responseOf(err);
   const code = typeof res?.data.code === 'string' ? res.data.code : null;
 
