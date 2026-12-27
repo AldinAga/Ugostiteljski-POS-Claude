@@ -244,6 +244,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   );
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
+    // The trusted clock never runs behind what Centralni admin or the cloud last vouched for, so a
+    // till whose clock was set back still dates its orders (createdAt) after that point.
+    now: () => trustedClock.getTrustedNow(),
   });
   // The gateway's own device-authenticated read of cloud orders (table adoption / confirmation).
   // Unpaired: every adopt is refused as "server unreachable" rather than trusting anyone else.

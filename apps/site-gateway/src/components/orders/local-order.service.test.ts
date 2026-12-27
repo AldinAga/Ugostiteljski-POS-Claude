@@ -76,6 +76,43 @@ describe('LocalOrderService', () => {
       });
     });
 
+    describe('createdAt in the order.created.offline payload', () => {
+      const payloadOf = (orderId: string) =>
+        JSON.parse(
+          (
+            db
+              .prepare(`SELECT payload FROM outbox WHERE aggregate_id = ? AND event_type = ?`)
+              .get(orderId, 'order.created.offline') as { payload: string }
+          ).payload
+        );
+
+      it('is the moment the order was made, ISO with Z, from the injected clock', () => {
+        let nowMs = Date.parse('2026-12-27T10:00:00.123Z');
+        const service = new LocalOrderService(db, logger, { now: () => new Date(nowMs) });
+        service.createOrder(baseInput({ id: 'o-1' }));
+
+        expect(payloadOf('o-1').createdAt).toBe('2026-12-27T10:00:00.123Z');
+
+        // Sending later changes nothing: the value was fixed when the order was written.
+        nowMs += 3 * 60 * 60 * 1000;
+        expect(payloadOf('o-1').createdAt).toBe('2026-12-27T10:00:00.123Z');
+      });
+
+      it('is stored once: a repeated create with the same id does not queue or restamp it', () => {
+        let nowMs = Date.parse('2026-12-27T10:00:00.000Z');
+        const service = new LocalOrderService(db, logger, { now: () => new Date(nowMs) });
+        service.createOrder(baseInput({ id: 'o-2' }));
+        nowMs += 60_000;
+        service.createOrder(baseInput({ id: 'o-2' }));
+
+        const rows = db
+          .prepare(`SELECT payload FROM outbox WHERE aggregate_id = 'o-2'`)
+          .all() as Array<{ payload: string }>;
+        expect(rows).toHaveLength(1);
+        expect(JSON.parse(rows[0].payload).createdAt).toBe('2026-12-27T10:00:00.000Z');
+      });
+    });
+
     it('leaves no local_orders row and no outbox row if the write fails (transactional)', () => {
       const service = new LocalOrderService(db, logger);
       // Force a failure inside the transaction by dropping the outbox table.
