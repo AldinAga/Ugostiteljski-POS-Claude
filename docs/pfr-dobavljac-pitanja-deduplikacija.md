@@ -13,5 +13,6 @@ Kasa ponekad mora da pošalje isti račun dvaput. Razlog je prekid veze, odgovor
 7. Šta znači odgovor 204 bez tela na izdavanje računa? Kasa ga danas čita kao privremenu grešku i pokušava ponovo.
 8. Može li se u žurnalu uređaja naći račun po `RequestId`, kako bi se ručno proverio sumnjiv slučaj posle prekida?
 9. Postoji li probno okruženje u kom možemo da pošaljemo isti zahtev dva puta i vidimo odgovor pre puštanja u rad?
+10. Kasa odustane od računa posle 5 pokušaja (oko 45 sekundi ispada), a radnik ga može ručno vratiti u red uz odobrenje supervizora, često tek posle sati. Da li uređaj tada, sa istim `RequestId`, vraća račun koji je možda ranije izdao, ili izdaje novi? Kako radnik na samom uređaju može da proveri da li je taj račun već izdat, pre nego što ga pošalje ponovo?
 
 Dok na prva tri pitanja nema pisanog odgovora, pokušaji ponavljanja ostaju onakvi kakvi su, a ispad uređaja duži od nekoliko minuta treba tretirati kao rizik od duplog računa.

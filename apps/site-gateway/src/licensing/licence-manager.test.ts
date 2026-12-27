@@ -623,6 +623,7 @@ describe('fiscalization under a hard lock', () => {
   it.each([
     ['refund', '/fiscal/invoices/abc/refund', '/fiscal/invoices/:id/refund'],
     ['copy', '/fiscal/invoices/abc/copy', '/fiscal/invoices/:id/copy'],
+    ['resend', '/fiscal/invoices/abc/resend', '/fiscal/invoices/:id/resend'],
     ['profile write', '/fiscal/profiles', '/fiscal/profiles'],
   ])(
     'a %s is refused outright with the lock reason, never queued or faked',

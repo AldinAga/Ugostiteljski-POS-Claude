@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { parseSplitByItem } from '../../config/index.js';
-import { runMigrations } from '../../database/migrate.js';
+import { runMigrations, SCHEMA_VERSION } from '../../database/migrate.js';
 import {
   DeviceAuthService,
   generateDeviceCredential,
@@ -176,7 +176,9 @@ describe('fiscal_documents.split_index', () => {
     runMigrations(db);
 
     expect((db.prepare('SELECT split_index AS s FROM fiscal_documents').get() as any).s).toBe(0);
-    expect((db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as any).v).toBe(32);
+    expect((db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as any).v).toBe(
+      SCHEMA_VERSION
+    );
     expect(() => insert(db, 'dup')).toThrow(/UNIQUE/);
     expect(() => insert(db, 'second', 2)).not.toThrow();
     db.close();

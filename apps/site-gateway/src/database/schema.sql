@@ -317,6 +317,25 @@ CREATE TABLE IF NOT EXISTS fiscal_attempts (
 
 CREATE INDEX IF NOT EXISTS idx_fiscal_attempts_document ON fiscal_attempts(fiscal_document_id);
 
+-- A person put a given-up (failed_terminal) receipt back in the send queue: who did it, who
+-- approved it, and what it had failed with. Written in the same transaction as the status change,
+-- so there is no resend without its record. Local on purpose: the cloud's event list is fixed and
+-- does not know this event yet. No FK, like fiscal_attempts: it must outlive a purged document.
+CREATE TABLE IF NOT EXISTS fiscal_resends (
+  id TEXT PRIMARY KEY,
+  fiscal_document_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  resent_by_employee_id TEXT NOT NULL,
+  approved_by_employee_id TEXT NOT NULL,
+  approval_assertion TEXT NOT NULL,
+  previous_attempt_count INTEGER NOT NULL,
+  previous_error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_fiscal_resends_document ON fiscal_resends(fiscal_document_id);
+
 -- Local-first order CREATE (Phase 2 offline-POS slice 1 of N; see
 -- docs/superpowers/specs/2026-08-18-offline-order-creation.md). Only order creation is
 -- local-first as of this slice -- add-item / send-to-kitchen / payment / cash-shifts remain

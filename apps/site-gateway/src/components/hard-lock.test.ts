@@ -53,6 +53,7 @@ function routesFor(app: FastifyInstance, reached: string[]): void {
   app.post('/fiscal/invoices', record('issue'));
   app.post('/fiscal/invoices/:id/refund', record('refund'));
   app.post('/fiscal/invoices/:id/copy', record('copy'));
+  app.post('/fiscal/invoices/:id/resend', record('resend'));
   app.post('/api/pairing/adopt', record('adopt'));
   app.post('/api/pairing/requests', record('pairing'));
   app.post('/api/pairing/requests/:id/approve-local', record('approve-local'));
@@ -132,6 +133,9 @@ describe('hard lock: bypass attempts', () => {
   const lockedWrites = [
     ['/fiscal/invoices/doc-1/refund'],
     ['/fiscal/invoices/doc-1/copy'],
+    // A person resending a given-up receipt is a new action, so it waits for the unlock like a
+    // storno; the queue itself keeps draining (fiscal-queue-under-lock.test.ts).
+    ['/fiscal/invoices/doc-1/resend'],
     ['/fiscal/invoices/profiles'],
     ['/fiscal/profiles'],
   ];

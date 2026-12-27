@@ -20,6 +20,7 @@ import {
   refundEligibility,
 } from './fiscalFlow';
 import { RefundDialog } from './RefundDialog';
+import { ResendDialog } from './ResendDialog';
 
 interface RecentReceiptsProps {
   locationId: string | null;
@@ -38,6 +39,7 @@ type Active =
   | null
   | { kind: 'refund'; document: FiscalDocumentListItem }
   | { kind: 'copy'; document: FiscalDocumentListItem }
+  | { kind: 'resend'; document: FiscalDocumentListItem }
   | { kind: 'advance' };
 
 function kindOf(doc: FiscalDocumentListItem): string {
@@ -175,6 +177,12 @@ export function RecentReceipts({
             [showRefundNote && refundNoteId, showCopyNote && copyNoteId]
               .filter(Boolean)
               .join(' ') || undefined;
+          // A sale the PFR never took (gave up): a person may send it again, with a supervisor.
+          const canResend =
+            canRefund &&
+            doc.transaction_type === 'Sale' &&
+            doc.invoice_type !== 'Copy' &&
+            doc.status === 'failed_terminal';
           const cashOut =
             canRefund &&
             doc.transaction_type === 'Refund' &&
@@ -205,6 +213,15 @@ export function RecentReceipts({
                   onClick={() => setActive({ kind: 'refund', document: doc })}
                 >
                   Storno
+                </TouchButton>
+              )}
+              {canResend && (
+                <TouchButton
+                  variant="danger"
+                  size="sm"
+                  onClick={() => setActive({ kind: 'resend', document: doc })}
+                >
+                  Pošalji ponovo
                 </TouchButton>
               )}
               {showRefundNote && (
@@ -297,6 +314,14 @@ export function RecentReceipts({
           warnPossiblyIssued={unknownKeys.has(`refund:${active.document.id}`)}
           loadList={load}
           onClose={closeDialog}
+        />
+      )}
+      {active?.kind === 'resend' && (
+        <ResendDialog
+          document={active.document}
+          currency={currency}
+          employeeId={employeeId}
+          onClose={(queued) => closeDialog(queued)}
         />
       )}
       {active?.kind === 'copy' && (
