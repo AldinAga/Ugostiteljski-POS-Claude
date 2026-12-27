@@ -195,7 +195,11 @@ describe('POST /fiscal/invoices/:id/resend', () => {
   const audit = () =>
     h.db.prepare('SELECT * FROM fiscal_resends').all() as Array<Record<string, unknown>>;
   /** The order the gateway knows, with one payment of the given status for the full amount. */
-  function seedOrder(orderId: string, paymentStatus: 'captured' | 'voided') {
+  function seedOrder(
+    orderId: string,
+    paymentStatus: 'captured' | 'voided',
+    method: 'cash' | 'card' = 'cash'
+  ) {
     h.db
       .prepare(
         `INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence, created_at)
@@ -204,10 +208,10 @@ describe('POST /fiscal/invoices/:id/resend', () => {
       .run(orderId, TENANT, LOCATION);
     h.db
       .prepare(
-        `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status)
-         VALUES (?, ?, ?, ?, 10000, ?)`
+        `INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor, status, method_type)
+         VALUES (?, ?, ?, ?, 10000, ?, ?)`
       )
-      .run(`pay-${orderId}`, orderId, TENANT, LOCATION, paymentStatus);
+      .run(`pay-${orderId}`, orderId, TENANT, LOCATION, paymentStatus, method);
   }
 
   it('records who resent it, who approved it and what it had failed with, in the same step', async () => {
@@ -244,6 +248,26 @@ describe('POST /fiscal/invoices/:id/resend', () => {
     expect(res.json().code).toBe('PAYMENT_VOIDED');
     expect(row(id).status).toBe('failed_terminal');
     expect(audit()).toEqual([]);
+  });
+
+  it('is refused when the same amount is now taken another way (the receipt says cash, the order was paid by card)', async () => {
+    const id = await givenGivenUpSale('order-c'); // the receipt's tender is Cash
+    seedOrder('order-c', 'captured', 'card');
+    const res = await resend(id, approval(id));
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('PAYMENT_VOIDED');
+    expect(row(id).status).toBe('failed_terminal');
+    expect(audit()).toEqual([]);
+  });
+
+  it('is atomic: when the record cannot be written the status stays failed_terminal and nothing is queued', async () => {
+    const id = await givenGivenUpSale();
+    h.db.exec('DROP TABLE fiscal_resends');
+    const res = await resend(id, approval(id));
+    expect(res.statusCode).toBe(500);
+    expect(row(id).status).toBe('failed_terminal');
+    await h.service.tick();
+    expect(h.requests).toHaveLength(1); // only the original attempt: nothing was queued
   });
 
   it('is allowed while the order still holds its full captured payment', async () => {

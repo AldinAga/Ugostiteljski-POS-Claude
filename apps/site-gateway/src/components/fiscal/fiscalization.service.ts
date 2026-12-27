@@ -1041,7 +1041,7 @@ export class FiscalizationService {
     if (doc.status === 'failed_terminal' && this.paymentNoLongerCovers(doc)) {
       return refused(
         'PAYMENT_VOIDED',
-        'Uplata za ovaj račun je poništena, račun se ne šalje. Obavestite supervizora.'
+        'Uplata za ovaj račun je poništena ili promenjena, račun se ne šalje. Obavestite supervizora.'
       );
     }
     // The claim and its record are one transaction: no resend without who did it and who approved.
@@ -1113,7 +1113,27 @@ export class FiscalizationService {
         )
         .get(orderId, doc.tenant_id, doc.location_id) as { s: number }
     ).s;
-    return captured < doc.total_amount_minor;
+    if (captured < doc.total_amount_minor) return true;
+    // The money may be there but taken another way since the receipt gave up (cash voided, paid by
+    // card): the receipt names the old tender, so it would be false. Judged only when every tender
+    // on the receipt is cash or card, the two methods this gateway records.
+    const tender = parseTender(doc.payments);
+    if (!tender || tender.some((t) => t.paymentType !== 'Cash' && t.paymentType !== 'Card')) {
+      return false;
+    }
+    const sumOf = (type: 'Cash' | 'Card') =>
+      tender.filter((t) => t.paymentType === type).reduce((s, t) => s + t.amountMinor, 0);
+    const taken = (method: 'cash' | 'card') =>
+      (
+        this.db
+          .prepare(
+            `SELECT COALESCE(SUM(amount_minor), 0) AS s FROM local_payments
+              WHERE local_order_id = ? AND tenant_id = ? AND location_id = ?
+                AND status = 'captured' AND method_type = ?`
+          )
+          .get(orderId, doc.tenant_id, doc.location_id, method) as { s: number }
+      ).s;
+    return sumOf('Cash') !== taken('cash') || sumOf('Card') !== taken('card');
   }
 
   getActiveProfile(tenantId: string, locationId: string): FiscalProfileRow | null {
