@@ -177,6 +177,93 @@ describe('fiscal profile changes are recorded', () => {
     expect(row.t).toBe(1000);
   });
 
+  describe('what is typed into apiKeyRef and baseUrl is checked on the way in', () => {
+    const manager = () => as('mgr-1', ['settings.manage']);
+    const nothingWritten = () => {
+      expect(db.prepare('SELECT COUNT(*) AS c FROM fiscal_profiles').get()).toEqual({ c: 0 });
+      expect(changes()).toEqual([]);
+    };
+
+    it.each([
+      ['a lower-case key', 'not_a_real_key_lower_case_123'],
+      ['a key with dashes, dots and =', 'ab-12.cd34EF=='],
+      ['a name with a space', 'FISCAL PFR KEY'],
+      ['an empty string', ''],
+      ['a name starting with a digit', '1FISCAL_KEY'],
+      ['a name over 128 characters', `A${'B'.repeat(128)}`],
+    ])('refuses apiKeyRef that is %s, writes nothing and does not echo it', async (_n, value) => {
+      const res = await write(manager(), {
+        provider: 'http',
+        baseUrl: 'http://pfr.lan',
+        apiKeyRef: value,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('API_KEY_REF_INVALID');
+      if (value.length > 3) expect(res.body).not.toContain(value);
+      nothingWritten();
+    });
+
+    it.each([
+      ['a password in the address', 'http://user:secret99@pfr.lan:8080'],
+      ['a user in the address', 'http://admin@pfr.lan'],
+      ['a scheme that is not http', 'ftp://pfr.lan'],
+      ['no scheme', 'pfr.lan:8080'],
+      ['a script', 'javascript:alert(1)'],
+      ['no host', 'http://'],
+      ['a space', 'http://pfr.lan/ x'],
+    ])('refuses baseUrl with %s, writes nothing and does not echo it', async (_n, value) => {
+      const res = await write(manager(), {
+        provider: 'http',
+        baseUrl: value,
+        apiKeyRef: 'FISCAL_PFR_API_KEY',
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('BASE_URL_INVALID');
+      expect(res.body).not.toContain('secret99');
+      nothingWritten();
+    });
+
+    it('keeps both as typed: a good name and a plain address are stored and recorded unchanged', async () => {
+      const baseUrl = 'HTTP://PFR.Example:8080/Api/';
+      const res = await write(manager(), {
+        provider: 'http',
+        baseUrl,
+        apiKeyRef: 'FISCAL_PFR_API_KEY',
+      });
+      expect(res.statusCode).toBe(201);
+      const row = db
+        .prepare('SELECT base_url, api_key_ref FROM fiscal_profiles WHERE id = ?')
+        .get('profile-1');
+      expect(row).toEqual({ base_url: baseUrl, api_key_ref: 'FISCAL_PFR_API_KEY' });
+      expect(JSON.parse(changes()[0]!.after_json)).toMatchObject({
+        baseUrl,
+        apiKeyRef: 'FISCAL_PFR_API_KEY',
+      });
+    });
+
+    it.each(['http://192.168.1.50:8080', 'https://pfr.example/api'])(
+      'accepts the address %s',
+      async (baseUrl) => {
+        const res = await write(manager(), {
+          provider: 'http',
+          baseUrl,
+          apiKeyRef: 'FISCAL_PFR_API_KEY',
+        });
+        expect(res.statusCode).toBe(201);
+      }
+    );
+
+    it('a caller without settings.manage gets 403 first, not a hint about the input', async () => {
+      const res = await write(as('c-1', ['pos.payments.refund']), {
+        provider: 'http',
+        baseUrl: 'http://user:pw@pfr.lan',
+        apiKeyRef: 'bad key',
+      });
+      expect(res.statusCode).toBe(403);
+      nothingWritten();
+    });
+  });
+
   describe("the owner's threshold pulled from the cloud", () => {
     it('records one row per profile that actually changed, as cloud with no employee', async () => {
       await write(as('mgr-1', ['settings.manage']));
