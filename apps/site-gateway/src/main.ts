@@ -26,6 +26,8 @@ import { gatewayHelmetOptions, registerAppHosting } from './api/app-hosting.js';
 import { gatewayCorsOptions } from './api/cors-options.js';
 import { registerCloudProxy } from './api/cloud-proxy.js';
 import { registerLocalWebSocket } from './api/websocket.js';
+import type { LocalBoardFn } from './api/kds-local-routes.js';
+import { KdsChangeWatcher } from './components/kds/kds-change-watcher.js';
 import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
@@ -308,7 +310,15 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // pairing:generate / pairing:verify are HTTP-only (api/routes.ts) -- see websocket.ts's doc
   // comment on handleWebSocketMessage for why the WS duplicate of those was removed rather than
   // wired up with devicePairing here.
-  await registerLocalWebSocket(gateway, logger);
+  // The kitchen screen's socket for when the cloud is gone (/ws/kds-local, T-044): the board it
+  // pushes comes from the local kitchen routes, which hand their builder over once registered.
+  const kdsLocalBoard: { build: LocalBoardFn | null } = { build: null };
+  await registerLocalWebSocket(gateway, logger, {
+    boardSource: kdsLocalBoard,
+    getLicenceState: () => hardLockManager.getHardLockState(),
+    watcher: new KdsChangeWatcher(db),
+    allowedHostnames: (config.GATEWAY_HOSTNAMES ?? '').split(',').filter((h) => h.trim()),
+  });
 
   // snapshotWorker is created further down; its status is only read per request, after listen().
   const backup = () => snapshotWorker.status();
@@ -391,6 +401,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
           floorMs: () => trustedClock.getFloorMs(),
         }),
         getLicenceState: () => hardLockManager.getHardLockState(),
+        onLocalBoard: (build) => {
+          kdsLocalBoard.build = build;
+        },
       },
     });
   } else {
