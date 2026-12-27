@@ -206,4 +206,8 @@ export interface ExpoOrder {
 
 export interface ExpoResponse {
   orders: ExpoOrder[];
+  /** Set by the gateway when it answered from its own rows (the cloud was away). */
+  source?: 'local';
+  /** Gateway answer: orders the cloud holds (QR, a till through the cloud) are not in orders. */
+  cloudOrdersHidden?: boolean;
 }
