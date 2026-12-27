@@ -1165,18 +1165,93 @@ export class FiscalizationService {
     return this.db.transaction(() => {
       const scope = tenantId ? 'location_id = ? AND tenant_id = ?' : 'location_id = ?';
       const args = tenantId ? [locationId, tenantId] : [locationId];
-      const rows = this.db
-        .prepare(`SELECT storno_approval_threshold_minor AS v FROM fiscal_profiles WHERE ${scope}`)
-        .all(...args) as Array<{ v: number }>;
-      if (rows.length === 0) return { written: 0, previous: [] };
+      const before = this.db
+        .prepare(`SELECT * FROM fiscal_profiles WHERE ${scope}`)
+        .all(...args) as FiscalProfileRow[];
+      if (before.length === 0) return { written: 0, previous: [] };
       const result = this.db
         .prepare(
           `UPDATE fiscal_profiles SET storno_approval_threshold_minor = ?, updated_at = datetime('now')
            WHERE ${scope}`
         )
         .run(thresholdMinor, ...args);
-      return { written: result.changes, previous: [...new Set(rows.map((r) => r.v))] };
+      // One record per profile whose value actually changed, written with the change itself.
+      for (const row of before) {
+        if (row.storno_approval_threshold_minor === thresholdMinor) continue;
+        this.recordProfileChange({
+          source: 'cloud',
+          before: row,
+          after: { ...row, storno_approval_threshold_minor: thresholdMinor },
+        });
+      }
+      return {
+        written: result.changes,
+        previous: [...new Set(before.map((r) => r.storno_approval_threshold_minor))],
+      };
     })();
+  }
+
+  /** The fields of a profile worth keeping in its change record: never a key, only the ref's NAME. */
+  private profileSnapshot(p: FiscalProfileRow): string {
+    return JSON.stringify({
+      provider: p.provider,
+      baseUrl: p.base_url,
+      apiKeyRef: p.api_key_ref,
+      pfrType: p.pfr_type,
+      active: p.active,
+      fiscalComplianceMode: p.fiscal_compliance_mode,
+      stornoApprovalThresholdMinor: p.storno_approval_threshold_minor,
+    });
+  }
+
+  private recordProfileChange(entry: {
+    source: 'till' | 'cloud';
+    employeeId?: string;
+    deviceId?: string;
+    before: FiscalProfileRow | null;
+    after: FiscalProfileRow;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO fiscal_profile_changes (id, profile_id, tenant_id, location_id, source, employee_id, device_id, before_json, after_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        randomUUID(),
+        entry.after.id,
+        entry.after.tenant_id,
+        entry.after.location_id,
+        entry.source,
+        entry.employeeId ?? null,
+        entry.deviceId ?? null,
+        entry.before ? this.profileSnapshot(entry.before) : null,
+        this.profileSnapshot(entry.after)
+      );
+  }
+
+  /**
+   * upsertProfile plus the record of who changed what, in one transaction: a profile never changes
+   * without its record, and a failed record rolls the change back.
+   */
+  changeProfile(
+    profile: Parameters<FiscalizationService['upsertProfile']>[0],
+    by: { employeeId: string; deviceId?: string }
+  ): { profile: FiscalProfileRow; before: FiscalProfileRow | undefined } {
+    const result = this.db.transaction(() => {
+      const before = this.listProfiles(profile.tenant_id, profile.location_id).find(
+        (p) => p.id === profile.id
+      );
+      const after = this.upsertProfile(profile);
+      this.recordProfileChange({
+        source: 'till',
+        employeeId: by.employeeId,
+        deviceId: by.deviceId,
+        before: before ?? null,
+        after,
+      });
+      return { profile: after, before };
+    })();
+    return result;
   }
 
   /**

@@ -561,26 +561,27 @@ export function registerFiscalRoutes(
       }
 
       const mode = body.fiscalComplianceMode ?? DEFAULT_COMPLIANCE_MODE;
-      const before = fiscalService
-        .listProfiles(scope.tenantId, scope.locationId)
-        .find((p) => p.id === body.id);
-
       let profile;
+      let before;
       try {
-        profile = fiscalService.upsertProfile({
-          id: body.id,
-          tenant_id: scope.tenantId,
-          location_id: scope.locationId,
-          provider: body.provider ?? 'mock',
-          base_url: body.baseUrl ?? null,
-          api_key_ref: body.apiKeyRef ?? null,
-          pfr_type: body.pfrType ?? 'LPFR',
-          business_name: body.businessName ?? null,
-          tin: body.tin ?? null,
-          active: body.active === false ? 0 : 1,
-          fiscal_compliance_mode: mode,
-          storno_approval_threshold_minor: body.stornoApprovalThresholdMinor,
-        });
+        // The change and its record (who, from which till, before and after) are one transaction.
+        ({ profile, before } = fiscalService.changeProfile(
+          {
+            id: body.id,
+            tenant_id: scope.tenantId,
+            location_id: scope.locationId,
+            provider: body.provider ?? 'mock',
+            base_url: body.baseUrl ?? null,
+            api_key_ref: body.apiKeyRef ?? null,
+            pfr_type: body.pfrType ?? 'LPFR',
+            business_name: body.businessName ?? null,
+            tin: body.tin ?? null,
+            active: body.active === false ? 0 : 1,
+            fiscal_compliance_mode: mode,
+            storno_approval_threshold_minor: body.stornoApprovalThresholdMinor,
+          },
+          { employeeId: manager.employeeId, deviceId: request.device?.id }
+        ));
       } catch (error) {
         if (error instanceof FiscalProfileOwnershipError) {
           logger.warn(
