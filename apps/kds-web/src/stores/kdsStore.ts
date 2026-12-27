@@ -197,6 +197,7 @@ export const RECALL_NEEDS_CLOUD_MESSAGE = 'Vraćanje stavke radi kad se veza vra
 export const RECALL_UNKNOWN_MESSAGE =
   'Nije poznato da li je promena primljena. Osvežite tablu pa proverite stavku.';
 export const RECALL_FAILED_MESSAGE = 'Vraćanje stavke nije uspelo.';
+export const BUMP_FAILED_MESSAGE = 'Promena stanja stavke nije uspela. Pokušajte ponovo.';
 /** 409 KDS_RECALL_NOT_APPLICABLE: the cloud refused or never received this item's finish. */
 export const RECALL_NOT_APPLICABLE_MESSAGE = 'Stavka nije potvrđena u oblaku.';
 
@@ -495,6 +496,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
       const lock = licenceLockOf(err);
       if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
+      // A lock has its own screen; any other failure used to flip the button back in silence.
+      else set({ recallFailedNotice: { text: BUMP_FAILED_MESSAGE, at: Date.now() } });
       // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
       set((s) => {
         const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;
