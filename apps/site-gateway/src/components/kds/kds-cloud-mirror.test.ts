@@ -101,6 +101,24 @@ describe('cloud board mirror (service level)', () => {
     });
   });
 
+  it('a mirrored ready item ages from when it became ready, not from the send (T-042)', () => {
+    svc.mirrorCloudBoard(
+      A,
+      'grill',
+      body([
+        order(
+          'o1',
+          [item('i1')],
+          [item('i2', { status: 'ready', sentAt: at(0), readyAt: at(3 * MIN) })]
+        ),
+      ])
+    );
+    nowMs = T0 + 3 * MIN + 50_000;
+    const o = board().orders[0];
+    expect(o.readyItems[0]).toMatchObject({ id: 'i2', readyAt: at(3 * MIN), elapsedSeconds: 50 });
+    expect(o.items[0].elapsedSeconds).toBe(230); // a waiting item still counts from the send
+  });
+
   it('stores allow-listed fields only: no guest data from the answer ends up in the database', () => {
     svc.mirrorCloudBoard(A, 'grill', body([order('o1', [item('i1')])]));
     const dump = JSON.stringify([
