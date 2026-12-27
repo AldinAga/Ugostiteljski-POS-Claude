@@ -565,12 +565,29 @@ describe('split by item: POST /orders/:id/payments', () => {
   });
 
   it('answers 409 ALLOCATION_EXCEEDS_ITEM past the item remaining over HTTP', async () => {
-    const res = await app.inject({
+    // A second line keeps the ORDER remainder above the amount, so only the item ceiling can refuse.
+    const second = await app.inject({
       method: 'POST',
-      url: `/orders/${orderId}/payments`,
+      url: `/orders/${orderId}/items`,
       headers,
-      payload: { amountMinor: 900, allocations: [{ orderItemId: itemId, amountMinor: 900 }] },
+      payload: {
+        id: randomUUID(),
+        productId: randomUUID(),
+        productName: 'Kafa',
+        quantity: 1,
+        unitPriceMinor: 400,
+      },
     });
+    expect(second.statusCode).toBe(201);
+    const pay = (amountMinor: number) =>
+      app.inject({
+        method: 'POST',
+        url: `/orders/${orderId}/payments`,
+        headers,
+        payload: { amountMinor, allocations: [{ orderItemId: itemId, amountMinor }] },
+      });
+    expect((await pay(800)).statusCode).toBe(201); // the first line is now fully paid
+    const res = await pay(100);
     expect(res.statusCode).toBe(409);
     expect(res.json().code).toBe('ALLOCATION_EXCEEDS_ITEM');
   });
