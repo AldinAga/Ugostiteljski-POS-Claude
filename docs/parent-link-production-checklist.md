@@ -4,13 +4,13 @@ Stanje: priprema. Ništa od ovoga nije pokrenuto u produkciji; korake sa tokenim
 
 ## 1. Šta cloud-api traži od okruženja
 
-| Promenljiva | Pravilo |
-|---|---|
-| `NODE_ENV` ili `APP_ENV` | `production` |
-| `CENTRAL_ADMIN_URL` | `https://...` (običan http samo za localhost) |
-| `CENTRAL_ADMIN_SERVICE_TOKEN` | servisni token koji izdaje Centralni Admin, najmanje 32 znaka |
-| `INTERNAL_JOB_TOKEN` | drugi, različit token, najmanje 32 znaka; isti upisan u workeru |
-| `CENTRAL_ADMIN_ALLOW_INSECURE` | ne sme postojati u produkciji (cloud-api odbija da se pokrene) |
+| Promenljiva                    | Pravilo                                                         |
+| ------------------------------ | --------------------------------------------------------------- |
+| `NODE_ENV` ili `APP_ENV`       | `production`                                                    |
+| `CENTRAL_ADMIN_URL`            | `https://...` (običan http samo za localhost)                   |
+| `CENTRAL_ADMIN_SERVICE_TOKEN`  | servisni token koji izdaje Centralni Admin, najmanje 32 znaka   |
+| `INTERNAL_JOB_TOKEN`           | drugi, različit token, najmanje 32 znaka; isti upisan u workeru |
+| `CENTRAL_ADMIN_ALLOW_INSECURE` | ne sme postojati u produkciji (cloud-api odbija da se pokrene)  |
 
 Tokeni se ne upisuju u fajlove u repou ni u čet.
 
@@ -33,5 +33,6 @@ npx ts-node -r tsconfig-paths/register src/scripts/parent-link-preflight.ts
 5. Worker ima raspored za oba posla (sada ga u produkciji nema u ovom repou: proveriti).
 
 ## 4. Otvoreno
+
 - Ko izdaje servisni token u Centralnom Adminu i gde se čuva: odluka vlasnika.
 - Živa proba feeda i pozivnice nije rađena.
