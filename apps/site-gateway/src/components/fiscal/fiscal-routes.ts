@@ -68,6 +68,9 @@ function isPlainHttpUrl(value: string): boolean {
   );
 }
 
+/** Thrown inside the profile transaction so the write is rolled back (see POST /fiscal/profiles). */
+class ProfileDowngradeRefusedError extends Error {}
+
 export function registerFiscalRoutes(
   gateway: FastifyInstance,
   fiscalService: FiscalizationService,
@@ -229,6 +232,15 @@ export function registerFiscalRoutes(
         return reply.status(400).send({
           error: 'Identifikator porudžbine ne sme počinjati sa "advance:".',
           code: 'ORDER_ID_RESERVED',
+        });
+      }
+
+      // A pro-forma is a bill preview with no fiscal effect, made only by /fiscal/proforma. Sent here
+      // it would be issued like a real sale and handed to the PFR under a pro-forma label.
+      if (body.invoiceType === 'Proforma') {
+        return reply.status(409).send({
+          error: 'Predračun se izdaje samo preko /fiscal/proforma.',
+          code: 'USE_PROFORMA_ROUTE',
         });
       }
 
@@ -651,26 +663,31 @@ export function registerFiscalRoutes(
 
       const mode = body.fiscalComplianceMode ?? DEFAULT_COMPLIANCE_MODE;
 
-      // Leaving 'required' after a real fiscal receipt exists would let real sales be closed as
-      // non-fiscal, so it is the owner's act only (the same permission as the test mode, which this
-      // would otherwise bypass). The effective mode before the change is read like GET /fiscal/profiles
-      // reads it: no profile at all counts as 'required'. The change itself is recorded as any other.
-      if (mode !== 'required' && options.receiptMode?.hasIssuedRealReceipt(scope)) {
-        const current = fiscalService.listProfiles(scope.tenantId, scope.locationId);
-        const active = current.find((p) => p.active === 1) ?? current[0];
-        const before = active?.fiscal_compliance_mode ?? DEFAULT_COMPLIANCE_MODE;
-        if (before === 'required' && !manager.permissions.has('fiscal.training.manage')) {
-          logger.warn(
-            { profileId: body.id, employeeId: manager.employeeId, deviceId: request.device?.id },
-            'Fiscal compliance downgrade refused: a real fiscal receipt was already issued here'
-          );
-          return reply.status(403).send({
-            code: 'REAL_RECEIPT_ISSUED',
-            error:
-              'Ovde je već izdat pravi fiskalni račun. Prelazak na „nije obveznik“ sme da uradi samo vlasnik.',
-          });
-        }
-      }
+      // Leaving 'required' once a real fiscal receipt exists (issued, or waiting for the PFR) would
+      // let real sales be closed as non-fiscal, so it is the owner's act only (the same permission
+      // as the test mode, which this would otherwise bypass). What is compared is the location's
+      // EFFECTIVE mode (the one the receipt choice reads) before and after the write, inside the
+      // write's transaction: the written row alone misses a deactivated required profile, a newer
+      // optional one, or a switch that only changes which profile is active. A throw rolls it back.
+      const receiptMode = options.receiptMode;
+      const isOwner = manager.permissions.has('fiscal.training.manage');
+      let modeBefore: string | undefined;
+      const downgradeGuard = receiptMode
+        ? (phase: 'before' | 'after') => {
+            if (phase === 'before') {
+              modeBefore = receiptMode.complianceMode(scope);
+              return;
+            }
+            if (
+              modeBefore === 'required' &&
+              receiptMode.complianceMode(scope) !== 'required' &&
+              !isOwner &&
+              receiptMode.holdsRealReceipt(scope)
+            ) {
+              throw new ProfileDowngradeRefusedError();
+            }
+          }
+        : undefined;
 
       let profile;
       let before;
@@ -691,9 +708,21 @@ export function registerFiscalRoutes(
             fiscal_compliance_mode: mode,
             storno_approval_threshold_minor: body.stornoApprovalThresholdMinor,
           },
-          { employeeId: manager.employeeId, deviceId: request.device?.id }
+          { employeeId: manager.employeeId, deviceId: request.device?.id },
+          downgradeGuard
         ));
       } catch (error) {
+        if (error instanceof ProfileDowngradeRefusedError) {
+          logger.warn(
+            { profileId: body.id, employeeId: manager.employeeId, deviceId: request.device?.id },
+            'Fiscal compliance downgrade refused: a real fiscal receipt exists here'
+          );
+          return reply.status(403).send({
+            code: 'REAL_RECEIPT_ISSUED',
+            error:
+              'Ovde postoji pravi fiskalni račun. Prelazak na „nije obveznik“ sme da uradi samo vlasnik.',
+          });
+        }
         if (error instanceof FiscalProfileOwnershipError) {
           logger.warn(
             { profileId: body.id, employeeId: manager.employeeId, deviceId: request.device?.id },

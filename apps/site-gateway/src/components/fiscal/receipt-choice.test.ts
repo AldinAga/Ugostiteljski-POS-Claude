@@ -539,6 +539,35 @@ describe('receipt choice and training mode', () => {
       expect(realPfrCalls).toBe(0);
     });
 
+    it('a real bill sent as a Proforma invoice is refused: a pro-forma is made only by /fiscal/proforma', async () => {
+      const id = newOrder();
+      await pay(id, 480);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/fiscal/invoices',
+        headers: device,
+        payload: {
+          orderId: id,
+          invoiceType: 'Proforma',
+          totalAmountMinor: 480,
+          items: [
+            {
+              name: 'Kafa',
+              taxLabel: 'Đ',
+              totalAmountMinor: 480,
+              unitPriceMinor: 480,
+              quantity: 1,
+            },
+          ],
+          payments: [{ amountMinor: 480, paymentType: 'Cash' }],
+        },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('USE_PROFORMA_ROUTE');
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_documents')).toBe(0);
+      expect(realPfrCalls).toBe(0);
+    });
+
     it('an open bill while training is off is refused the same way', async () => {
       const res = await trainingInvoice(newOrder());
       expect(res.statusCode).toBe(409);

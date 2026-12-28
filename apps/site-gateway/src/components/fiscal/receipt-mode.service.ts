@@ -76,6 +76,11 @@ export class ReceiptModeService {
     return this.realReceiptIssued(scope);
   }
 
+  /** A real receipt exists or may exist: issued, or still waiting for / given up by the PFR. */
+  holdsRealReceipt(scope: ReceiptScope): boolean {
+    return this.realReceiptIssued(scope) || this.realReceiptWaiting(scope);
+  }
+
   private realReceiptIssued(scope: ReceiptScope): boolean {
     const state = this.db
       .prepare(

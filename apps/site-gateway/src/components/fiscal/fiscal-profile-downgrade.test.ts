@@ -146,6 +146,52 @@ describe('leaving "required" after a real fiscal receipt is the owner only', () 
     expect(res.statusCode).toBe(201);
   });
 
+  const profileRows = (id: string) =>
+    db.prepare('SELECT * FROM fiscal_profiles WHERE id = ?').all(id) as Array<Record<string, any>>;
+
+  it('a new optional profile B next to a deactivated required A is the same downgrade and is refused', async () => {
+    await write(owner(), { fiscalComplianceMode: 'required', active: false });
+    realReceiptIssued();
+    const res = await write(manager(), { id: 'profile-2', fiscalComplianceMode: 'optional' });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('REAL_RECEIPT_ISSUED');
+    expect(profileRows('profile-2')).toHaveLength(0);
+  });
+
+  it('deactivating the required profile A while a newer active optional B exists is refused and rolled back', async () => {
+    // B exists beside A and is newer, so A (first active) still decides: not a downgrade yet.
+    await write(owner(), { id: 'profile-2', fiscalComplianceMode: 'optional' });
+    db.prepare(
+      `UPDATE fiscal_profiles SET created_at = datetime('now', '+1 hour') WHERE id = ?`
+    ).run('profile-2');
+    realReceiptIssued();
+    const before = changes().length;
+    const res = await write(manager(), { fiscalComplianceMode: 'required', active: false });
+    expect(res.statusCode).toBe(403);
+    expect(profileRows('profile-1')[0]!.active).toBe(1);
+    expect(changes()).toHaveLength(before);
+  });
+
+  it('the owner may do either, and the change is recorded', async () => {
+    await write(owner(), { fiscalComplianceMode: 'required', active: false });
+    realReceiptIssued();
+    expect(
+      (await write(owner(), { id: 'profile-2', fiscalComplianceMode: 'optional' })).statusCode
+    ).toBe(201);
+    expect(profileRows('profile-2')).toHaveLength(1);
+  });
+
+  it('a real receipt still waiting for the PFR locks it too, before any receipt has been issued', async () => {
+    db.prepare(
+      `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type,
+         total_amount_minor, status, receipt_kind)
+       VALUES ('d-wait', ?, ?, 'o-wait', 'Normal', 'Sale', 100, 'pending', 'fiscal')`
+    ).run(TENANT, LOCATION);
+    const res = await write(manager(), { fiscalComplianceMode: 'optional' });
+    expect(res.statusCode).toBe(403);
+    expect(mode()).toBe('required');
+  });
+
   it("another location's real receipt does not lock this one", async () => {
     realReceiptIssued('loc-elsewhere');
     expect((await write(manager(), { fiscalComplianceMode: 'optional' })).statusCode).toBe(201);

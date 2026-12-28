@@ -1338,13 +1338,20 @@ export class FiscalizationService {
    */
   changeProfile(
     profile: Parameters<FiscalizationService['upsertProfile']>[0],
-    by: { employeeId: string; deviceId?: string }
+    by: { employeeId: string; deviceId?: string },
+    /**
+     * Called inside the transaction before and after the write. It sees the location's effective
+     * state both times (not just the written row), and a throw rolls the change back.
+     */
+    guard?: (phase: 'before' | 'after') => void
   ): { profile: FiscalProfileRow; before: FiscalProfileRow | undefined } {
     const result = this.db.transaction(() => {
+      guard?.('before');
       const before = this.listProfiles(profile.tenant_id, profile.location_id).find(
         (p) => p.id === profile.id
       );
       const after = this.upsertProfile(profile);
+      guard?.('after');
       this.recordProfileChange({
         source: 'till',
         employeeId: by.employeeId,
