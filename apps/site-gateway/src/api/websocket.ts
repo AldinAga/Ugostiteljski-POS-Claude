@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import websocketPlugin from '@fastify/websocket';
 import type { WebSocket } from 'ws';
 import type { Logger } from '../core/logger.js';
+import { registerKdsLocalSocket, type KdsLocalSocketDeps } from './kds-local-socket.js';
 
 interface WebSocketClient {
   socket: WebSocket;
@@ -26,11 +27,15 @@ const clients = new Map<WebSocket, WebSocketClient>();
  */
 export async function registerLocalWebSocket(
   gateway: FastifyInstance,
-  logger: Logger
+  logger: Logger,
+  kdsLocal?: Omit<KdsLocalSocketDeps, 'logger'>
 ): Promise<void> {
   await gateway.register(async (scope) => {
     await scope.register(websocketPlugin, { options: { maxPayload: 1048576 } });
     setupWebSocket(scope, logger);
+    // The kitchen screen's socket without the cloud (T-044), in this same scope: a second copy of
+    // the plugin elsewhere would have to be confined by hand against the proxy's /ws/kds routes.
+    if (kdsLocal) registerKdsLocalSocket(scope, { ...kdsLocal, logger });
   });
 }
 
