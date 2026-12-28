@@ -643,7 +643,7 @@ describe('PaymentPage — several payments on one bill', () => {
         expect(
           [...host.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Otvori smenu')
         ).toBe(false);
-        expect(host.textContent).toContain('gotovina radi samo ako je smena već otvorena');
+        expect(host.textContent).toContain('Gotovina radi samo ako je smena već otvorena');
         expect(host.textContent).toContain('kartica radi');
       } finally {
         useLicenceLockStore.getState().clear();
@@ -659,7 +659,7 @@ describe('PaymentPage — several payments on one bill', () => {
         await renderPage();
 
         expect(button('Otvori smenu')).toBeTruthy();
-        expect(host.textContent).not.toContain('gotovina radi samo ako je smena već otvorena');
+        expect(host.textContent).not.toContain('Gotovina radi samo ako je smena već otvorena');
       } finally {
         useLicenceLockStore.getState().clear();
       }
