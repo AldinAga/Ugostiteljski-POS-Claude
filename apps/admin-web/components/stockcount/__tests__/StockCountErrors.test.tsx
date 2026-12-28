@@ -33,7 +33,7 @@ function setup(status: StockCount['status'], lines: unknown[] = [], readsFail = 
             {
               inventoryProductId: 'p1',
               name: 'Kafa',
-              onHand: status === 'draft' ? '5.000000' : '4.000000',
+              onHand: '5.000000', // equals the line's systemQuantity, else posting is blocked
             },
           ]
     );
