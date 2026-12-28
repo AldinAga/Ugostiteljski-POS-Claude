@@ -4218,3 +4218,71 @@ body {
     padding-bottom: 5rem;
   }
 }
+
+/* Nedavni računi (Recent receipts). The list had no rules at all: rows ran their label and every
+   button together on one line and overflowed a phone. Each row is a wrapping flex line; its label
+   takes the full first line on a narrow screen and the buttons wrap below it, every one at least
+   the 44px touch target (.touch-button already sets it). Colours are tokens only, so both themes
+   follow. */
+.fiscal-recent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.fiscal-recent > .banner {
+  margin: 0;
+}
+
+.fiscal-recent h2 {
+  margin: var(--spacing-md) 0 0;
+  font-size: var(--font-size-lg);
+  color: var(--color-text-primary);
+}
+
+.fiscal-doc-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fiscal-doc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  min-width: 0;
+}
+
+.fiscal-doc-row > span:first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The reason a button is missing sits on its own line under the buttons. */
+.fiscal-doc-note {
+  flex: 1 1 100%;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.fiscal-doc-row .banner {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .fiscal-doc-row > .touch-button {
+    flex: 1 1 calc(50% - var(--spacing-md));
+  }
+}
