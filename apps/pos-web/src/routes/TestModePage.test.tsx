@@ -152,6 +152,8 @@ describe('test mode screen', () => {
     });
     await click('Da, uključi test režim');
     expect(host.textContent).toContain('nije poznato');
+    expect(host.textContent).toContain('ne zna se da li je test režim promenjen');
+    expect(host.textContent).not.toContain('nije promenjen');
     expect(host.textContent).not.toContain('Test režim je isključen');
     expect(host.textContent).not.toContain('Svaki račun je pravi');
     expect(button('Uključi test režim')).toBeUndefined();

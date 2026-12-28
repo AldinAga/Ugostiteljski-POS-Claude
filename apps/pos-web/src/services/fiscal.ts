@@ -618,6 +618,9 @@ export function trainingModeErrorMessage(error: unknown): string {
   if (response?.status === 403 || response?.status === 401) {
     return 'Test režim može da uključi samo vlasnik, posle prijave PIN-om.';
   }
-  if (!response) return 'Nema veze sa gatewayom. Test režim nije promenjen.';
+  // No answer or a server error: the switch may have gone through, so nothing is promised.
+  if (!response || (response.status ?? 0) >= 500) {
+    return 'Nema veze sa gatewayom, ne zna se da li je test režim promenjen.';
+  }
   return 'Test režim nije promenjen. Pokušajte ponovo.';
 }
