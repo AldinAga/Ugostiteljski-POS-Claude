@@ -160,3 +160,11 @@ export async function setPref(
     };
   }
 }
+
+/** Text for a failed rule load: the licence reason on 402, else the server message. */
+export function loadErrorText(err: unknown): string {
+  return (
+    licenceRefusalText(err) ??
+    (err instanceof Error && err.message ? err.message : 'Učitavanje podešavanja nije uspelo.')
+  );
+}
