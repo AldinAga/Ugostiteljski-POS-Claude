@@ -109,6 +109,23 @@ afterEach(() => {
 });
 
 describe('recent receipts list', () => {
+  it.each([
+    [true, 'Proverite u PFR-u da li je račun izdat'],
+    [false, 'nije izdat'],
+    [undefined, 'nije izdat'],
+  ])('a gave-up receipt with needsPfrCheck=%s reads "%s"', async (needsPfrCheck, text) => {
+    gateway.get.mockImplementation(async (url: string) =>
+      url === '/fiscal/profiles'
+        ? { profiles: [], effectiveComplianceMode: 'optional' }
+        : { documents: [doc({ status: 'failed_terminal', needsPfrCheck })] }
+    );
+    await mount(ALL);
+    const row = host.querySelector('.fiscal-doc-row')!.textContent!;
+    expect(row).toContain(text);
+    // The check wording replaces "nije izdat", it does not sit beside it.
+    if (needsPfrCheck) expect(row).not.toContain('nije izdat');
+  });
+
   it('reads the location list (bounded) and shows number, amount and the storniran marker', async () => {
     gateway.get.mockImplementation(async (url: string) =>
       url === '/fiscal/profiles'

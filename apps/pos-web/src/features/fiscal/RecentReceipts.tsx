@@ -52,7 +52,10 @@ function kindOf(doc: FiscalDocumentListItem): string {
 
 function stateOf(doc: FiscalDocumentListItem): string {
   if (doc.status === 'succeeded') return doc.invoice_number ?? '';
-  if (doc.status === 'failed_terminal') return 'nije izdat';
+  if (doc.status === 'failed_terminal') {
+    // The request may have reached the PFR: "not issued" would be a guess, so say what to do.
+    return doc.needsPfrCheck ? 'Proverite u PFR-u da li je račun izdat' : 'nije izdat';
+  }
   return 'čeka fiskalizaciju';
 }
 
