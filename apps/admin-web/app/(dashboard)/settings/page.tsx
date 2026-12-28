@@ -19,6 +19,7 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { ModuleTogglesSection } from './ModulesSection';
 import { StornoThresholdSection } from '@/components/settings/StornoThresholdSection';
 import type { DeliverySettings, WebhookEndpoint } from '@/types';
@@ -46,8 +47,11 @@ export default function SettingsPage() {
   return (
     <div>
       <PageHeader title="Postavke" />
-      <TenantProfileSection canEdit={canManageSettings} />
-      <BrandingSection canEdit={canManageSettings} />
+      <WriteLockNotice />
+      <WriteLock>
+        <TenantProfileSection canEdit={canManageSettings} />
+        <BrandingSection canEdit={canManageSettings} />
+      </WriteLock>
       {canManageModules ? (
         <ModuleTogglesSection copy={MODULE_COPY} />
       ) : (
@@ -60,7 +64,11 @@ export default function SettingsPage() {
       )}
       <StornoThresholdSection />
       {canManageSettings && <DeliverySettingsSection />}
-      {canManageWebhooks && <WebhookEndpointsSection />}
+      {canManageWebhooks && (
+        <WriteLock>
+          <WebhookEndpointsSection />
+        </WriteLock>
+      )}
     </div>
   );
 }
@@ -447,17 +455,19 @@ function DeliverySettingsSection() {
       ) : !activeLocationId ? (
         <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">Nema lokacija.</p>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {PLATFORMS.map((platform) => (
-            <DeliveryPlatformForm
-              key={platform.key}
-              locationId={activeLocationId}
-              platform={platform.key}
-              platformName={platform.name}
-              existing={settingsForLocation.find((s) => s.platform === platform.key)}
-            />
-          ))}
-        </div>
+        <WriteLock>
+          <div className="grid gap-4 md:grid-cols-2">
+            {PLATFORMS.map((platform) => (
+              <DeliveryPlatformForm
+                key={platform.key}
+                locationId={activeLocationId}
+                platform={platform.key}
+                platformName={platform.name}
+                existing={settingsForLocation.find((s) => s.platform === platform.key)}
+              />
+            ))}
+          </div>
+        </WriteLock>
       )}
     </section>
   );

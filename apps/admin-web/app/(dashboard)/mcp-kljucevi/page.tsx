@@ -2,6 +2,7 @@
 
 import { FormEvent, useRef, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { usePermission } from '@/components/PermissionGate';
 import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useConfirm } from '@/components/ConfirmDialog';
@@ -199,70 +200,73 @@ function McpKeysContent() {
 
       <section className="admin-card mb-6 p-6" aria-label="Novi MCP ključ">
         <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-white">Novi ključ</h2>
-        <form ref={formRef} onSubmit={onCreate} className="grid gap-4 md:max-w-xl">
-          <div className="flex flex-col">
-            <label htmlFor="mcp-name" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Naziv
-            </label>
-            <input
-              id="mcp-name"
-              name="name"
-              required
-              maxLength={100}
-              placeholder="npr. Asistent za meni"
-              className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
-            />
-          </div>
-
-          <fieldset className="grid gap-2">
-            <legend className="mb-1 text-xs text-gray-500 dark:text-gray-400">Opseg</legend>
-            {SCOPES.map((s) => (
-              <label
-                key={s}
-                className="flex min-h-11 items-start gap-3 rounded border p-3 text-sm dark:border-gray-600"
-              >
-                <input
-                  type="radio"
-                  name="scope"
-                  value={s}
-                  checked={scope === s}
-                  onChange={() => setScope(s)}
-                  className="mt-1"
-                />
-                <span>
-                  <span className="block font-medium text-gray-900 dark:text-white">
-                    {SCOPE_LABEL[s]}
-                  </span>
-                  <span className="block text-gray-600 dark:text-gray-300">{SCOPE_COPY[s]}</span>
-                </span>
+        <WriteLockNotice />
+        <WriteLock>
+          <form ref={formRef} onSubmit={onCreate} className="grid gap-4 md:max-w-xl">
+            <div className="flex flex-col">
+              <label htmlFor="mcp-name" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Naziv
               </label>
-            ))}
-          </fieldset>
+              <input
+                id="mcp-name"
+                name="name"
+                required
+                maxLength={100}
+                placeholder="npr. Asistent za meni"
+                className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+              />
+            </div>
 
-          <div className="flex flex-col">
-            <label htmlFor="mcp-days" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Važi dana (1 do {EXPIRY_DAYS_MAX})
-            </label>
-            <input
-              id="mcp-days"
-              name="days"
-              inputMode="numeric"
-              defaultValue={String(EXPIRY_DAYS_DEFAULT)}
-              className="min-h-11 w-32 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
-            />
-          </div>
+            <fieldset className="grid gap-2">
+              <legend className="mb-1 text-xs text-gray-500 dark:text-gray-400">Opseg</legend>
+              {SCOPES.map((s) => (
+                <label
+                  key={s}
+                  className="flex min-h-11 items-start gap-3 rounded border p-3 text-sm dark:border-gray-600"
+                >
+                  <input
+                    type="radio"
+                    name="scope"
+                    value={s}
+                    checked={scope === s}
+                    onChange={() => setScope(s)}
+                    className="mt-1"
+                  />
+                  <span>
+                    <span className="block font-medium text-gray-900 dark:text-white">
+                      {SCOPE_LABEL[s]}
+                    </span>
+                    <span className="block text-gray-600 dark:text-gray-300">{SCOPE_COPY[s]}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
 
-          {formError && (
-            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-              {formError}
-            </p>
-          )}
-          <div>
-            <button type="submit" disabled={create.isPending} className="btn-primary press">
-              {create.isPending ? 'Pravljenje…' : 'Napravi ključ'}
-            </button>
-          </div>
-        </form>
+            <div className="flex flex-col">
+              <label htmlFor="mcp-days" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Važi dana (1 do {EXPIRY_DAYS_MAX})
+              </label>
+              <input
+                id="mcp-days"
+                name="days"
+                inputMode="numeric"
+                defaultValue={String(EXPIRY_DAYS_DEFAULT)}
+                className="min-h-11 w-32 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+              />
+            </div>
+
+            {formError && (
+              <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                {formError}
+              </p>
+            )}
+            <div>
+              <button type="submit" disabled={create.isPending} className="btn-primary press">
+                {create.isPending ? 'Pravljenje…' : 'Napravi ključ'}
+              </button>
+            </div>
+          </form>
+        </WriteLock>
       </section>
 
       <section className="admin-card p-6" aria-label="Postojeći ključevi">
@@ -333,15 +337,17 @@ function McpKeysContent() {
                       </td>
                       <td className="px-3 py-2">
                         {status === 'active' && (
-                          <button
-                            type="button"
-                            onClick={() => void onRevoke(k.id, k.name)}
-                            disabled={revoke.isPending}
-                            aria-label={`Opozovi ključ ${k.name}`}
-                            className="inline-flex min-h-11 items-center text-xs text-red-600 hover:underline dark:text-red-400"
-                          >
-                            Opozovi
-                          </button>
+                          <WriteLock>
+                            <button
+                              type="button"
+                              onClick={() => void onRevoke(k.id, k.name)}
+                              disabled={revoke.isPending}
+                              aria-label={`Opozovi ključ ${k.name}`}
+                              className="inline-flex min-h-11 items-center text-xs text-red-600 hover:underline dark:text-red-400"
+                            >
+                              Opozovi
+                            </button>
+                          </WriteLock>
                         )}
                       </td>
                     </tr>
