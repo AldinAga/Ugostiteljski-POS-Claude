@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import { belgradeDay, belgradeDayMinus } from '../utils/belgradeTime';
 
 /**
  * Sales-analytics API, written against the REAL cloud-api contract:
@@ -98,12 +99,9 @@ export const REPORT_TABS: Array<{ key: ReportTab; label: string }> = [
   { key: 'by-employee', label: 'Po zaposlenom' },
 ];
 
-/** Strict 'YYYY-MM-DD', matching the server's BUSINESS_DATE_RE. */
+/** Strict 'YYYY-MM-DD' of the Europe/Belgrade day, matching the server's BUSINESS_DATE_RE. */
 export function toBusinessDate(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return belgradeDay(date) ?? '';
 }
 
 export const RANGE_PRESETS = [
@@ -115,9 +113,7 @@ export type RangePresetKey = (typeof RANGE_PRESETS)[number]['key'];
 
 /** Inclusive range ending today, e.g. days=7 -> today and the 6 days before. */
 export function presetRange(days: number, today: Date = new Date()): { from: string; to: string } {
-  const from = new Date(today.getTime());
-  from.setDate(from.getDate() - (days - 1));
-  return { from: toBusinessDate(from), to: toBusinessDate(today) };
+  return { from: belgradeDayMinus(today, days - 1) ?? '', to: toBusinessDate(today) };
 }
 
 export interface DailyTotals {

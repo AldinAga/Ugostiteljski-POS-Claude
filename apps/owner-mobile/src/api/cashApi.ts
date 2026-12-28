@@ -1,5 +1,6 @@
 import { apiClient } from './client';
 import { formatMinorExact } from '../utils';
+import { belgradeDay, belgradeDayMinus } from '../utils/belgradeTime';
 
 /**
  * Cash sessions for the owner, from these real routes:
@@ -184,12 +185,9 @@ export function mergeSessions(
   return [...openRows, ...closedRows];
 }
 
-const ymd = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
 export function lastNDays(n: number, now: Date = new Date()): { from: string; to: string } {
-  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (n - 1));
-  return { from: ymd(from), to: ymd(now) };
+  // Belgrade calendar days, whatever the phone's zone or clock.
+  return { from: belgradeDayMinus(now, n - 1) ?? '', to: belgradeDay(now) ?? '' };
 }
 
 export const cashApi = {

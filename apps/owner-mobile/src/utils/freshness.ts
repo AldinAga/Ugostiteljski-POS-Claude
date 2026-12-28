@@ -8,6 +8,8 @@
  * whole rule set is unit-testable under the plain-node vitest harness.
  */
 
+import { belgradeDay, belgradeParts } from './belgradeTime';
+
 export type FreshnessState = 'live' | 'delayed' | 'offline';
 
 export interface Freshness {
@@ -75,10 +77,11 @@ export function formatClock(timestamp: number | string | Date): string {
     typeof timestamp === 'number' || typeof timestamp === 'string'
       ? new Date(timestamp)
       : timestamp;
-  if (Number.isNaN(date.getTime())) return '--:--:--';
+  const t = belgradeParts(date);
+  if (!t) return '--:--:--';
   // Manual, not toLocaleTimeString: Hermes may lack the ICU data for sr-RS.
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
+  return `${p(t.hours)}:${p(t.minutes)}:${p(t.seconds)}`;
 }
 
 /** "20:14" — the banner label for cached data. */
@@ -94,10 +97,12 @@ export function formatClockShort(timestamp: number): string {
 export function formatStamp(timestamp: number, now: number): string {
   const at = new Date(timestamp);
   const cur = new Date(Math.max(now, timestamp));
-  if (Number.isNaN(at.getTime())) return formatClockShort(timestamp);
-  if (at.toDateString() === cur.toDateString()) return formatClockShort(timestamp);
+  const a = belgradeParts(at);
+  if (!a) return formatClockShort(timestamp);
+  // Same Belgrade calendar day, not the phone's.
+  if (belgradeDay(at) === belgradeDay(cur)) return formatClockShort(timestamp);
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(at.getDate())}.${p(at.getMonth() + 1)}. ${formatClockShort(timestamp)}`;
+  return `${p(a.day)}.${p(a.month)}. ${formatClockShort(timestamp)}`;
 }
 
 export interface DescribeFreshnessOptions {
