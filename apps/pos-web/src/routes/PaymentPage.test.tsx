@@ -1718,7 +1718,8 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(note?.textContent).toContain('Test režim je uključen, ali je pauziran');
       expect(note?.textContent).toContain('PRAVI fiskalni');
       expect(host.textContent).not.toContain('TEST REŽIM');
-      expect(button('Zatvori nefiskalno')).toBeUndefined();
+      // button() throws when the button is missing: that is the absence this asserts.
+      expect(() => button('Zatvori nefiskalno')).toThrow('No button');
     });
 
     it('does not claim new receipts are real where non-fiscal is still on offer', async () => {
