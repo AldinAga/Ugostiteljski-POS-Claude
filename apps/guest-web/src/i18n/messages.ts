@@ -14,7 +14,8 @@ const sr = {
 
   'landing.scan': 'Skenirajte QR kod na stolu da biste videli meni.',
 
-  'redeem.invalid': 'Nevažeći QR kod.',
+  'redeem.invalid':
+    'Ovaj QR kod nije važeći ili je star. Skenirajte kod na stolu ponovo ili pozovite osoblje.',
   'redeem.tableUnavailable': 'Ovaj sto trenutno nije dostupan. Pozovite osoblje.',
   'redeem.failed': 'Skeniranje nije uspelo. Pokušajte ponovo ili pozovite osoblje.',
   'redeem.connecting': 'Povezivanje…',
@@ -136,7 +137,8 @@ const en: Record<MessageKey, string> = {
 
   'landing.scan': 'Scan the QR code on your table to see the menu.',
 
-  'redeem.invalid': 'Invalid QR code.',
+  'redeem.invalid':
+    'This QR code is not valid or is out of date. Scan the code on your table again or call the staff.',
   'redeem.tableUnavailable': 'This table is not available right now. Please call the staff.',
   'redeem.failed': 'Scanning failed. Please try again or call the staff.',
   'redeem.connecting': 'Connecting…',
@@ -258,7 +260,8 @@ const de: Record<MessageKey, string> = {
 
   'landing.scan': 'Scannen Sie den QR-Code auf Ihrem Tisch, um die Speisekarte zu sehen.',
 
-  'redeem.invalid': 'Ungültiger QR-Code.',
+  'redeem.invalid':
+    'Dieser QR-Code ist ungültig oder veraltet. Scannen Sie den Code auf Ihrem Tisch erneut oder rufen Sie das Personal.',
   'redeem.tableUnavailable':
     'Dieser Tisch ist gerade nicht verfügbar. Bitte rufen Sie das Personal.',
   'redeem.failed':

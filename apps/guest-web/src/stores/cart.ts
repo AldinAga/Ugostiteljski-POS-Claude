@@ -241,6 +241,14 @@ export const useCartStore = create<CartState>((set, get) => ({
       // konobara" button keeps working. Axios's own English text is never shown to a guest.
       // The server's sentences are Serbian only and carry no code to map, so other languages get
       // the generic text rather than a Serbian sentence in the middle of an English page.
+      // The guest session ended mid-order (token expired, table closed or taken over): nothing was
+      // placed. Back to the scan screen, as the waiter/bill buttons do; the session subscriber below
+      // wipes the cart and the attempt, which belonged to that session.
+      if ((err as { response?: { status?: number } } | null)?.response?.status === 401) {
+        set({ isSubmitting: false });
+        useSessionStore.getState().clearSession();
+        return;
+      }
       if (isServiceUnavailable(err)) {
         // Not retryable and the server text is a technical English sentence: say so plainly.
         set({
