@@ -35,6 +35,8 @@ interface CartState {
   orderLocked: boolean;
   /** A 429 just happened: the send button stays locked for Retry-After so taps cannot loop. */
   rateLimited: boolean;
+  /** An earlier send was tried but never confirmed: it may already be in the kitchen. */
+  pendingSent: boolean;
   lastOrderId: string | null;
 
   addProduct: (product: Product, options?: { modifiers?: CartModifier[]; note?: string }) => void;
@@ -142,7 +144,10 @@ function subtractLines(
 }
 
 // Every change to the attempt is mirrored to sessionStorage, so a reload cannot lose its keys.
-const persistAttempt = () => saveAttempt(cartSource(useSessionStore.getState().session), attempt);
+const persistAttempt = () => {
+  saveAttempt(cartSource(useSessionStore.getState().session), attempt);
+  useCartStore.setState({ pendingSent: !!attempt?.sendStarted });
+};
 
 export const useCartStore = create<CartState>((set, get) => ({
   items: loadCart(cartSource(useSessionStore.getState().session)),
@@ -151,6 +156,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   errorKey: null,
   orderLocked: false,
   rateLimited: false,
+  pendingSent: !!loadAttempt(cartSource(useSessionStore.getState().session))?.sendStarted,
   // Restored after a reload so /poslato keeps tracking the order; null for another session.
   lastOrderId: loadLastOrder(cartSource(useSessionStore.getState().session)),
 
@@ -234,7 +240,10 @@ export const useCartStore = create<CartState>((set, get) => ({
     if (get().isSubmitting || get().rateLimited) return;
     const { items: cartItems } = get();
     const session = useSessionStore.getState().session;
-    if (!session || cartItems.length === 0) return;
+    if (!session) return;
+    attempt ??= loadAttempt(cartSource(session)) as Attempt | null;
+    // An empty cart can still owe an answer: finish the earlier, possibly sent, order.
+    if (cartItems.length === 0 && !attempt?.sendStarted) return;
 
     // The whole create -> add lines -> send chain for one attempt; every step replays with the
     // attempt's own keys, so running it again after a lost answer cannot make a second order.
@@ -302,7 +311,10 @@ export const useCartStore = create<CartState>((set, get) => ({
           persistAttempt();
           const source = cartSource(session);
           if (source) saveLastOrder(prevOrderId, source);
-          const { rest, changed } = subtractLines(get().items, prev.lines);
+          const sub = subtractLines(get().items, prev.lines);
+          const { rest } = sub;
+          // An empty cart is the guest asking "did it go through?": nothing was edited, so no notice.
+          const changed = sub.changed && cartItems.length > 0;
           // lastOrderId is set only when nothing else is left to do: it sends the guest to the
           // status page, which would hide the notice below and strand any unsent lines.
           set({ items: rest });
@@ -324,6 +336,10 @@ export const useCartStore = create<CartState>((set, get) => ({
           if (!status || ![400, 404, 422].includes(status)) throw err;
           attempt = null;
           persistAttempt();
+          if (get().items.length === 0) {
+            set({ isSubmitting: false });
+            return;
+          }
         }
       }
 
