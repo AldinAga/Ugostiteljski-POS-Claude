@@ -72,6 +72,8 @@ interface Attempt {
   itemIds: string[];
   orderId: string | null;
   added: number;
+  /** The lines this attempt covers, so a later cart edit can finish it before sending anything new. */
+  lines?: GuestCartItem[];
 }
 let attempt: Attempt | null = null;
 let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
@@ -79,6 +81,14 @@ let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
 // Any change to the cart (lines, quantity, note, modifiers) yields a new signature, hence a new attempt.
 const cartSignature = (items: GuestCartItem[]) =>
   JSON.stringify(items.map((i) => [i.id, i.productId, i.quantity, i.note, i.modifiers]));
+
+/** The cart minus lines an earlier order already took: same line id, quantity compared. */
+function subtractLines(cart: GuestCartItem[], sent: GuestCartItem[]): GuestCartItem[] {
+  const sentQty = new Map(sent.map((l) => [l.id, l.quantity]));
+  return cart
+    .map((l) => ({ ...l, quantity: l.quantity - (sentQty.get(l.id) ?? 0) }))
+    .filter((l) => l.quantity > 0);
+}
 
 // Every change to the attempt is mirrored to sessionStorage, so a reload cannot lose its keys.
 const persistAttempt = () => saveAttempt(cartSource(useSessionStore.getState().session), attempt);
@@ -171,27 +181,13 @@ export const useCartStore = create<CartState>((set, get) => ({
   submitOrder: async () => {
     // One request chain in flight; a double tap must not start a second one.
     if (get().isSubmitting || get().rateLimited) return;
-    const { items } = get();
+    const { items: cartItems } = get();
     const session = useSessionStore.getState().session;
-    if (!session || items.length === 0) return;
+    if (!session || cartItems.length === 0) return;
 
-    const sig = cartSignature(items);
-    attempt ??= loadAttempt(cartSource(session));
-    if (!attempt || attempt.sig !== sig) {
-      attempt = {
-        sig,
-        createKey: newIdempotencyKey(),
-        sendKey: newIdempotencyKey(),
-        itemIds: items.map(() => newIdempotencyKey()),
-        orderId: null,
-        added: 0,
-      };
-    }
-    persistAttempt();
-    const a = attempt;
-
-    set({ isSubmitting: true, error: null, errorKey: null });
-    try {
+    // The whole create -> add lines -> send chain for one attempt; every step replays with the
+    // attempt's own keys, so running it again after a lost answer cannot make a second order.
+    const run = async (a: Attempt, lines: GuestCartItem[]): Promise<string> => {
       if (!a.orderId) {
         const order = await apiClient.post<OrderCreateResponse>(
           '/orders',
@@ -209,7 +205,7 @@ export const useCartStore = create<CartState>((set, get) => ({
       const orderId = a.orderId;
 
       const firstLine = a.added; // a.added grows inside the loop
-      for (const [index, item] of items.slice(firstLine).entries()) {
+      for (const [index, item] of lines.slice(firstLine).entries()) {
         await apiClient.post(`/orders/${orderId}/items`, {
           id: a.itemIds[firstLine + index],
           productId: item.productId,
@@ -229,6 +225,53 @@ export const useCartStore = create<CartState>((set, get) => ({
         { employeeId: session.employeeId },
         { headers: { 'Idempotency-Key': a.sendKey } }
       );
+      return orderId;
+    };
+
+    attempt ??= loadAttempt(cartSource(session)) as Attempt | null;
+    set({ isSubmitting: true, error: null, errorKey: null });
+    try {
+      // The guest changed the cart after an attempt whose answer never arrived: the server may
+      // already have it in the kitchen. Finish THAT order first with its own keys (a replay if it
+      // went through), then send only what is new -- a fresh order for the old lines would cook
+      // them twice.
+      const prev = attempt && attempt.sig !== cartSignature(cartItems) ? attempt : null;
+      if (prev?.lines) {
+        try {
+          const prevOrderId = await run(prev, prev.lines);
+          attempt = null;
+          persistAttempt();
+          const source = cartSource(session);
+          if (source) saveLastOrder(prevOrderId, source);
+          set({ items: subtractLines(get().items, prev.lines), lastOrderId: prevOrderId });
+          if (get().items.length === 0) {
+            set({ isSubmitting: false });
+            return;
+          }
+        } catch (err) {
+          // A definite refusal (400/404/422) means the old order never went out: drop it and go on.
+          const status = (err as { response?: { status?: number } } | null)?.response?.status;
+          if (!status || ![400, 404, 422].includes(status)) throw err;
+          attempt = null;
+          persistAttempt();
+        }
+      }
+
+      const items = get().items;
+      const sig = cartSignature(items);
+      if (!attempt || attempt.sig !== sig) {
+        attempt = {
+          sig,
+          createKey: newIdempotencyKey(),
+          sendKey: newIdempotencyKey(),
+          itemIds: items.map(() => newIdempotencyKey()),
+          orderId: null,
+          added: 0,
+          lines: items,
+        };
+      }
+      persistAttempt();
+      const orderId = await run(attempt, items);
 
       attempt = null;
       persistAttempt();
