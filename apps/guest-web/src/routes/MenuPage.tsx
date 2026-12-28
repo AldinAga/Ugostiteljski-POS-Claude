@@ -263,6 +263,14 @@ export function MenuPage() {
       {catalogError && (
         <div className="banner banner--error" role="alert">
           {catalogErrorKey ? t(catalogErrorKey) : catalogError}
+          <button
+            type="button"
+            className="banner-dismiss"
+            disabled={catalogLoading}
+            onClick={() => void fetchCatalog()}
+          >
+            {t('menu.retry')}
+          </button>
         </div>
       )}
       {!cartOpen && cartBanner}
