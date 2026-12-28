@@ -92,9 +92,9 @@ describe('toBusinessDate', () => {
     expect(toBusinessDate(new Date('2026-01-01T00:00:00.000+01:00'))).toBe('2026-01-01');
   });
 
-  it('uses local calendar date, not UTC — day boundaries are local (§36)', () => {
-    // 2026-08-22 at 23:30 local must stay the 22nd even where UTC is already
-    // the 23rd; constructing via local parts makes that explicit.
+  it('uses the Europe/Belgrade calendar date, not UTC — day boundaries are Belgrade (§36)', () => {
+    // 2026-08-22 at 23:30 local must stay the 22nd in Belgrade even where UTC
+    // is already the 23rd; the instant carries its +02:00 offset explicitly.
     expect(toBusinessDate(new Date('2026-08-22T23:30:00.000+02:00'))).toBe('2026-08-22');
   });
 });

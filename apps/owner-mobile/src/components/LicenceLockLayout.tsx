@@ -2,6 +2,8 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LicenceLockBanner } from './LicenceLockBanner';
+import { useLicenceLock } from '../licence/useLicenceLock';
+import { layoutTopInset } from '../utils/topInset';
 
 /**
  * The one place the licence reason is shown for every signed-in screen. Navigators mount it through
@@ -18,9 +20,10 @@ export function LicenceLockLayout({
   safeTop?: boolean;
 }) {
   const insets = useSafeAreaInsets();
+  const bannerVisible = !!useLicenceLock();
   return (
     <View style={styles.flex}>
-      <View style={safeTop ? { paddingTop: insets.top } : undefined}>
+      <View style={{ paddingTop: layoutTopInset(!safeTop, bannerVisible, insets.top) }}>
         <LicenceLockBanner />
       </View>
       <View style={styles.flex}>{children}</View>
