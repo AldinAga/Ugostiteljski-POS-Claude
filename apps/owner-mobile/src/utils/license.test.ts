@@ -438,6 +438,18 @@ describe('d7 warning names the Belgrade expiry date', () => {
     );
   });
 
+  it('end 23:00 Belgrade tomorrow is "sutra" even though it is under 36 hours away', () => {
+    // now 11:00 CET on the 20th; end 23:00 CET on the 21st (22:00Z)
+    expect(at('2026-12-20T10:00:00Z', '2026-12-21T22:00:00Z')?.title).toBe('Licenca ističe sutra');
+  });
+
+  it('early morning now with an evening end 7 calendar days later still shows the date', () => {
+    // now 06:00 CET on the 20th; end 21:00 CET on the 27th (20:00Z)
+    expect(at('2026-12-20T05:00:00Z', '2026-12-27T20:00:00Z')?.title).toBe(
+      'Licenca ističe 27.12.2026.'
+    );
+  });
+
   it('cached or clock-doubtful: the date warning stays marked as unconfirmed, never green', () => {
     const now = '2026-12-20T10:00:00Z';
     const end = '2026-12-25T10:00:00Z';
