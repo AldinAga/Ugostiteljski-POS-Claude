@@ -144,8 +144,22 @@ describe('AuthController.issueGatewayAssertion', () => {
       employeeId: 'e1',
       tenantId: 't1',
     });
-    expect(issue).toHaveBeenCalledWith('t1', 'e1');
+    expect(issue).toHaveBeenCalledWith('t1', 'e1', { lapsed: false });
     expect(res).toEqual({ assertion: 'a', expiresAt: 'x' });
+  });
+
+  it.each([
+    ['EXPIRED', true],
+    ['VALID', false],
+    ['GRACE', false],
+  ])('with the licence %s the statement is cut down (lapsed=%s)', async (state, lapsed) => {
+    const issue = jest.fn().mockResolvedValue({ assertion: 'a', expiresAt: 'x' });
+    await controllerWith(issue).issueGatewayAssertion({
+      employeeId: 'e1',
+      tenantId: 't1',
+      licence: { state },
+    });
+    expect(issue).toHaveBeenCalledWith('t1', 'e1', { lapsed });
   });
 
   it('refuses a QR-guest session, so a guest token cannot become a staff statement', async () => {

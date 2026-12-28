@@ -210,7 +210,11 @@ export class AuthController {
     if (request.guestTableId) {
       throw new ForbiddenException('Gost ne može dobiti potvrdu zaposlenog.');
     }
-    return this.employeeAssertions.issue(request.tenantId, request.employeeId);
+    // Expired or suspended (LicenceGuard let this route through only for the storno): the statement
+    // is cut down to the refund permission and a short life. A valid licence gets the full one.
+    return this.employeeAssertions.issue(request.tenantId, request.employeeId, {
+      lapsed: request.licence?.state === 'EXPIRED',
+    });
   }
 
   @Post('logout')
