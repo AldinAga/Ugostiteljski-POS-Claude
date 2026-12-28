@@ -557,24 +557,104 @@ export class SyncService {
   }
 
   /**
-   * Marks the order with the kind of receipt the gateway closed it with. Absent or fiscal changes
-   * nothing. An unknown value is ignored with a warning (a newer gateway must never stall an outbox
-   * that carries money), which books the bill as fiscal, the pre-existing behaviour.
+   * Marks the order with the kind of receipt the gateway says it was closed with.
+   *  - No kind: nothing is known, nothing changes (partial payments, older gateways).
+   *  - Unknown kind: ignored with a warning, so a newer gateway never stalls an outbox that carries
+   *    money; the bill stays as it was.
+   *  - fiscal: the bill was fiscalized, so it counts, even if it was opened in training mode.
+   *  - training / non_fiscal: refused when the cloud already holds a real fiscal document for this
+   *    bill, and training also when it was rung up after the location's training mode closed for good. A refusal
+   *    never drops the payment: it is recorded, the bill counts as fiscal and an audit row says why.
    */
   private async markReceiptKind(
     tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
     orderId: string,
     kind: string | null | undefined
   ): Promise<void> {
-    if (!kind || kind === 'fiscal') return;
+    if (!kind) return;
     if (!(RECEIPT_KINDS as readonly string[]).includes(kind)) {
       this.logger.warn(`Ignoring unknown receiptKind ${kind} on order ${orderId}`);
       return;
     }
-    await this.db
-      .update(schema.orders)
-      .set({ receiptKind: kind })
-      .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)));
+    const mine = and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId));
+    const setKind = (value: string) =>
+      this.db
+        .update(schema.orders)
+        .set({ receiptKind: value })
+        .where(and(mine, sql`${schema.orders.receiptKind} <> ${value}`));
+    if (kind === 'fiscal') {
+      await setKind('fiscal');
+      return;
+    }
+    const [order] = await this.db
+      .select({ locationId: schema.orders.locationId })
+      .from(schema.orders)
+      .where(mine)
+      .limit(1);
+    if (!order) return;
+    const conflict = await this.receiptKindConflict(
+      tenantId,
+      orderId,
+      order.locationId,
+      kind,
+      dto.occurredAt
+    );
+    if (!conflict) {
+      await setKind(kind);
+      return;
+    }
+    await setKind('fiscal');
+    this.logger.warn(`Refused receiptKind ${kind} on order ${orderId}: ${conflict}`);
+    await this.db.insert(schema.auditLogs).values({
+      tenantId,
+      actorType: 'device',
+      actorId: deviceId,
+      action: 'sync.receipt_kind_refused',
+      resourceType: 'order',
+      resourceId: orderId,
+      metadata: { eventId: dto.eventId, eventType: dto.eventType, kind, reason: conflict },
+    });
+  }
+
+  private async receiptKindConflict(
+    tenantId: string,
+    orderId: string,
+    locationId: string,
+    kind: string,
+    occurredAt: string | undefined
+  ): Promise<string | null> {
+    const [doc] = await this.db
+      .select({ id: schema.fiscalDocuments.id })
+      .from(schema.fiscalDocuments)
+      .where(
+        and(
+          eq(schema.fiscalDocuments.tenantId, tenantId),
+          eq(schema.fiscalDocuments.orderId, orderId),
+          eq(schema.fiscalDocuments.status, 'succeeded'),
+          sql`${schema.fiscalDocuments.invoiceType} <> 'Training'`
+        )
+      )
+      .limit(1);
+    if (doc) return 'order_already_fiscalized';
+    if (kind !== 'training') return null;
+    const [closed] = await this.db
+      .select({ at: schema.fiscalLocationSettings.fiscalTrainingClosedAt })
+      .from(schema.fiscalLocationSettings)
+      .where(
+        and(
+          eq(schema.fiscalLocationSettings.tenantId, tenantId),
+          eq(schema.fiscalLocationSettings.locationId, locationId)
+        )
+      )
+      .limit(1);
+    if (!closed?.at) return null;
+    // A training bill rung up BEFORE the first real receipt may reach the cloud after it (offline
+    // outbox); that one is legitimate. Anything stamped at or after the closing, or without a
+    // usable time, is refused.
+    const at = occurredAt ? new Date(occurredAt).getTime() : NaN;
+    return at < closed.at.getTime() ? null : 'training_closed_for_location';
   }
 
   /**
@@ -711,7 +791,7 @@ export class SyncService {
         businessDate: payload.businessDate,
       });
       // A bill opened in training mode is marked from the start, so an unpaid one never counts either.
-      await this.markReceiptKind(tenantId, clientOrderId, payload.receiptKind);
+      await this.markReceiptKind(tenantId, deviceId, dto, clientOrderId, payload.receiptKind);
     } catch (error) {
       this.logger.error(
         `Failed to apply order.created.offline for clientOrderId=${clientOrderId}: ${
@@ -900,7 +980,7 @@ export class SyncService {
         enforceRemaining: false,
       });
       // The closing payment names the kind; earlier partial payments follow the order, so they are re-booked with it.
-      await this.markReceiptKind(tenantId, clientOrderId, payload.receiptKind);
+      await this.markReceiptKind(tenantId, deviceId, dto, clientOrderId, payload.receiptKind);
     } catch (error) {
       this.logger.error(
         `Failed to apply order.payment_recorded.offline for clientOrderId=${clientOrderId} clientPaymentId=${clientPaymentId}: ${
@@ -1020,7 +1100,7 @@ export class SyncService {
         allowSent: wasSent,
       });
       // Present only when this void closed the bill (it was reduced to what is already paid).
-      await this.markReceiptKind(tenantId, clientOrderId, payload.receiptKind);
+      await this.markReceiptKind(tenantId, deviceId, dto, clientOrderId, payload.receiptKind);
       return {};
     } catch (error) {
       if (error instanceof OrderNotOpenError) {
