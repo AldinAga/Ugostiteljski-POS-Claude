@@ -296,8 +296,9 @@ CREATE INDEX IF NOT EXISTS idx_fiscal_documents_next_attempt ON fiscal_documents
 -- same sale must reuse the existing document instead of issuing a second fiscal invoice.
 -- Copy is an explicit, separately-audited re-issue (mirrors print_jobs.is_reprint) and is
 -- exempt from this constraint.
+-- v36: per receipt_kind, so a training document and the real receipt of one bill can both exist.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_fiscal_documents_original_unique
-  ON fiscal_documents(tenant_id, location_id, order_id, transaction_type, split_index)
+  ON fiscal_documents(tenant_id, location_id, order_id, transaction_type, split_index, receipt_kind)
   WHERE invoice_type != 'Copy'
     AND NOT (transaction_type = 'Refund' AND status = 'failed_terminal');
 

@@ -1008,32 +1008,45 @@ export class LocalOrderService {
         }
       }
 
-      this.db
-        .prepare(
-          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-           VALUES (?, 'order', ?, 'order.item_voided.offline', ?)`
-        )
-        .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
-
-      this.db
-        .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
-        .run(orderId);
-
       // Same rule as cloud-api's close claim: paid covers the total, or the total is 0 (comped)
       // and a live item is still on the bill. An emptied bill (no live item) is never "settled".
+      // Decided BEFORE the outbox row so the event can carry the kind the bill closes with.
       const hasLiveItem = !!this.db
         .prepare(
           `SELECT 1 FROM local_order_items WHERE local_order_id = ? AND status <> 'voided' LIMIT 1`
         )
         .get(orderId);
       const settledWithoutPayment = summary.paidMinor === 0 && newTotal === 0 && hasLiveItem;
-      if ((summary.paidMinor > 0 && summary.paidMinor === newTotal) || settledWithoutPayment) {
+      const closesBill =
+        (summary.paidMinor > 0 && summary.paidMinor === newTotal) || settledWithoutPayment;
+      const closingKind = closesBill && input.closingKind ? input.closingKind() : null;
+
+      this.db
+        .prepare(
+          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+           VALUES (?, 'order', ?, 'order.item_voided.offline', ?)`
+        )
+        .run(
+          randomUUID(),
+          orderId,
+          // receiptKind only when this void closes the bill; the cloud ignores a field it does not
+          // know (older clouds), so the event stays valid for any of them.
+          JSON.stringify(
+            closingKind ? { ...outboxPayload, receiptKind: closingKind } : outboxPayload
+          )
+        );
+
+      this.db
+        .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
+        .run(orderId);
+
+      if (closesBill) {
         this.db
           .prepare(
             `UPDATE local_orders SET closed_at = datetime('now'), receipt_kind = ?
               WHERE id = ? AND closed_at IS NULL`
           )
-          .run(input.closingKind ? input.closingKind() : null, orderId);
+          .run(closingKind, orderId);
       }
     })();
 
@@ -1293,7 +1306,14 @@ export class LocalOrderService {
           `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
            VALUES (?, 'order', ?, 'order.payment_recorded.offline', ?)`
         )
-        .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
+        .run(
+          randomUUID(),
+          orderId,
+          // receiptKind rides only on the payment that closes the bill: that is when the kind is
+          // decided, and the cloud reads the whole bill's kind from it. Earlier part-payments of a
+          // training or non-fiscal bill are ordinary payments until that closing event arrives.
+          JSON.stringify(receiptKind ? { ...outboxPayload, receiptKind } : outboxPayload)
+        );
 
       this.db
         .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)

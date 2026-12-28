@@ -810,11 +810,52 @@ describe('runMigrations v29 — local kitchen state', () => {
   });
 });
 
+describe('runMigrations v36 — the once-per-order index is per receipt kind', () => {
+  const insertDoc = (db: Database.Database, id: string, kind: string) =>
+    db
+      .prepare(
+        `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type, total_amount_minor, status, receipt_kind)
+         VALUES (?, 't', 'l', 'o', 'Normal', 'Sale', 100, 'succeeded', ?)`
+      )
+      .run(id, kind);
+
+  it('a v35 database gets the new index: one document per order and kind, not one per order', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    // Rewind to v35: the old index, without receipt_kind, which refuses a second document per order.
+    db.exec(`DROP INDEX idx_fiscal_documents_original_unique;
+             CREATE UNIQUE INDEX idx_fiscal_documents_original_unique
+               ON fiscal_documents(tenant_id, location_id, order_id, transaction_type, split_index)
+               WHERE invoice_type != 'Copy' AND NOT (transaction_type = 'Refund' AND status = 'failed_terminal');
+             DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (35);`);
+    insertDoc(db, 'd-real', 'fiscal');
+    expect(() => insertDoc(db, 'd-train', 'training')).toThrow(); // the old behaviour
+
+    runMigrations(db);
+
+    expect(
+      (db.prepare(`PRAGMA index_info('idx_fiscal_documents_original_unique')`).all() as any[]).map(
+        (c) => c.name
+      )
+    ).toContain('receipt_kind');
+    insertDoc(db, 'd-train', 'training'); // now allowed next to the real one
+    expect(() => insertDoc(db, 'd-real-2', 'fiscal')).toThrow(); // still one real per order
+    expect(() => insertDoc(db, 'd-train-2', 'training')).toThrow(); // and one training per order
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(
+      SCHEMA_VERSION
+    );
+    expect(() => runMigrations(db)).not.toThrow();
+    db.close();
+  });
+});
+
 describe('runMigrations v35 — receipt kind on documents and orders', () => {
   it('a v34 database gains receipt_kind: old documents are real fiscal ones, old orders unstamped', () => {
     const db = new Database(':memory:');
     runMigrations(db);
-    db.exec(`ALTER TABLE fiscal_documents DROP COLUMN receipt_kind;
+    // The v36 index names receipt_kind, so it has to go before the column can.
+    db.exec(`DROP INDEX idx_fiscal_documents_original_unique;
+             ALTER TABLE fiscal_documents DROP COLUMN receipt_kind;
              ALTER TABLE local_orders DROP COLUMN receipt_kind;
              DROP TABLE fiscal_training_state; DROP TABLE fiscal_training_changes;
              DROP TABLE fiscal_proforma_prints;

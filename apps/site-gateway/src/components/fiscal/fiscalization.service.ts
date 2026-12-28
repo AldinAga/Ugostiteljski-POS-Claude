@@ -399,6 +399,10 @@ export class FiscalizationService {
     const transactionType = input.transactionType ?? 'Sale';
     const invoiceType = input.invoiceType ?? 'Normal';
     const orderId = orderKeyFor(invoiceType, input.orderId);
+    // Decided before the idempotency lookup, because "the document already issued for this bill" is
+    // per kind: a training document made while the bill was open must not stand in for the real
+    // receipt once the bill is closed as a real one (it used to, and the real PFR was never called).
+    const receiptKind = this.receiptKindFor(tenantId, locationId, input.orderId);
 
     if (isOncePerOrder(invoiceType)) {
       const existing = this.findIssued(
@@ -407,7 +411,8 @@ export class FiscalizationService {
         orderId,
         transactionType,
         invoiceType,
-        input.orderId
+        input.orderId,
+        receiptKind
       );
       if (existing) {
         this.logger.info(
@@ -449,7 +454,7 @@ export class FiscalizationService {
         referentDocumentNumber: input.referentDocumentNumber ?? null,
         requestPayloadJson,
         paymentsJson: serializeTender(input.payments),
-        receiptKind: this.receiptKindFor(tenantId, locationId, input.orderId),
+        receiptKind,
       });
     } catch {
       const winner = this.findIssued(
@@ -458,7 +463,8 @@ export class FiscalizationService {
         orderId,
         transactionType,
         invoiceType,
-        input.orderId
+        input.orderId,
+        receiptKind
       );
       if (winner) return winner;
       throw new Error('Failed to create fiscal document');
@@ -963,17 +969,19 @@ export class FiscalizationService {
     orderKey: string,
     transactionType: TransactionType,
     invoiceType: InvoiceType,
-    rawOrderId: string
+    rawOrderId: string,
+    receiptKind: 'fiscal' | 'training'
   ): FiscalDocumentRow | null {
-    const found = this.findOriginal(tenantId, locationId, orderKey, transactionType);
+    const found = this.findOriginal(tenantId, locationId, orderKey, transactionType, receiptKind);
     if (found || invoiceType !== 'Advance' || rawOrderId === orderKey) return found;
     const legacy = this.db
       .prepare(
         `SELECT * FROM fiscal_documents
           WHERE tenant_id = ? AND location_id = ? AND order_id = ? AND transaction_type = ?
-            AND invoice_type = 'Advance'`
+            AND invoice_type = 'Advance' AND receipt_kind = ?`
       )
-      .get(tenantId, locationId, rawOrderId, transactionType) as FiscalDocumentRow | undefined;
+      .get(tenantId, locationId, rawOrderId, transactionType, receiptKind) as
+      FiscalDocumentRow | undefined;
     return legacy ?? null;
   }
 
@@ -981,15 +989,17 @@ export class FiscalizationService {
     tenantId: string,
     locationId: string,
     orderId: string,
-    transactionType: TransactionType
+    transactionType: TransactionType,
+    receiptKind: 'fiscal' | 'training'
   ): FiscalDocumentRow | null {
     const row = this.db
       .prepare(
         `SELECT * FROM fiscal_documents
          WHERE tenant_id = ? AND location_id = ? AND order_id = ? AND transaction_type = ?
-           AND invoice_type != 'Copy'`
+           AND invoice_type != 'Copy' AND receipt_kind = ?`
       )
-      .get(tenantId, locationId, orderId, transactionType) as FiscalDocumentRow | undefined;
+      .get(tenantId, locationId, orderId, transactionType, receiptKind) as
+      FiscalDocumentRow | undefined;
     return row ?? null;
   }
 

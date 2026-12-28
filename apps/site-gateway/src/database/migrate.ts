@@ -7,7 +7,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 /** Exported so restore.ts can refuse a backup written by a newer gateway than this one. */
-export const SCHEMA_VERSION = 35;
+export const SCHEMA_VERSION = 36;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -321,6 +321,15 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
     if (tableExistsSync(db, 'local_orders')) {
       addColumnIfMissing(db, 'local_orders', 'receipt_kind', 'receipt_kind TEXT');
     }
+  }
+
+  // v35 -> v36: the once-per-order index now includes receipt_kind. A training document made while
+  // the bill was still open must not hold the slot of the real receipt of the same bill (it was
+  // swallowing it: the second POST returned the old MOCK document and the real PFR was never
+  // called). Every existing row has one kind per order, so no existing row can now collide. The
+  // predicate changed, so the old index is dropped here and schema.sql recreates it right after.
+  if (fromVersion > 0 && fromVersion < 36 && tableExistsSync(db, 'fiscal_documents')) {
+    db.exec('DROP INDEX IF EXISTS idx_fiscal_documents_original_unique');
   }
 }
 

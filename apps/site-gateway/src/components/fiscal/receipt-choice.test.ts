@@ -542,9 +542,103 @@ describe('receipt choice and training mode', () => {
       expect(res.json().code).toBe('REAL_RECEIPT_PENDING');
       expect((await mode()).trainingMode).toBe(false);
 
-      db.prepare(`UPDATE fiscal_documents SET status = 'failed_terminal'`).run();
       db.prepare(`UPDATE fiscal_documents SET receipt_kind = 'training', status = 'pending'`).run();
       expect((await training(true)).statusCode).toBe(200);
+    });
+
+    it('a real sale that gave up (failed_terminal, also one parked for a PFR check) blocks it too; a given-up storno does not', async () => {
+      insertDoc('d-given-up', 'failed_terminal', 'fiscal');
+      db.prepare(
+        `UPDATE fiscal_documents SET last_error = 'PAYMENT_VOIDED_CHECK_PFR: proverite u PFR-u'`
+      ).run();
+      const res = await training(true);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('REAL_RECEIPT_PENDING');
+
+      db.prepare(`UPDATE fiscal_documents SET transaction_type = 'Refund'`).run();
+      expect((await training(true)).statusCode).toBe(200);
+    });
+
+    it('an obligor cannot use that gap to close non-fiscal: with a given-up real sale training stays off and non_fiscal is refused', async () => {
+      setProfile('required');
+      insertDoc('d-given-up', 'failed_terminal', 'fiscal');
+      expect((await training(true)).statusCode).toBe(409);
+      const res = await pay(newOrder(), 480, 'non_fiscal');
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('NON_FISCAL_NOT_ALLOWED');
+    });
+  });
+
+  describe('a training document does not stand in for the real receipt of the same bill', () => {
+    const docsOf = (orderId: string) =>
+      db
+        .prepare(
+          `SELECT receipt_kind AS kind, invoice_number AS n FROM fiscal_documents
+            WHERE order_id = ? ORDER BY created_at, rowid`
+        )
+        .all(orderId) as Array<{ kind: string; n: string }>;
+
+    it('training on, invoice for the open bill, training off, closed as real: the second invoice reaches the real PFR', async () => {
+      await training(true);
+      const id = newOrder();
+      const first = (await invoice(id)).json().document;
+      expect(first).toMatchObject({ receipt_kind: 'training' });
+      expect(realPfrCalls).toBe(0);
+
+      await training(false);
+      expect((await pay(id, 480)).json().receiptKind).toBe('fiscal');
+      const second = (await invoice(id)).json().document;
+      expect(second).toMatchObject({ receipt_kind: 'fiscal', invoice_number: 'REAL-1' });
+      expect(second.id).not.toBe(first.id);
+      expect(realPfrCalls).toBe(1);
+      expect(docsOf(id).map((d) => d.kind)).toEqual(['training', 'fiscal']);
+
+      // And it stays idempotent per kind: the same call again returns the real one, no new PFR call.
+      const again = (await invoice(id)).json().document;
+      expect(again.id).toBe(second.id);
+      expect(realPfrCalls).toBe(1);
+    });
+
+    it('the other way: a bill closed as training keeps returning its training document, never the real PFR', async () => {
+      await training(true);
+      const id = newOrder();
+      await pay(id, 480);
+      const a = (await invoice(id)).json().document;
+      await training(false);
+      const b = (await invoice(id)).json().document;
+      expect(b.id).toBe(a.id);
+      expect(b.receipt_kind).toBe('training');
+      expect(realPfrCalls).toBe(0);
+    });
+  });
+
+  describe('the payment events tell the cloud what the closing was', () => {
+    const paymentEvents = (orderId: string) =>
+      (
+        db
+          .prepare(
+            `SELECT payload FROM outbox WHERE event_type = 'order.payment_recorded.offline'
+                AND aggregate_id = ? ORDER BY rowid`
+          )
+          .all(orderId) as Array<{ payload: string }>
+      ).map((r) => JSON.parse(r.payload));
+
+    it('only the closing payment carries receiptKind: fiscal, training or non_fiscal; part-payments carry none', async () => {
+      const split = newOrder(480);
+      await pay(split, 200);
+      await pay(split, 280);
+      const [part, closing] = paymentEvents(split);
+      expect(part).not.toHaveProperty('receiptKind');
+      expect(closing).toMatchObject({ receiptKind: 'fiscal' });
+
+      const nonFiscal = newOrder();
+      await pay(nonFiscal, 480, 'non_fiscal');
+      expect(paymentEvents(nonFiscal)[0]).toMatchObject({ receiptKind: 'non_fiscal' });
+
+      await training(true);
+      const trained = newOrder();
+      await pay(trained, 480);
+      expect(paymentEvents(trained)[0]).toMatchObject({ receiptKind: 'training' });
     });
   });
 
@@ -638,6 +732,24 @@ describe('receipt choice and training mode', () => {
       await bill.pay();
       expect((await voidItem(bill.id, bill.b)).statusCode).toBe(200);
       expect(kindOf(bill.id)).toMatchObject({ k: 'training' });
+    });
+
+    const voidEvents = () =>
+      (
+        db
+          .prepare(`SELECT payload FROM outbox WHERE event_type = 'order.item_voided.offline'`)
+          .all() as Array<{ payload: string }>
+      ).map((r) => JSON.parse(r.payload));
+
+    it('the item-void event carries the kind only when that void closed the bill', async () => {
+      const closing = halfPaid();
+      await closing.pay();
+      await voidItem(closing.id, closing.b);
+      const open = halfPaid(); // nothing paid: the void leaves it open
+      await voidItem(open.id, open.b);
+      const byOrder = new Map(voidEvents().map((e) => [e.clientOrderId, e]));
+      expect(byOrder.get(closing.id)).toMatchObject({ receiptKind: 'fiscal' });
+      expect(byOrder.get(open.id)).not.toHaveProperty('receiptKind');
     });
 
     it('a void that does not settle the bill leaves it open with no kind', async () => {

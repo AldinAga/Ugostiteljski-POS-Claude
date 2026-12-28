@@ -87,13 +87,22 @@ export class ReceiptModeService {
     return true;
   }
 
-  /** A real (not training) fiscal sale that has not been answered by the PFR yet. */
+  /**
+   * A real (not training) fiscal document that is not settled: still waiting for the PFR, or a sale
+   * that gave up (failed_terminal, which includes one parked as PAYMENT_VOIDED_CHECK_PFR because the
+   * PFR may have issued it). Either is a real receipt that exists or may exist, so the location is
+   * not a place that can start selling in test mode. A given-up storno is not counted: it releases
+   * its slot and is simply issued again from the till.
+   */
   private realReceiptWaiting(scope: ReceiptScope): boolean {
     return !!this.db
       .prepare(
         `SELECT 1 AS x FROM fiscal_documents
           WHERE tenant_id = ? AND location_id = ? AND receipt_kind = 'fiscal'
-            AND invoice_type != 'Training' AND status IN ('pending', 'failed_retryable') LIMIT 1`
+            AND invoice_type != 'Training'
+            AND (status IN ('pending', 'failed_retryable')
+                 OR (status = 'failed_terminal' AND transaction_type = 'Sale'))
+          LIMIT 1`
       )
       .get(scope.tenantId, scope.locationId);
   }
@@ -187,7 +196,7 @@ export class ReceiptModeService {
       if (enabled && this.realReceiptWaiting(scope)) {
         throw new ReceiptModeError(
           'REAL_RECEIPT_PENDING',
-          'Test režim se ne može uključiti dok pravi fiskalni račun čeka slanje.'
+          'Test režim se ne može uključiti dok pravi fiskalni račun čeka slanje ili nije izdat.'
         );
       }
       const before = this.readEnabled(scope);
