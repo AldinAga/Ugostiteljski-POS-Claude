@@ -5,20 +5,20 @@ import { FiscalizationService, type FiscalLockState } from './fiscalization.serv
 import { FiscalProviderError, type FiscalizationProvider } from './types.js';
 
 /**
- * CHARACTERISATION, NOT DESIRED BEHAVIOUR.
+ * The PFR (fiscal processor) is switched off or unreachable for hours, as it is when the box loses
+ * power or the cable is out for an evening. A receipt that could not be sent must wait and be
+ * issued when the PFR returns; it must not be given up on after 45 seconds, and it must never be
+ * reported as issued while it is not.
  *
- * What the gateway does today when the PFR (fiscal processor) stays down. Every number below is
- * what the code does now, pinned so a change to it is a visible decision rather than an accident.
- * Several of them are uncomfortable for a restaurant (see the "gap" notes); a test here passing
- * does NOT mean the behaviour is right, only that it is the current one.
- *
- * Real: FiscalizationService with its production defaults (no maxAttempts / baseBackoffMs /
- * batchSize override, the same as main.ts), its issue() path, tick(), the SQLite schema and the
- * outbox. Stubbed: the PFR (always throws a retryable error, as a refused connection does) and
- * the clock (only Date is faked, so the backoff is read from next_attempt_at, never waited for).
+ * Real: FiscalizationService with its production defaults (no maxAttempts / backoff / batch
+ * override, the same as main.ts), issue(), tick(), the SQLite schema, the outbox and queueStatus().
+ * Stubbed: the PFR (a refused connection, a rejection, or an answer) and the clock (only Date is
+ * faked, so the backoff is read from next_attempt_at and never waited for).
  */
 
 const T0 = new Date('2026-12-23T10:00:00.000Z');
+const MIN = 60_000;
+const HOUR = 60 * MIN;
 
 function seedPaidOrder(db: Database.Database, id: string): void {
   db.prepare(
@@ -45,18 +45,22 @@ const sale = (orderId: string) => ({
 });
 
 type Options = ConstructorParameters<typeof FiscalizationService>[2];
+type Pfr = 'down' | 'rejects' | 'up';
 
 function build(options: Options = {}) {
   const db = new Database(':memory:');
   runMigrations(db);
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
 
-  let pfrUp = false;
+  let pfr: Pfr = 'down';
   const callTimes: number[] = [];
+  const requestIds: string[] = [];
   const provider: FiscalizationProvider = {
-    issueInvoice: async () => {
+    issueInvoice: async (_profile, request: any) => {
       callTimes.push(Date.now() - T0.getTime());
-      if (!pfrUp) throw new FiscalProviderError('PFR nedostupan (ECONNREFUSED)', true);
+      requestIds.push(request.requestId);
+      if (pfr === 'down') throw new FiscalProviderError('PFR nedostupan (ECONNREFUSED)', true);
+      if (pfr === 'rejects') throw new FiscalProviderError('PFR returned HTTP 400', false);
       return {
         invoiceNumber: 'REAL-1',
         verificationUrl: 'https://example.invalid/v',
@@ -90,6 +94,7 @@ function build(options: Options = {}) {
   });
   const row = () =>
     db.prepare(`SELECT * FROM fiscal_documents`).get() as {
+      id: string;
       status: string;
       invoice_number: string | null;
       attempt_count: number;
@@ -97,10 +102,16 @@ function build(options: Options = {}) {
       next_attempt_at: string | null;
     };
   const count = (sql: string) => (db.prepare(sql).get() as { c: number }).c;
+  const events = () =>
+    (
+      db
+        .prepare(`SELECT event_type FROM outbox WHERE aggregate_type = 'fiscal_document'`)
+        .all() as { event_type: string }[]
+    ).map((e) => e.event_type);
 
-  /** Jump the clock to the document's next_attempt_at and tick, until nothing is scheduled. */
-  async function runUntilQuiet(): Promise<void> {
-    for (let guard = 0; guard < 50; guard++) {
+  /** Jump the clock to each scheduled retry and tick, until `untilMs` after T0 or nothing is scheduled. */
+  async function runUntil(untilMs: number): Promise<void> {
+    for (let guard = 0; guard < 2000; guard++) {
       const next = (
         db
           .prepare(
@@ -108,11 +119,14 @@ function build(options: Options = {}) {
           )
           .get() as { n: string | null }
       ).n;
-      if (!next) return;
+      if (!next || new Date(next).getTime() > T0.getTime() + untilMs) {
+        vi.setSystemTime(new Date(T0.getTime() + untilMs));
+        return;
+      }
       vi.setSystemTime(new Date(next));
       await service.tick();
     }
-    throw new Error('the retry schedule did not settle in 50 ticks');
+    throw new Error('the retry schedule did not settle in 2000 ticks');
   }
 
   return {
@@ -120,11 +134,13 @@ function build(options: Options = {}) {
     service,
     logger,
     callTimes,
+    requestIds,
     row,
     count,
-    runUntilQuiet,
-    pfrUp: () => {
-      pfrUp = true;
+    events,
+    runUntil,
+    setPfr: (state: Pfr) => {
+      pfr = state;
     },
     setLock: (state: FiscalLockState) => {
       lock = state;
@@ -132,7 +148,7 @@ function build(options: Options = {}) {
   };
 }
 
-describe('PFR down for a long time (characterisation of today, not desired behaviour)', () => {
+describe('PFR down for hours: the receipt waits and is issued when the PFR returns', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(T0);
@@ -141,47 +157,101 @@ describe('PFR down for a long time (characterisation of today, not desired behav
     vi.useRealTimers();
   });
 
-  it('retries 5 times in total, 3/6/12/24 s apart, then gives up: about 45 s of outage is all it survives', async () => {
+  it('after the quick burst (0/3/9/21/45 s) it keeps trying every 5 minutes and stays in the queue', async () => {
     const g = build();
     seedPaidOrder(g.db, 'o-1');
     expect((await g.service.issue(sale('o-1'))).status).toBe('failed_retryable');
-    await g.runUntilQuiet();
+    await g.runUntil(20 * MIN);
 
-    // Attempt 1 is the issue() call itself, attempts 2-5 are worker ticks.
-    expect(g.callTimes).toEqual([0, 3_000, 9_000, 21_000, 45_000]);
-    expect(g.row()).toMatchObject({ status: 'failed_terminal', attempt_count: 5 });
-    expect(g.row().last_error).toContain('PFR nedostupan');
-    expect(g.row().next_attempt_at).toBeNull();
-    expect(g.count(`SELECT COUNT(*) AS c FROM fiscal_attempts`)).toBe(5);
+    expect(g.callTimes).toEqual([0, 3_000, 9_000, 21_000, 45_000, 345_000, 645_000, 945_000]);
+    expect(g.row()).toMatchObject({ status: 'failed_retryable', attempt_count: 8 });
+    expect(g.row().next_attempt_at).not.toBeNull();
   });
 
-  it('after the 5th failure the document is never tried again, even when the PFR comes back an hour later', async () => {
+  it('a 3-hour outage ends with the receipt issued, once, under the same RequestId, with nothing reported as lost', async () => {
     const g = build();
     seedPaidOrder(g.db, 'o-1');
     await g.service.issue(sale('o-1'));
-    await g.runUntilQuiet();
-    const callsAtGiveUp = g.callTimes.length;
+    await g.runUntil(3 * HOUR);
+    expect(g.row().status).toBe('failed_retryable');
+    expect(g.row().invoice_number).toBeNull();
 
-    g.pfrUp();
-    for (let hour = 1; hour <= 3; hour++) {
-      vi.setSystemTime(new Date(T0.getTime() + hour * 3_600_000));
-      await g.service.tick();
-    }
+    g.setPfr('up');
+    await g.runUntil(3 * HOUR + 6 * MIN);
 
-    // The receipt is NOT lost (row, request payload and error stay) and it is NOT recovered either.
-    expect(g.callTimes.length).toBe(callsAtGiveUp);
-    expect(g.row().status).toBe('failed_terminal');
-    expect(g.row().invoice_number ?? null).toBeNull();
-    expect(
-      g.count(`SELECT COUNT(*) AS c FROM fiscal_documents WHERE request_payload IS NOT NULL`)
-    ).toBe(1);
+    expect(g.row()).toMatchObject({ status: 'succeeded', invoice_number: 'REAL-1' });
+    expect(g.count(`SELECT COUNT(*) AS c FROM fiscal_documents`)).toBe(1);
+    // Every attempt, before and after the outage, carried the document id as the PFR RequestId, so
+    // a lost answer cannot make the PFR issue a second receipt.
+    expect(new Set(g.requestIds)).toEqual(new Set([g.row().id]));
+    expect(g.events()).not.toContain('fiscal.document.failed');
+    expect(g.service.queueStatus()).toMatchObject({
+      waiting: 0,
+      failedTerminal: 0,
+      degraded: false,
+    });
   });
 
-  it('gap: the 120 s backoff ceiling is never reached with the default 5 attempts; it only matters if maxAttempts is raised', async () => {
-    const g = build({ maxAttempts: 10 });
+  it('never claims success while the PFR is down: no invoice number, no success event, no succeeded row', async () => {
+    const g = build();
     seedPaidOrder(g.db, 'o-1');
     await g.service.issue(sale('o-1'));
-    await g.runUntilQuiet();
+    await g.runUntil(5 * HOUR);
+
+    expect(g.row().status).not.toBe('succeeded');
+    expect(g.row().invoice_number).toBeNull();
+    expect(g.row().last_error).toContain('PFR nedostupan');
+    expect(g.events()).toEqual([]);
+    expect(g.count(`SELECT COUNT(*) AS c FROM fiscal_attempts WHERE http_status = 200`)).toBe(0);
+  });
+
+  it('a rejection is still terminal at once (the tail is only for an unreachable PFR)', async () => {
+    const g = build();
+    g.setPfr('rejects');
+    seedPaidOrder(g.db, 'o-1');
+    const doc = await g.service.issue(sale('o-1'));
+
+    expect(doc.status).toBe('failed_terminal');
+    expect(g.callTimes).toEqual([0]);
+    expect(g.events()).toEqual(['fiscal.document.failed']);
+  });
+
+  it('gives up only after the 24 h tail (5 + 288 attempts), tells the cloud once, and then stops sending', async () => {
+    const g = build();
+    seedPaidOrder(g.db, 'o-1');
+    await g.service.issue(sale('o-1'));
+    await g.runUntil(25 * HOUR);
+
+    expect(g.row()).toMatchObject({ status: 'failed_terminal', attempt_count: 293 });
+    expect(g.row().next_attempt_at).toBeNull();
+    expect(g.callTimes.at(-1)).toBe(45_000 + 288 * 5 * MIN);
+    expect(g.count(`SELECT COUNT(*) AS c FROM fiscal_attempts`)).toBe(293);
+    expect(g.events()).toEqual(['fiscal.document.failed']);
+
+    // The PFR returns after it gave up: nothing is sent by itself; a person resends it.
+    const sent = g.callTimes.length;
+    g.setPfr('up');
+    await g.runUntil(27 * HOUR);
+    await g.service.tick();
+    expect(g.callTimes.length).toBe(sent);
+    expect(g.row().status).toBe('failed_terminal');
+  });
+
+  it('outageRetries: 0 keeps the old behaviour: gives up after 5 attempts, about 45 s', async () => {
+    const g = build({ outageRetries: 0 });
+    seedPaidOrder(g.db, 'o-1');
+    await g.service.issue(sale('o-1'));
+    await g.runUntil(HOUR);
+
+    expect(g.callTimes).toEqual([0, 3_000, 9_000, 21_000, 45_000]);
+    expect(g.row()).toMatchObject({ status: 'failed_terminal', attempt_count: 5 });
+  });
+
+  it('the 120 s backoff ceiling applies inside the burst when maxAttempts is raised', async () => {
+    const g = build({ maxAttempts: 10, outageRetries: 0 });
+    seedPaidOrder(g.db, 'o-1');
+    await g.service.issue(sale('o-1'));
+    await g.runUntil(HOUR);
 
     const gaps = g.callTimes.slice(1).map((t, i) => (t - g.callTimes[i]) / 1000);
     expect(gaps).toEqual([3, 6, 12, 24, 48, 96, 120, 120, 120]);
@@ -212,74 +282,52 @@ describe('PFR down for a long time (characterisation of today, not desired behav
     expect(g.callTimes.length - before).toBe(5);
   });
 
-  describe('what the operator sees', () => {
-    it('logs one warn per failed attempt (4), one "PFR nedostupan" error once the outage is clear, and one error when it gives up', async () => {
+  describe('what the operator sees while it waits', () => {
+    it('queueStatus() says the PFR is down and how many receipts wait, from the third attempt and for as long as it lasts', async () => {
       const g = build();
       seedPaidOrder(g.db, 'o-1');
       await g.service.issue(sale('o-1'));
-      await g.runUntilQuiet();
+      expect(g.service.queueStatus()).toMatchObject({ waiting: 1, outage: false });
 
-      const warns = g.logger.warn.mock.calls;
-      expect(warns).toHaveLength(4);
-      expect(warns.map((c: any[]) => c[1])).toEqual(
-        Array(4).fill('Fiscal document failed, will retry')
-      );
-      expect(warns.map((c: any[]) => c[0].attemptCount)).toEqual([1, 2, 3, 4]);
-
-      const errors = g.logger.error.mock.calls;
-      expect(errors).toHaveLength(2);
-      // The outage line comes after the third failed attempt, once, not on every tick.
-      expect(errors[0][1]).toBe('PFR nedostupan: 1 fiskalnih računa čeka slanje');
-      expect(errors[1][1]).toBe('Fiscal document failed terminally');
-      expect(errors[1][0]).toMatchObject({ attemptCount: 5 });
+      await g.runUntil(3 * HOUR);
+      expect(g.service.queueStatus()).toMatchObject({
+        waiting: 1,
+        failedTerminal: 0,
+        outage: true,
+        degraded: true,
+        lastError: 'no_connection',
+      });
+      expect(typeof g.service.queueStatus().oldestWaitingSince).toBe('string');
     });
 
-    it('tells the cloud once, through the outbox, that the document will never be issued', async () => {
+    it('logs the outage once as an error and every attempt as a warn, and nothing says it gave up', async () => {
       const g = build();
       seedPaidOrder(g.db, 'o-1');
       await g.service.issue(sale('o-1'));
-      await g.runUntilQuiet();
+      await g.runUntil(2 * HOUR);
 
-      const events = g.db
-        .prepare(`SELECT event_type FROM outbox WHERE aggregate_type = 'fiscal_document'`)
-        .all() as { event_type: string }[];
-      expect(events.map((e) => e.event_type)).toEqual(['fiscal.document.failed']);
+      const errors = g.logger.error.mock.calls.map((c: any[]) => c[1]);
+      expect(errors).toEqual(['PFR nedostupan: 1 fiskalnih računa čeka slanje']);
+      expect(g.logger.warn.mock.calls.length).toBe(g.row().attempt_count);
+      expect(
+        g.logger.warn.mock.calls.every((c: any[]) => c[1] === 'Fiscal document failed, will retry')
+      ).toBe(true);
     });
 
-    it('gap: drainStatus() alone says nothing while the PFR is down and the gateway is not locked (queueStatus() and /health cover it, see fiscal-pfr-visibility.test.ts)', async () => {
-      const g = build();
-      seedPaidOrder(g.db, 'o-1');
-      await g.service.issue(sale('o-1'));
-      expect(g.row().status).toBe('failed_retryable');
-      await g.service.tick();
-      await g.service.lockNoteSettled();
-
-      // One receipt is waiting, yet the status reads as if nothing is wrong.
-      expect(g.service.drainStatus()).toEqual({ locked: false, waiting: 0 });
-      await g.runUntilQuiet();
-      expect(g.service.drainStatus()).toEqual({ locked: false, waiting: 0 });
-    });
-
-    it('gap: under a licence lock drainStatus() counts waiting receipts, but a given-up one drops out of the count (queueStatus().failedTerminal keeps it)', async () => {
+    it('under a licence lock the waiting receipt is still counted after hours, not dropped', async () => {
       const g = build();
       seedPaidOrder(g.db, 'o-1');
       await g.service.issue(sale('o-1'));
       g.setLock({ isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED' });
       await g.service.tick();
       await g.service.lockNoteSettled();
+      await g.runUntil(3 * HOUR);
+
+      expect(g.row().status).toBe('failed_retryable');
       expect(g.service.drainStatus()).toEqual({
         locked: true,
         reasonCode: 'ENTITLEMENT_EXPIRED',
         waiting: 1,
-      });
-
-      await g.runUntilQuiet();
-      expect(g.row().status).toBe('failed_terminal');
-      // The lost receipt is no longer "waiting", so /health reports a clean, empty queue.
-      expect(g.service.drainStatus()).toEqual({
-        locked: true,
-        reasonCode: 'ENTITLEMENT_EXPIRED',
-        waiting: 0,
       });
     });
   });

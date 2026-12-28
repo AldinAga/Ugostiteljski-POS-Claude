@@ -301,3 +301,123 @@ describe('HttpStornoThresholdClient', () => {
     await expect(clientWith(fetchImpl as any).acknowledge(5)).rejects.toThrow(/500/);
   });
 });
+
+/**
+ * The real client in front of the real puller and a real profile: whatever the cloud does wrong, the
+ * stored threshold stays what it was (never 0, which would ask a supervisor for nothing), nothing is
+ * acknowledged, and the cloud's next good answer is still applied. Only `fetch` is scripted.
+ */
+describe('a silent or broken cloud never changes the stored threshold', () => {
+  let db: Database.Database;
+  let service: FiscalizationService;
+  let log: ReturnType<typeof makeLogger>;
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+    log = makeLogger();
+    service = new FiscalizationService(db, log.logger);
+    service.upsertProfile({
+      id: 'p1',
+      tenant_id: 't1',
+      location_id: 'l1',
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: 'required',
+      storno_approval_threshold_minor: 250000,
+    } as any);
+  });
+  afterEach(() => db.close());
+
+  const stored = () =>
+    (
+      db
+        .prepare('SELECT storno_approval_threshold_minor AS v FROM fiscal_profiles WHERE id = ?')
+        .get('p1') as { v: number }
+    ).v;
+  const json = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const run = async (fetchImpl: (url: string, init: RequestInit) => Promise<Response>) => {
+    const calls: string[] = [];
+    const puller = new StornoThresholdPuller({
+      client: new HttpStornoThresholdClient({
+        baseUrl: 'http://cloud.test/api/v1',
+        deviceId: 'dev-1',
+        deviceCredential: 'c',
+        fetchImpl: (async (url: string, init: RequestInit) => {
+          calls.push(`${init.method} ${url}`);
+          return fetchImpl(url, init);
+        }) as any,
+      }),
+      store: service,
+      logger: log.logger,
+      tenantId: 't1',
+    });
+    await puller.tick();
+    return calls;
+  };
+
+  it.each<[string, (url: string, init: RequestInit) => Promise<Response>]>([
+    [
+      'the connection fails',
+      async () => {
+        throw new TypeError('fetch failed');
+      },
+    ],
+    [
+      'the request times out',
+      async () => {
+        throw Object.assign(new Error('aborted'), { name: 'TimeoutError' });
+      },
+    ],
+    ['the cloud answers 500', async () => json(500, {})],
+    ['the cloud answers 401 (credential refused)', async () => json(401, {})],
+    ['the body is not JSON', async () => new Response('<html>oops</html>', { status: 200 })],
+    ['the body is empty', async () => new Response('', { status: 200 })],
+    ['the body is an empty object', async () => json(200, {})],
+    ['the pending field is an empty object', async () => json(200, { pending: {} })],
+    [
+      'the amount is negative',
+      async () => json(200, { pending: { locationId: 'l1', thresholdMinor: -1, version: 2 } }),
+    ],
+    [
+      'the amount is a string',
+      async () => json(200, { pending: { locationId: 'l1', thresholdMinor: '0', version: 2 } }),
+    ],
+    [
+      'the amount is null',
+      async () => json(200, { pending: { locationId: 'l1', thresholdMinor: null, version: 2 } }),
+    ],
+  ])('when %s: the value stays 250000 and nothing is acknowledged', async (_name, fetchImpl) => {
+    const calls = await run(fetchImpl);
+    expect(stored()).toBe(250000);
+    expect(calls.every((c) => c.startsWith('GET '))).toBe(true);
+    expect(calls.some((c) => c.includes('/acknowledge'))).toBe(false);
+  });
+
+  it('after a bad answer the next good one is applied and acknowledged once', async () => {
+    await run(async () => json(500, {}));
+    expect(stored()).toBe(250000);
+    const calls = await run(async (url) =>
+      url.endsWith('/pending')
+        ? json(200, { pending: { locationId: 'l1', thresholdMinor: 40000, version: 3 } })
+        : json(200, {})
+    );
+    expect(stored()).toBe(40000);
+    expect(calls.filter((c) => c.includes('/acknowledge'))).toHaveLength(1);
+  });
+
+  it('a legitimate 0 from the owner is applied (0 is a real choice, not a failure value)', async () => {
+    await run(async (url) =>
+      url.endsWith('/pending')
+        ? json(200, { pending: { locationId: 'l1', thresholdMinor: 0, version: 4 } })
+        : json(200, {})
+    );
+    expect(stored()).toBe(0);
+  });
+});

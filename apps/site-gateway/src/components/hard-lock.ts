@@ -52,7 +52,19 @@ export interface HardLockState {
    * false; it is never set while unlocked.
    */
   underlyingBlocked?: boolean;
+  /**
+   * Serbian heads-up while the till is still unlocked and the licence is VALID but ends within
+   * EXPIRY_WARNING_MS (7 days, so a renewal that is a few days late still lands before the
+   * lock). `reason` stays 'OK' here: consumers compare it, and the warning is not a lock.
+   * Absent otherwise; GRACE already says so in `reason`.
+   */
+  warning?: string;
+  /** valid_until of the licence the warning is about (ISO), present with `warning`. */
+  expiresAt?: string;
 }
+
+/** How long before valid_until the till starts saying the licence is about to end. */
+export const EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** What the hard lock reads: the licence, verified offline on every evaluation. */
 export interface LicenceSource {
@@ -90,6 +102,13 @@ export interface HardLockDeps {
    * only to such a printer; without this dependency every print is refused (fail closed).
    */
   isLocationPrinter?: (scope: { locationId: string }, printerId: string) => boolean;
+  /**
+   * True when `orderId` is a bill of this tenant and location that is still open. While locked,
+   * POST /print/jobs also lets the cashier print the pre-bill (documentType 'prebill') of such a
+   * bill: the guest asks for it before paying, and it is no fiscal document. Without this
+   * dependency every pre-bill is refused (fail closed).
+   */
+  isOpenOrder?: (scope: { tenantId: string; locationId: string }, orderId: string) => boolean;
 }
 
 /** Largest base64 payload POST /print/jobs accepts while locked (a receipt, not a document). */
@@ -119,6 +138,19 @@ export function paidOrderLookup(db: Database.Database): NonNullable<HardLockDeps
       .prepare(
         `SELECT 1 FROM local_orders
           WHERE id = ? AND tenant_id = ? AND location_id = ? AND closed_at IS NOT NULL`
+      )
+      .get(orderId, scope.tenantId, scope.locationId) !== undefined;
+}
+
+/** The isOpenOrder dependency over local_orders: an unclosed bill of this tenant AND location. */
+export function openOrderLookup(db: Database.Database): NonNullable<HardLockDeps['isOpenOrder']> {
+  return (scope, orderId) =>
+    scope.tenantId !== '' &&
+    scope.locationId !== '' &&
+    db
+      .prepare(
+        `SELECT 1 FROM local_orders
+          WHERE id = ? AND tenant_id = ? AND location_id = ? AND closed_at IS NULL`
       )
       .get(orderId, scope.tenantId, scope.locationId) !== undefined;
 }
@@ -761,6 +793,13 @@ export class HardLockManager {
       this.deps.clock.isRollbackSuspected();
     const { isLocked, reason, reasonCode } = this.classify(licence, clockTamper);
     const lockedAt = this.trackLockedAt(isLocked, licence, reasonCode);
+    const warnAt = licence.validUntil ? Date.parse(licence.validUntil) : NaN;
+    const nowMs = (this.deps.clock.getTrustedNow?.() ?? new Date()).getTime();
+    const expiringSoon =
+      !isLocked &&
+      licence.state === 'VALID' &&
+      Number.isFinite(warnAt) &&
+      warnAt - nowMs <= EXPIRY_WARNING_MS;
 
     this.cachedHardLockState = {
       isLocked,
@@ -770,6 +809,12 @@ export class HardLockManager {
       allowlistedActions: this.hardLockConfig.allowlistedActions,
       licence,
       clockTamperSuspected: clockTamper,
+      ...(expiringSoon
+        ? {
+            warning: `Licenca ističe ${formatDate(licence.validUntil)}; obnovite pretplatu u Centralnom adminu.`,
+            expiresAt: licence.validUntil!,
+          }
+        : {}),
       plainExpiry:
         isLocked &&
         reasonCode === 'ENTITLEMENT_EXPIRED' &&
@@ -959,7 +1004,7 @@ export class HardLockManager {
       | { documentType?: unknown; documentId?: unknown; printerId?: unknown; payload?: unknown }
       | undefined;
     if (
-      body?.documentType === 'receipt' &&
+      (body?.documentType === 'receipt' || body?.documentType === 'prebill') &&
       typeof body.documentId === 'string' &&
       body.documentId.length > 0 &&
       typeof body.payload === 'string' &&
@@ -968,7 +1013,8 @@ export class HardLockManager {
       request.tenantId &&
       this.deps.isLocationPrinter?.({ locationId: request.locationId ?? '' }, body.printerId) ===
         true &&
-      this.deps.isPaidOrder?.(
+      // A receipt is for a bill paid in full; a pre-bill is for one still open.
+      (body.documentType === 'receipt' ? this.deps.isPaidOrder : this.deps.isOpenOrder)?.(
         { tenantId: request.tenantId, locationId: request.locationId ?? '' },
         body.documentId
       ) === true
@@ -1007,6 +1053,8 @@ export class HardLockManager {
     lastTrustedCentralTime: string | null;
     lastActivatedRevision: number;
     licence: LicenceSnapshot | null;
+    warning?: string;
+    expiresAt?: string;
   }> {
     const state = await this.getHardLockState();
     return {
@@ -1019,6 +1067,7 @@ export class HardLockManager {
       lastTrustedCentralTime: this.deps.clock.getLastTrustedTime(),
       lastActivatedRevision: state.licence?.revision ?? 0,
       licence: state.licence ?? null,
+      ...(state.warning ? { warning: state.warning, expiresAt: state.expiresAt } : {}),
     };
   }
 }

@@ -19,7 +19,7 @@ import { formatMinor } from '@/utils/money';
 import { prepAreaOf, type SelectedModifier } from '@/utils/modifierSelection';
 import { readableTextColor } from '@/utils/color';
 import { appPath } from '@/utils/gatewayMode';
-import { licenceLockMessage } from '@/utils/licenceLock';
+import { licenceLockHeadline, licenceLockMessage } from '@/utils/licenceLock';
 import { printPreBill } from '@/services/print';
 import { gatewayClient } from '@/api/gatewayClient';
 import type { PaymentSummary } from '@/features/payment/usePaymentSummary';
@@ -307,6 +307,13 @@ export function OrdersPage() {
                   className="product-tile"
                   // A locked licence takes no new items; paying the open bill stays available.
                   disabled={licenceLock !== null}
+                  // A disabled tile says why on its own (hover, screen reader), not only in the banner.
+                  title={
+                    licenceLock
+                      ? `${licenceLockHeadline(licenceLock)} Novi artikli nisu dostupni.`
+                      : undefined
+                  }
+                  aria-describedby={licenceLock ? 'licence-lock-message' : undefined}
                   onClick={() => {
                     // The dialog shows the cart error; one left over from an earlier action
                     // must not greet a freshly opened dialog.

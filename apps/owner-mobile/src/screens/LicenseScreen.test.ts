@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 
 // No renderer in this repo: the screen is called as a plain function with hooks mocked.
@@ -56,7 +56,9 @@ function walk(node: unknown, out: El[] = []): El[] {
   }
   return out;
 }
-const NOW = Date.now();
+// Fixed clock, noon in Belgrade: the last-day banner follows the Belgrade date, so a real clock
+// would make these tests pass or fail by time of day.
+const NOW = Date.parse('2026-12-20T11:00:00Z');
 const day = (n: number) => new Date(NOW + n * 86_400_000).toISOString();
 const show = (data: unknown) =>
   resource.mockReturnValue({
@@ -83,9 +85,15 @@ const texts = (tree: El) =>
     .join('|');
 
 beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
   setLicenceLock(null);
   ui.now = null;
   ui.effects = [];
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('LicenseScreen, cached VALID that expires tomorrow', () => {
@@ -110,7 +118,6 @@ describe('LicenseScreen, cached VALID that expires tomorrow', () => {
 
 describe('LicenseScreen, minute tick', () => {
   it('re-renders with a new time after one minute (warning moves from days to tomorrow)', () => {
-    vi.useFakeTimers();
     try {
       const t0 = Date.now();
       resource.mockReturnValue({

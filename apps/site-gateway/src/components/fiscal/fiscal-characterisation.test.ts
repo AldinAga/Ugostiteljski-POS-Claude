@@ -485,6 +485,8 @@ describe('fiscal characterisation vectors (pfr-v1)', () => {
         }
         const service = new FiscalizationService(db, makeLogger(), {
           provider: { issueInvoice },
+          // The recorded schedule is the package's burst; the outage tail after it is the gateway's own.
+          outageRetries: 0,
           maxAttempts: v.policy.maxAttempts,
           baseBackoffMs: v.policy.baseBackoffMs,
           maxBackoffMs: v.policy.maxBackoffMs,

@@ -127,6 +127,16 @@ export interface FiscalizationServiceOptions {
   pollIntervalMs?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
+  /**
+   * How many MORE times a receipt is tried, OUTAGE_RETRY_MS apart, after `maxAttempts` failures that
+   * all say "the PFR could not be reached or answered" (a retryable error). The first attempts are a
+   * quick burst for a blip; this tail is what a restaurant with the PFR box switched off for the
+   * evening needs, so the receipt is issued when the box returns instead of being given up on after
+   * 45 s. A rejection (never retryable) is still terminal at once. Default 288 (24 h); 0 = the old
+   * behaviour, give up after `maxAttempts`. Counted in attempts, not wall time, so it does not
+   * depend on the clock.
+   */
+  outageRetries?: number;
   batchSize?: number;
   /** Override provider resolution entirely (tests). Defaults to resolving per fiscal_profiles.provider. */
   provider?: FiscalizationProvider;
@@ -155,6 +165,9 @@ export interface FiscalizationServiceOptions {
 const DEFAULT_POLL_INTERVAL_MS = 2000;
 const DEFAULT_BATCH_SIZE = 5;
 const DEFAULT_COPY_DEDUPE_SECONDS = 30;
+/** After the quick burst, an unreachable PFR is retried this often (see `outageRetries`). */
+const OUTAGE_RETRY_MS = 5 * 60 * 1000;
+const DEFAULT_OUTAGE_RETRIES = 288;
 
 /** A document retried this many times, or waiting this long, means the PFR is down, not slow. */
 const OUTAGE_AFTER_ATTEMPTS = 3;
@@ -304,6 +317,7 @@ export class FiscalizationService {
   private readonly db: Database.Database;
   private readonly logger: Logger;
   private readonly retryPolicy: RetryPolicy;
+  private readonly outageRetries: number;
   private readonly pollIntervalMs: number;
   private readonly batchSize: number;
   private readonly explicitProvider: FiscalizationProvider | undefined;
@@ -339,6 +353,7 @@ export class FiscalizationService {
       baseBackoffMs: options.baseBackoffMs ?? DEFAULT_RETRY_POLICY.baseBackoffMs,
       maxBackoffMs: options.maxBackoffMs ?? DEFAULT_RETRY_POLICY.maxBackoffMs,
     };
+    this.outageRetries = Math.max(0, options.outageRetries ?? DEFAULT_OUTAGE_RETRIES);
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
     this.explicitProvider = options.provider;
@@ -1662,7 +1677,17 @@ export class FiscalizationService {
     errorMessage: string,
     retryable: boolean
   ): void {
-    const decision = retryDecision(attemptCount, retryable, this.retryPolicy);
+    let decision = retryDecision(attemptCount, retryable, this.retryPolicy);
+    // The burst of attempts is spent, but the PFR was only unreachable (retryable): keep the receipt
+    // in the queue and try again slowly rather than lose it. A rejection (retryable=false) never
+    // gets here, it stays terminal.
+    if (
+      decision.terminal &&
+      retryable &&
+      attemptCount < this.retryPolicy.maxAttempts + this.outageRetries
+    ) {
+      decision = { terminal: false, delayMs: OUTAGE_RETRY_MS };
+    }
     if (decision.terminal) {
       // The status guard makes the UPDATE the claim: only the call that actually moves the
       // document into failed_terminal emits the event, so it is sent once per document.

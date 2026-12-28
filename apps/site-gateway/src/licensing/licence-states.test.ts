@@ -5,7 +5,12 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { ParentDouble, type LicenceTerms } from '../test-support/parent-double.js';
-import { HardLockManager, hardLockAllowlist, isBlockedLock } from '../components/hard-lock.js';
+import {
+  EXPIRY_WARNING_MS,
+  HardLockManager,
+  hardLockAllowlist,
+  isBlockedLock,
+} from '../components/hard-lock.js';
 import { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import type { Config } from '../config/index.js';
 import { LicenceStore } from './licence-store.js';
@@ -138,16 +143,39 @@ describe('state: expires soon (still VALID)', () => {
     expect(g.modules.resolve({ tenantId: 't', moduleKey: 'kds' }).enabled).toBe(true);
   });
 
-  // FINDING (documents a gap against the owner's requirement, not a regression): the gateway has
-  // no "expires soon" state. A licence one hour from valid_until reads exactly like a fresh one
-  // ("OK"), so the worker gets no Serbian heads-up before the first expiry message. This test
-  // states the wanted behaviour and is expected to fail until a warning exists; `it.fails` turns
-  // red the day someone adds one, which is the cue to replace it with a real assertion.
-  it.fails('tells the worker in Serbian that the licence is about to expire', async () => {
+  it('tells the worker in Serbian that the licence ends, while `reason` stays OK and nothing is locked', async () => {
     const g = await activated({ validUntil: new Date(nowMs + HOUR) });
     nowMs += HOUR - 1;
     const state = await g.hardLock.forceRefresh();
-    expect(state.reason).toMatch(/ističe/i);
+    expect(state).toMatchObject({ isLocked: false, reasonCode: 'OK', reason: 'OK' });
+    expect(state.warning).toBe(
+      `Licenca ističe ${sr(stamps(g).valid)}; obnovite pretplatu u Centralnom adminu.`
+    );
+    expect(state.expiresAt).toBe(new Date(stamps(g).valid).toISOString());
+    // The status routes (GET /api/hard-lock/status) are built from getStatus, not the raw state.
+    expect(await g.hardLock.getStatus()).toMatchObject({
+      warning: state.warning,
+      expiresAt: state.expiresAt,
+    });
+    expect(await write(g)).toBeNull();
+  });
+
+  it('starts the warning exactly EXPIRY_WARNING_MS before valid_until, not a millisecond earlier', async () => {
+    const g = await activated();
+    const { valid } = stamps(g);
+    nowMs = valid - EXPIRY_WARNING_MS - 1;
+    expect((await g.hardLock.forceRefresh()).warning).toBeUndefined();
+    nowMs = valid - EXPIRY_WARNING_MS;
+    expect((await g.hardLock.forceRefresh()).warning).toMatch(/^Licenca ističe /);
+  });
+
+  it('says nothing in GRACE (the reason already does) and nothing once locked', async () => {
+    const g = await activated();
+    const { valid, grace } = stamps(g);
+    nowMs = valid + 1;
+    expect((await g.hardLock.forceRefresh()).warning).toBeUndefined();
+    nowMs = grace + 1;
+    expect((await g.hardLock.forceRefresh()).warning).toBeUndefined();
   });
 });
 
