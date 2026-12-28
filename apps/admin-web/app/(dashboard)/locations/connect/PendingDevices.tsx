@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { ChefHat, Inbox, Loader2, Monitor, TriangleAlert } from 'lucide-react';
 import { useApproveTerminalRequest, useRejectTerminalRequest, useTerminalRequests } from '@/hooks';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { QrCode } from '@/components/QrCode';
 import type { KitchenStationOption, TerminalRequestView } from '@/types';
 
@@ -293,30 +294,32 @@ function RequestCard({
             {reason}
           </p>
         )}
-        <button
-          type="button"
-          disabled={busy !== null || offline}
-          aria-describedby={offline ? reasonId : undefined}
-          onClick={() => run('reject', onReject)}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-60 dark:border-white/10 dark:text-gray-200 dark:hover:bg-red-950/30"
-        >
-          {busy === 'reject' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
-          Odbij
-        </button>
-        <button
-          type="button"
-          disabled={!canApprove}
-          aria-describedby={approveDescribedBy}
-          onClick={() =>
-            run('approve', () =>
-              onApprove({ name: trimmed, ...(isKds ? { kitchenStationId: stationId } : {}) })
-            )
-          }
-          className="btn-primary btn-shine inline-flex min-h-11 items-center gap-2 px-5"
-        >
-          {busy === 'approve' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
-          Odobri
-        </button>
+        <WriteLock>
+          <button
+            type="button"
+            disabled={busy !== null || offline}
+            aria-describedby={offline ? reasonId : undefined}
+            onClick={() => run('reject', onReject)}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-60 dark:border-white/10 dark:text-gray-200 dark:hover:bg-red-950/30"
+          >
+            {busy === 'reject' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+            Odbij
+          </button>
+          <button
+            type="button"
+            disabled={!canApprove}
+            aria-describedby={approveDescribedBy}
+            onClick={() =>
+              run('approve', () =>
+                onApprove({ name: trimmed, ...(isKds ? { kitchenStationId: stationId } : {}) })
+              )
+            }
+            className="btn-primary btn-shine inline-flex min-h-11 items-center gap-2 px-5"
+          >
+            {busy === 'approve' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+            Odobri
+          </button>
+        </WriteLock>
       </div>
     </article>
   );

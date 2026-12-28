@@ -1,5 +1,6 @@
 'use client';
 
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { licenceErrorText } from '@/lib/licenceError';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -544,6 +545,8 @@ export default function PrvoPokretanjePage() {
         description="Nekoliko koraka do prve porudžbine. Napredak se čuva, pa možete nastaviti kad god želite."
       />
 
+      <WriteLockNotice />
+
       <ol className="mb-6 grid grid-cols-3 gap-2 sm:grid-cols-6" aria-label="Koraci">
         {progress.steps.map((s) => (
           <li
@@ -592,13 +595,17 @@ export default function PrvoPokretanjePage() {
               {STEP_TITLES[current.key]}
             </h2>
             {/* Keyed by step so a step's typed values and error never leak into the next one. */}
-            <Body key={current.key} />
+            <WriteLock>
+              <Body key={current.key} />
+            </WriteLock>
           </>
         ) : (
           <div role="status" className="space-y-3 text-center">
             <CircleCheck className="mx-auto h-8 w-8 text-emerald-500" aria-hidden />
             <h2 className="text-lg font-semibold">Prvo pokretanje je završeno</h2>
-            <SampleMenuAction />
+            <WriteLock>
+              <SampleMenuAction />
+            </WriteLock>
             {/* The wizard sets up the place, not the people or the licence: say where those live. */}
             <nav
               aria-label="Šta dalje"
