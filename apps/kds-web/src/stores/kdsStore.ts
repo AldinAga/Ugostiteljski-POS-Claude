@@ -32,6 +32,8 @@ interface KDSState {
    * (WS se upravo (re)povezao).
    */
   wsConnected: boolean;
+  /** The live socket is the gateway's own (/ws/kds-local): the cloud is out of reach (T-044). */
+  wsLocal: boolean;
   /** Kada je board posljednji put sinkroniziran. */
   lastUpdatedAt: number | null;
   /** ID-jevi stavki koje su trenutno u bump-u (onemogući dvostruki tap). */
@@ -91,7 +93,7 @@ interface KDSState {
   }) => void;
   clearStation: () => void;
   setConnected: (connected: boolean) => void;
-  setWsConnected: (connected: boolean) => void;
+  setWsConnected: (connected: boolean, local?: boolean) => void;
   setError: (error: string | null) => void;
   setLicenceLocked: (lock: LicenceLock | null, fromGateway?: boolean) => void;
   /** 402 od LicenceGuard-a (ili 423 gateway-a): postavi lock i zatraži ponovno čitanje statusa. */
@@ -235,6 +237,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   orders: [],
   isConnected: false,
   wsConnected: false,
+  wsLocal: false,
   lastUpdatedAt: null,
   bumpingIds: [],
   pendingBumps: {},
@@ -278,6 +281,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       orders: [],
       isConnected: false,
       wsConnected: false,
+      wsLocal: false,
       lastUpdatedAt: null,
       bumpingIds: [],
       pendingBumps: {},
@@ -288,7 +292,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setConnected: (connected) => set({ isConnected: connected }),
 
-  setWsConnected: (connected) => set({ wsConnected: connected }),
+  setWsConnected: (connected, local = false) =>
+    set({ wsConnected: connected, wsLocal: connected && local }),
 
   setError: (error) => set({ error }),
 

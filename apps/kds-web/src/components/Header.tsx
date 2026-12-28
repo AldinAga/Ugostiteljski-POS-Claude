@@ -23,7 +23,9 @@ export function Header() {
   const boardLastSyncedAt = useKDSStore((s) => s.boardLastSyncedAt);
   const cachedAt = useKDSStore((s) => s.cachedAt);
   // A local mirror or a saved snapshot is never live, whatever the socket says.
-  const notLive = boardSource === 'local' || cachedAt !== null;
+  // The gateway's own socket is live for the local board: that board is current, not a mirror.
+  const wsLocal = useKDSStore((s) => s.wsLocal);
+  const notLive = !wsLocal && (boardSource === 'local' || cachedAt !== null);
   const since = boardSource === 'local' ? boardLastSyncedAt : cachedAt;
   const sinceDate = since ? new Date(since) : null;
   const sinceLabel =
@@ -82,7 +84,13 @@ export function Header() {
           <span
             className={`${styles.conn} ${isConnected && !notLive ? styles.connOn : styles.connOff}`}
           >
-            {notLive ? `Nije uživo${sinceLabel}` : isConnected ? 'Uživo' : 'Oflajn'}
+            {notLive
+              ? `Nije uživo${sinceLabel}`
+              : wsLocal
+                ? 'Povezano (lokalno)'
+                : isConnected
+                  ? 'Uživo'
+                  : 'Oflajn'}
           </span>
         </div>
 

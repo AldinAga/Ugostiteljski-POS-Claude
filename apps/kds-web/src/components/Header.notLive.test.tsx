@@ -29,11 +29,24 @@ beforeEach(() => {
     boardSource: 'cloud',
     boardLastSyncedAt: null,
     mirrorEmpty: false,
+    wsLocal: false,
   } as never);
 });
 afterEach(() => localStorage.clear());
 
 describe('Header live chip', () => {
+  it('says "Povezano (lokalno)" while the gateway socket serves the local board (T-044)', () => {
+    useKDSStore.getState().setBoard(board({ source: 'local', lastSyncedAt: null }));
+    useKDSStore.setState({ isConnected: true, wsLocal: true } as never);
+    render(
+      <MemoryRouter>
+        <Header />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('Povezano (lokalno)')).toBeInTheDocument();
+    expect(screen.queryByText(/Nije uživo/)).not.toBeInTheDocument();
+  });
+
   it('says Nije uživo without "od" for a local board never synced', () => {
     useKDSStore.getState().setBoard(board({ source: 'local', lastSyncedAt: null }));
     expect(chip().textContent).toBe('Nije uživo');
