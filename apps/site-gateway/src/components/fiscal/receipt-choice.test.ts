@@ -770,5 +770,81 @@ describe('receipt choice and training mode', () => {
       expect((await voidItem(bill.id, bill.b)).statusCode).toBe(200);
       expect(kindOf(bill.id)).toEqual({ c: null, k: null });
     });
+
+    /**
+     * Every way this gateway can close a bill, tried by an obligor outside training who asks for a
+     * non-fiscal one wherever the request allows it to ask. Closing paths in the code: recordPayment
+     * (single, split part, split last, a replay of the closing payment) and voidItem (settles the
+     * bill); adoptFromCloud closes nothing, the payment after it is an ordinary recordPayment.
+     */
+    it('an obligor outside training cannot close a bill without it being a real fiscal one, by any path', async () => {
+      setProfile('required');
+      const payAs = (orderId: string, id: string, amount: number, kind?: string) =>
+        app.inject({
+          method: 'POST',
+          url: `/orders/${orderId}/payments`,
+          headers: device,
+          payload: { id, amountMinor: amount, ...(kind ? { receiptKind: kind } : {}) },
+        });
+      const open = (o: string) =>
+        db.prepare('SELECT closed_at AS c FROM local_orders WHERE id = ?').get(o) as {
+          c: string | null;
+        };
+      const paymentRows = (o: string) =>
+        count('SELECT COUNT(*) AS c FROM local_payments WHERE local_order_id = ?', o);
+      const outboxRows = () =>
+        count(
+          `SELECT COUNT(*) AS c FROM outbox WHERE event_type = 'order.payment_recorded.offline'`
+        );
+
+      // 1. A single payment that closes: non-fiscal refused, nothing written, bill open.
+      const single = newOrder();
+      const before = outboxRows();
+      const refused = await payAs(single, randomUUID(), 480, 'non_fiscal');
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().code).toBe('NON_FISCAL_NOT_ALLOWED');
+      expect([paymentRows(single), outboxRows() - before, open(single).c]).toEqual([0, 0, null]);
+      expect((await payAs(single, randomUUID(), 480)).json().receiptKind).toBe('fiscal');
+
+      // 2. A split: a part-payment cannot carry the choice at all, and the last one is refused too.
+      const split = newOrder();
+      expect((await payAs(split, randomUUID(), 200, 'non_fiscal')).json().code).toBe(
+        'RECEIPT_KIND_NOT_ON_CLOSING_PAYMENT'
+      );
+      expect(paymentRows(split)).toBe(0);
+      await payAs(split, randomUUID(), 200);
+      expect((await payAs(split, randomUUID(), 280, 'non_fiscal')).statusCode).toBe(409);
+      expect(open(split).c).toBeNull();
+      const lastId = randomUUID();
+      expect((await payAs(split, lastId, 280)).json().receiptKind).toBe('fiscal');
+
+      // 3. A replay (offline retry) of the closing payment cannot turn the closed bill non-fiscal.
+      const replay = await payAs(split, lastId, 280, 'non_fiscal');
+      expect(replay.statusCode).toBe(201);
+      expect(replay.json().receiptKind).toBe('fiscal');
+      expect(paymentRows(split)).toBe(2);
+
+      // 4. Training switched on afterwards does not change what is already closed, nor re-open it.
+      await training(true);
+      expect((await payAs(split, lastId, 280, 'non_fiscal')).json().receiptKind).toBe('fiscal');
+      await training(false);
+
+      // 5. A void that settles the bill closes it as fiscal; there is no way to ask for another kind.
+      const bill = halfPaid();
+      await bill.pay();
+      expect((await voidItem(bill.id, bill.b)).statusCode).toBe(200);
+      expect(kindOf(bill.id).k).toBe('fiscal');
+
+      // The invariant over everything above: no closed bill is anything but real fiscal.
+      expect(
+        count(
+          `SELECT COUNT(*) AS c FROM local_orders
+            WHERE closed_at IS NOT NULL AND COALESCE(receipt_kind, '') != 'fiscal'`
+        )
+      ).toBe(0);
+      expect(
+        count(`SELECT COUNT(*) AS c FROM local_orders WHERE closed_at IS NOT NULL`)
+      ).toBeGreaterThanOrEqual(3);
+    });
   });
 });
