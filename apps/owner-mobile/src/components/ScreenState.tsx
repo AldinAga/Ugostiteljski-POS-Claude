@@ -37,7 +37,7 @@ interface ErrorStateProps {
   message: string;
   onRetry?: () => void;
   retryLabel?: string;
-  /** Set false when a DataFreshnessBar already rendered above carries the licence banner. */
+  /** Off by default: the navigator layout shows the banner. Only LicenseScreen opts in. */
   licenceBanner?: boolean;
 }
 
@@ -45,7 +45,7 @@ export function ErrorState({
   message,
   onRetry,
   retryLabel = 'Pokušaj ponovo',
-  licenceBanner = true,
+  licenceBanner = false,
 }: ErrorStateProps) {
   const { theme } = useTheme();
   return (
