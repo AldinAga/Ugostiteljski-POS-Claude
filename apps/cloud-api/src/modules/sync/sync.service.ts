@@ -9,7 +9,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { KdsBumpOutcome, KdsOfflineSyncService } from './kds-offline-sync.service';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
 import {
@@ -155,7 +155,18 @@ interface OrderPaymentRecordedOfflinePayload {
   /** Split by items: which lines of the bill this one tender pays (sum = amountMinor). Absent or
    * empty = the old whole-amount payment. Older clouds ignore the field. */
   allocations?: Array<{ orderItemId: string; amountMinor: number }> | null;
+  /** What the closing receipt of the bill was: fiscal (default), training or non_fiscal. Older
+   * gateways omit it, which means fiscal. */
+  receiptKind?: string | null;
 }
+
+/** Payload of `fiscal.training_closed`: the location's first real fiscal receipt was issued. */
+interface FiscalTrainingClosedPayload {
+  closedAt: string;
+  firstDocumentId?: string | null;
+}
+
+const RECEIPT_KINDS = ['fiscal', 'training', 'non_fiscal'] as const;
 
 /** Shape of the payload sent for `order.payment_voided.offline` (Site Gateway's
  * LocalOrderService.voidPayment). */
@@ -394,6 +405,8 @@ export class SyncService {
         return this.applyOrderPaymentVoidedOffline(tenantId, deviceId, dto);
       case 'order.item_voided.offline':
         return this.applyOrderItemVoidedOffline(tenantId, deviceId, dto);
+      case 'fiscal.training_closed':
+        return this.applyFiscalTrainingClosed(tenantId, deviceId, dto, deviceLocationId);
       case 'fiscal.document.created':
       case 'fiscal.document.failed':
         return this.applyFiscalDocument(tenantId, deviceId, dto, deviceLocationId);
@@ -536,6 +549,43 @@ export class SyncService {
       }
       await this.refuseEvent(tenantId, deviceId, dto, outcome.code, outcome.reason);
     }
+    return {};
+  }
+
+  /**
+   * The location's first real fiscal receipt (the gateway closes its training mode with it). Written
+   * once and never changed: a redelivery or a second event leaves the stored value alone, and the
+   * location is the device's own, never a body field. The gateway checks this value before it lets
+   * training mode be switched on again, so it must outlive the gateway's local copy.
+   */
+  private async applyFiscalTrainingClosed(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    deviceLocationId?: string
+  ): Promise<ApplyOutcome> {
+    const payload = dto.payload as unknown as FiscalTrainingClosedPayload;
+    const closedAt = new Date(payload?.closedAt);
+    if (!deviceLocationId || Number.isNaN(closedAt.getTime())) {
+      return { rejected: 'invalid_training_closed' };
+    }
+    const t = schema.fiscalLocationSettings;
+    await this.db
+      .insert(t)
+      .values({
+        tenantId,
+        locationId: deviceLocationId,
+        fiscalTrainingClosedAt: closedAt,
+        fiscalTrainingFirstDocumentId: payload.firstDocumentId ?? null,
+      })
+      .onConflictDoUpdate({
+        target: [t.tenantId, t.locationId],
+        set: {
+          fiscalTrainingClosedAt: closedAt,
+          fiscalTrainingFirstDocumentId: payload.firstDocumentId ?? null,
+        },
+        setWhere: sql`${t.fiscalTrainingClosedAt} IS NULL`,
+      });
     return {};
   }
 
@@ -799,6 +849,18 @@ export class SyncService {
       }
     }
 
+    const receiptKind = payload.receiptKind ?? 'fiscal';
+    if (!(RECEIPT_KINDS as readonly string[]).includes(receiptKind)) {
+      await this.refuseEvent(
+        tenantId,
+        deviceId,
+        dto,
+        'SYNC_PAYMENT_REFUSED',
+        'invalid_receipt_kind',
+        `receiptKind ${String(receiptKind)}`
+      );
+    }
+
     try {
       await this.paymentService.capturePayment({
         id: clientPaymentId,
@@ -822,6 +884,13 @@ export class SyncService {
         // overlapping sync payment is recorded (and logged) instead of rejected.
         enforceRemaining: false,
       });
+      // Only a non-default kind is written; the tenant filter keeps a forged order id of another tenant out.
+      if (receiptKind !== 'fiscal') {
+        await this.db
+          .update(schema.orders)
+          .set({ receiptKind })
+          .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)));
+      }
     } catch (error) {
       this.logger.error(
         `Failed to apply order.payment_recorded.offline for clientOrderId=${clientOrderId} clientPaymentId=${clientPaymentId}: ${
