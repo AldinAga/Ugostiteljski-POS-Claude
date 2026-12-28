@@ -118,6 +118,38 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
     expect(item.lineTotalMinor).toBe((25000 + 5000 + 10000) * 2);
   });
 
+  // The till re-reads the bill through this route after a lost answer, so it must carry the
+  // same OrderResponse the write routes return -- items, total and revision -- not the raw row.
+  it('GET /orders/:id/local returns the full order response with items and total', async () => {
+    const add = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/items`,
+      headers: authHeaders,
+      payload: {
+        productId: randomUUID(),
+        productName: 'Espreso',
+        quantity: 2,
+        unitPriceMinor: 15000,
+      },
+    });
+    expect(add.statusCode).toBe(201);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/orders/${orderId}/local`,
+      headers: authHeaders,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.id).toBe(orderId);
+    expect(body.totalMinor).toBe(30000);
+    expect(body.revision).toBe(add.json().revision);
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]).toMatchObject({ productName: 'Espreso', quantity: 2 });
+    expect(body.synced).toBe(false);
+    expect(body.order).toBeUndefined();
+  });
+
   it('rejects more than 20 modifiers with 400', async () => {
     const modifiers = Array.from({ length: 21 }, (_, i) => ({
       modifierId: `m-${i}`,

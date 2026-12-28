@@ -344,7 +344,11 @@ export function registerOrderRoutes(
       if (!order) {
         return reply.status(404).send({ error: 'Order not found' });
       }
-      return reply.send({ order, synced: localOrderService.isSynced(id) });
+      // Same OrderResponse shape as create/add-item/adopt: the till re-reads a bill after a lost
+      // answer and needs items, total and revision, not the raw local_orders row.
+      return reply.send(
+        toOrderResponse(localOrderService, order, localOrderService.getItems(id), logger)
+      );
     }
   );
 
