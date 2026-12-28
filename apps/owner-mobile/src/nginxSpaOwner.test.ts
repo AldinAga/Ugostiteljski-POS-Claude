@@ -16,7 +16,7 @@ const body = (s: string) =>
       (l) =>
         l &&
         !l.startsWith('#') &&
-        !/^(add_header (Content-Security-Policy|Referrer-Policy|Permissions-Policy)|add_type application\/manifest|~\^\/\(icon-192|proxy_hide_header|set \$csp_connect_src|include \/etc\/nginx\/csp\.d)/.test(
+        !/^(add_header (Content-Security-Policy|Referrer-Policy|Permissions-Policy)|types \{ \}$|default_type application\/manifest|~\^\/\(icon-192|proxy_hide_header|set \$csp_connect_src|include \/etc\/nginx\/csp\.d)/.test(
           l
         )
     );
@@ -66,7 +66,13 @@ describe('nginx-spa-owner.conf', () => {
     expect(img.split(' ')).not.toContain('https:');
   });
   it('manifest ima application/manifest+json i no-cache, ikone kratak cache, bez gubitka zaglavlja', () => {
-    expect(owner).toContain('add_type application/manifest+json webmanifest;');
+    expect(owner).not.toMatch(/add_type/); // Apache directive, nginx -t rejects it
+    expect(owner).toMatch(
+      /location = \/manifest\.webmanifest \{\s+types \{ \}\s+default_type application\/manifest\+json;\s+try_files \$uri =404;/
+    );
+    expect(owner.indexOf('location = /manifest.webmanifest')).toBeLessThan(
+      owner.indexOf('location / {')
+    );
     expect(owner).toMatch(/~\^\/manifest\\\.webmanifest\$\s+"no-cache";/);
     expect(owner).toMatch(/apple-touch-icon\)\\\.png\$\s+"public, max-age=\d+";/);
     // manifest-src falls back to default-src 'self', which covers /manifest.webmanifest.
