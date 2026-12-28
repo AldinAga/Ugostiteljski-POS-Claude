@@ -125,6 +125,17 @@ const ALLOWED_WHEN_BLOCKED = [
 ];
 
 /** Everything else a till or an operator reads. Refused when blocked, open when expired. */
+/**
+ * Locked under a cancelled or revoked licence, open under a suspended one: a suspended restaurant may
+ * still storno a wrong receipt, so it may find it (owner's decision 2026-12-28).
+ */
+const OPEN_ONLY_WHEN_SUSPENDED = [
+  '/fiscal/invoices',
+  '/fiscal/invoices?limit=50',
+  '/fiscal/invoices?x=orderId=o-1',
+  '/fiscal/queue',
+];
+
 const LOCKED_WHEN_BLOCKED = [
   // new orders, the menu and the floor plan
   '/api/backend/catalog/products',
@@ -146,15 +157,15 @@ const LOCKED_WHEN_BLOCKED = [
   '/api/backend/reports/sales',
   '/api/backend/orders/history',
   '/api/backend/orders/o-1',
-  '/fiscal/invoices',
-  '/fiscal/invoices?limit=50',
   // operator and sync surfaces
   '/api/config/some-key',
   '/api/outbox/status',
   '/api/inbox/status',
   '/api/pairing/devices',
   '/ws',
-  // unknown routes fail closed
+  // unknown routes fail closed, also next to the two fiscal reads a suspension opens
+  '/fiscal/reports',
+  '/fiscal/queue/extra',
   '/unknown',
   '/orders/o-1',
   '/orders/open/extra',
@@ -169,7 +180,6 @@ const LOCKED_WHEN_BLOCKED = [
   '/api/backend/auth/me/extra',
   '/api/config/k?next=/printers',
   '/api/backend/catalog/products?x=/orders/open',
-  '/fiscal/invoices?x=orderId=o-1',
   '/kasa/%2e%2e/api/config/some-key',
   '/api/backend/%6Frders',
 ];
@@ -228,6 +238,7 @@ describe('hard lock: reads while the licence is blocked', () => {
       '/orders/:id',
       '/fiscal/invoices/:id',
       '/fiscal/invoices',
+      '/fiscal/queue',
       '/fiscal/profiles',
       '/printers',
       '/print/jobs',
@@ -306,6 +317,20 @@ describe('hard lock: reads while the licence is blocked', () => {
       });
       expect(touched()).toBe(0);
     });
+
+    it.each(OPEN_ONLY_WHEN_SUSPENDED)(
+      'GET %s (find a receipt to storno): open only under a suspension',
+      async (url) => {
+        const res = await read(url);
+        if (_name === 'suspended') {
+          expect(res.statusCode).toBe(200);
+          expect(touched()).toBe(1);
+        } else {
+          expect(res.statusCode).toBe(423);
+          expect(touched()).toBe(0);
+        }
+      }
+    );
 
     it.each(ALLOWED_WHEN_BLOCKED)(
       'GET %s still passes (open bill, licence, health)',

@@ -422,6 +422,17 @@ function isKdsPath(path: string | null): boolean {
   return path !== null && /^\/(api\/backend|ws)\/kds(-local)?(\/|$)/.test(path);
 }
 
+/** Under a suspension only (owner's storno decision): the receipt list without an orderId, and the queue. */
+export function suspendedMayFindReceipt(
+  url: string,
+  state: Pick<HardLockState, 'isLocked' | 'reasonCode' | 'underlyingBlocked'>
+): boolean {
+  if (!state.isLocked || state.reasonCode !== 'ENTITLEMENT_SUSPENDED') return false;
+  if (state.underlyingBlocked === true) return false;
+  const path = cleanPathname(url);
+  return path === '/fiscal/invoices' || path === '/fiscal/queue';
+}
+
 /** True when a BLOCKED gateway may still answer this GET/HEAD url (path and, where listed, query). */
 export function isBlockedReadAllowed(url: string): boolean {
   const path = cleanPathname(url);
@@ -947,6 +958,9 @@ export class HardLockManager {
       if (isBlockedReadAllowed(request.url ?? '')) return;
       const readState = await this.getHardLockState();
       if (!isBlockedLock(readState)) return;
+      // A suspended licence may still reverse a receipt (stornoPassesLock), so it may also find it:
+      // the list of recent receipts and the fiscal queue. Cancelled and revoked keep them locked.
+      if (suspendedMayFindReceipt(request.url ?? '', readState)) return;
       // Every KDS read (the local board, the expo and station reads the proxy forwards, the
       // socket) answers as the kitchen gate does: kds-web tells a blocked board from an expired one
       // by the KDS_LICENCE_LOCKED body, and the generic body under ENTITLEMENT_EXPIRED (a

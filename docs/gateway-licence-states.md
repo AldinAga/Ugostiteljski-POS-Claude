@@ -32,6 +32,9 @@ je `ENTITLEMENT_HARD_LOCK_ACTIONS`, podrazumevano:
   (`safe_mode` i `hard_lock` isto) i suspendovanom licencom; vlasnikova odluka od 28.12.2026.
   Dozvola `pos.payments.refund` i PIN šefa ostaju isti, nova prodaja ostaje zaključana. Otkazana,
   opozvana, nevažeća licenca i sat vraćen unazad drže storno zaključan (`stornoPassesLock`).
+  Pod suspenzijom (samo tada) otvorena su i čitanja `GET /fiscal/invoices` (lista, bez `orderId`) i
+  `GET /fiscal/queue`, da se pogrešan račun nađe (`suspendedMayFindReceipt`). Ponovno slanje
+  (`resend`) ostaje zaključano: služi samo za prodaje, ne za storno.
 - "Blokirano" zaključavanje (suspendovano, otkazano, opozvano) pušta samo čitanja potrebna da se
   otvoren račun vidi, naplati i zatvori, plus licencu, stanje zaključavanja, uparivanje i zdravlje.
   Meni, plan sale, izveštaji i istorija ostaju zaključani. Lista je `BLOCKED_READ_ROUTES`.
