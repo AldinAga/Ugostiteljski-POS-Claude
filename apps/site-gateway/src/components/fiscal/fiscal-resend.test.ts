@@ -43,6 +43,8 @@ interface Harness {
   keys: TestKeyPair;
   requests: FiscalInvoiceRequest[];
   failures: FiscalProviderError[];
+  /** Runs inside the fake PFR, i.e. while the request is "on the wire". */
+  onSend?: () => void;
 }
 
 function addDevice(db: Database.Database, id: string, tenant: string, location: string) {
@@ -85,6 +87,7 @@ function makeHarness(): Harness {
   const provider: FiscalizationProvider = {
     issueInvoice: async (_profile, request) => {
       requests.push(request);
+      harness.onSend?.();
       const failure = failures.shift();
       if (failure) throw failure;
       n += 1;
@@ -114,7 +117,18 @@ function makeHarness(): Harness {
       observeIssuedAt: () => {},
     })
   );
-  return { db, app, service, emp, noPermission, otherTenant, keys, requests, failures };
+  const harness: Harness = {
+    db,
+    app,
+    service,
+    emp,
+    noPermission,
+    otherTenant,
+    keys,
+    requests,
+    failures,
+  };
+  return harness;
 }
 
 const saleBody = (orderId: string, paymentType: 'Cash' | 'Card' = 'Cash') => ({
@@ -389,6 +403,54 @@ describe('POST /fiscal/invoices/:id/resend', () => {
       expect(failedEvents()).toEqual([]);
     }
   );
+
+  it('a receipt parked for a PFR check is visible to the operator: the banner counts it and the list flags it', async () => {
+    seedOrder('order-v', 'captured');
+    const id = await givenWaitingSale(
+      'order-v',
+      'Cash',
+      new FiscalProviderError('timeout', true, 'NETWORK_ERROR')
+    );
+    h.db
+      .prepare(`UPDATE local_payments SET status = 'voided' WHERE local_order_id = 'order-v'`)
+      .run();
+    // Before the tick: waiting, nothing to check yet.
+    expect(h.service.queueStatus().needsPfrCheck).toBe(0);
+    await h.service.tick();
+    const scope = { tenantId: TENANT, locationId: LOCATION };
+    const status = h.service.queueStatus(scope);
+    expect(status).toMatchObject({ needsPfrCheck: 1, failedTerminal: 0, degraded: true });
+    expect(h.service.listRecent(scope, 10).find((d) => d.id === id)?.needsPfrCheck).toBe(true);
+    // Another location sees none of it.
+    expect(h.service.queueStatus({ tenantId: TENANT, locationId: 'other' }).needsPfrCheck).toBe(0);
+    // A document that simply gave up (definite refusal) is a failedTerminal, not a check.
+    h.db.prepare(`UPDATE fiscal_documents SET last_error = 'PAYMENT_VOIDED'`).run();
+    expect(h.service.queueStatus(scope).needsPfrCheck).toBe(0);
+  });
+
+  it('the attempt is on record before the request leaves, so a crash mid-send reads as "may have been issued"', async () => {
+    seedOrder('order-x', 'captured');
+    let seenDuringSend: unknown;
+    h.onSend = () => {
+      seenDuringSend = h.db
+        .prepare(
+          `SELECT http_status AS s, error_message AS e, completed_at AS c FROM fiscal_attempts
+            WHERE fiscal_document_id IN (SELECT id FROM fiscal_documents) ORDER BY rowid DESC LIMIT 1`
+        )
+        .get();
+    };
+    await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: { ...h.emp },
+      payload: saleBody('order-x'),
+    });
+    expect(seenDuringSend).toEqual({ s: null, e: null, c: null });
+    // And once answered the same row carries the status: one row per attempt.
+    expect(
+      h.db.prepare(`SELECT http_status AS s, completed_at AS c FROM fiscal_attempts`).all()
+    ).toEqual([{ s: 200, c: expect.any(String) }]);
+  });
 
   it('after a definite refusal the voided receipt IS reported to the cloud as never issued', async () => {
     seedOrder('order-d', 'captured');
