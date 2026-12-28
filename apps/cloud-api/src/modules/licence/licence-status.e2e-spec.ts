@@ -191,6 +191,34 @@ describe('GET /licence/status (guard chain)', () => {
     });
   });
 
+  it.each([
+    ['trial', true],
+    ['trialing', true],
+    [' Trial ', true],
+    ['active', false],
+    [null, false],
+  ])('subscription_status %j is trial=%s on a valid licence', async (subscriptionStatus, trial) => {
+    storedRow = row({ subscriptionStatus });
+    const res = await httpCall(app, '/licence/status', auth());
+    expect(res.body).toMatchObject({ state: 'VALID', trial });
+  });
+
+  it('a trial row the parent marks none is not a running trial', async () => {
+    storedRow = row({ status: 'none', subscriptionStatus: 'trial' });
+    const res = await httpCall(app, '/licence/status', auth());
+    expect(res.body).toMatchObject({ state: 'NONE', trial: false });
+  });
+
+  it('an expired trial is not reported as a running trial', async () => {
+    storedRow = row({
+      subscriptionStatus: 'trial',
+      currentPeriodEnd: new Date(Date.now() - 10 * 24 * HOUR),
+      graceUntil: new Date(Date.now() - 9 * 24 * HOUR),
+    });
+    const res = await httpCall(app, '/licence/status', auth());
+    expect(res.body).toMatchObject({ state: 'EXPIRED', trial: false });
+  });
+
   it.each(['suspended', 'revoked', 'cancelled'])(
     'keeps %s as state EXPIRED (four-state contract) and says why: reason, and no dates',
     async (status) => {
