@@ -103,6 +103,8 @@ interface OrderCreatedOfflinePayload {
   currency?: string;
   note?: string | null;
   businessDate?: string;
+  /** fiscal (default), training or non_fiscal: set while the till is in training mode. */
+  receiptKind?: string | null;
 }
 
 /** Shape of the payload sent for `order.item_added.offline` events (see Site Gateway's
@@ -685,6 +687,23 @@ export class SyncService {
         note: payload.note ?? undefined,
         businessDate: payload.businessDate,
       });
+      // A bill opened in training mode is marked from the start, so an unpaid one never counts either.
+      if (payload.receiptKind && payload.receiptKind !== 'fiscal') {
+        if (!(RECEIPT_KINDS as readonly string[]).includes(payload.receiptKind)) {
+          await this.refuseEvent(
+            tenantId,
+            deviceId,
+            dto,
+            'SYNC_ORDER_REFUSED',
+            'invalid_receipt_kind',
+            `receiptKind ${payload.receiptKind}`
+          );
+        }
+        await this.db
+          .update(schema.orders)
+          .set({ receiptKind: payload.receiptKind })
+          .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)));
+      }
     } catch (error) {
       this.logger.error(
         `Failed to apply order.created.offline for clientOrderId=${clientOrderId}: ${

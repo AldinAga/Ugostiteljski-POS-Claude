@@ -186,4 +186,27 @@ describe('Fiscal training closed and receipt kind (real Postgres)', () => {
     await expect(ingest(s, paymentEvent(s, 'bogus'))).rejects.toBeDefined();
     expect(await kindOf(s)).toBe('fiscal');
   });
+
+  it('a bill created in training mode is marked training from the start', async () => {
+    const s = await seed();
+    const orderId = crypto.randomUUID();
+    const result = await ingest(s, {
+      eventId: crypto.randomUUID(),
+      tenantId: s.tenantId,
+      gatewayId: 'gw-test',
+      aggregateType: 'order',
+      aggregateId: orderId,
+      eventType: 'order.created.offline',
+      occurredAt: new Date().toISOString(),
+      payload: {
+        clientOrderId: orderId,
+        locationId: s.locationId,
+        businessDate: '2026-12-28',
+        receiptKind: 'training',
+      },
+    } as any);
+    expect(result.status).toBe('accepted');
+    const [row] = await db.select().from(schema.orders).where(eq(schema.orders.id, orderId));
+    expect(row.receiptKind).toBe('training');
+  });
 });
