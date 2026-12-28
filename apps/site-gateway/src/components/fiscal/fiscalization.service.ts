@@ -827,9 +827,9 @@ export class FiscalizationService {
         .prepare(
           `SELECT * FROM fiscal_documents
             WHERE tenant_id = ? AND location_id = ? AND order_id = ? AND transaction_type = 'Refund'
-              AND invoice_type != 'Copy' AND status != 'failed_terminal'`
+              AND invoice_type != 'Copy' AND status != 'failed_terminal' AND receipt_kind = ?`
         )
-        .get(original.tenant_id, original.location_id, original.order_id) as
+        .get(original.tenant_id, original.location_id, original.order_id, original.receipt_kind) as
         FiscalDocumentRow | undefined;
       if (!winner) throw error;
       if (winner.referent_document_number !== original.invoice_number) {

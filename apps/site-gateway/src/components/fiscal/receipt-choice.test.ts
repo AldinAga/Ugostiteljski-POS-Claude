@@ -559,6 +559,18 @@ describe('receipt choice and training mode', () => {
       expect((await training(true)).statusCode).toBe(200);
     });
 
+    it('a real document that starts waiting AFTER training was switched on suspends training: new bills close as real', async () => {
+      expect((await training(true)).statusCode).toBe(200);
+      expect((await mode()).trainingMode).toBe(true);
+      // The bill was closed as real before training went on; its document is only issued now.
+      insertDoc('d-late', 'failed_retryable', 'fiscal');
+      expect((await mode()).trainingMode).toBe(false);
+      expect((await pay(newOrder(), 480)).json().receiptKind).toBe('fiscal');
+      // Suspended, not closed: once that document is settled without a PFR number, training is back.
+      db.prepare(`UPDATE fiscal_documents SET status = 'succeeded'`).run();
+      expect((await mode()).trainingMode).toBe(true);
+    });
+
     it('an obligor cannot use that gap to close non-fiscal: with a given-up real sale training stays off and non_fiscal is refused', async () => {
       setProfile('required');
       insertDoc('d-given-up', 'failed_terminal', 'fiscal');

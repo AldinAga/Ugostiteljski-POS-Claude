@@ -164,13 +164,26 @@ export class ReceiptModeService {
     return row?.m ?? DEFAULT_COMPLIANCE_MODE;
   }
 
+  /**
+   * Training is in effect only while no real receipt exists or may exist. A bill closed as real
+   * before training was switched on can still get its document afterwards; if that document waits
+   * or gave up, the location has started selling for real, so new bills must not be training ones.
+   * Suspended, not closed: closed_at stays reserved for a receipt the PFR actually issued, so a
+   * given-up one that is then resolved does not end training by accident.
+   */
+  private trainingInEffect(scope: ReceiptScope): boolean {
+    return (
+      this.readEnabled(scope) && !this.realReceiptIssued(scope) && !this.realReceiptWaiting(scope)
+    );
+  }
+
   isTraining(scope: ReceiptScope): boolean {
-    return this.readEnabled(scope) && !this.realReceiptIssued(scope);
+    return this.trainingInEffect(scope);
   }
 
   status(scope: ReceiptScope): ReceiptModeStatus {
     const trainingAvailable = !this.realReceiptIssued(scope);
-    const trainingMode = trainingAvailable && this.readEnabled(scope);
+    const trainingMode = this.trainingInEffect(scope);
     const complianceMode = this.complianceMode(scope);
     return {
       trainingMode,
