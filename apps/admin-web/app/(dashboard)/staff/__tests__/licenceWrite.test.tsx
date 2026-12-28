@@ -84,4 +84,22 @@ describe('staff: setting a PIN per licence state', () => {
     expect(screen.getByRole('status').textContent).toContain('PIN je postavljen');
     expect(setPin).toHaveBeenCalledOnce();
   });
+
+  it('open forms can still be closed after the licence lapses', async () => {
+    render(<StaffPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Novi radnik' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Postavi PIN' })[0]);
+    await screen.findByLabelText('Novi PIN za Ana Anić');
+    act(() => applyLicenceState({ state: 'EXPIRED', reason: 'expired' }));
+    expect(isOff(screen.getByRole('button', { name: 'Sačuvaj PIN' }))).toBe(true);
+    expect(isOff(screen.getByLabelText('Novi PIN za Ana Anić'))).toBe(true);
+    const cancel = screen.getByRole('button', { name: 'Otkaži' });
+    expect(isOff(cancel)).toBe(false);
+    fireEvent.click(cancel);
+    expect(screen.queryByLabelText('Novi PIN za Ana Anić')).toBeNull();
+    const close = screen.getByRole('button', { name: 'Zatvori' });
+    expect(isOff(close)).toBe(false);
+    fireEvent.click(close);
+    expect(screen.queryByRole('form', { name: 'Novi radnik' })).toBeNull();
+  });
 });

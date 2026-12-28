@@ -545,7 +545,7 @@ function TableFormModal({
       aria-modal="true"
       aria-labelledby="table-form-title"
     >
-      <WriteLock>
+      <>
         <form
           onSubmit={onSubmit}
           className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-800"
@@ -557,78 +557,81 @@ function TableFormModal({
             {table ? `Uredi ${tableLabel(table)}` : 'Novi sto'}
           </h2>
 
-          <div className="grid gap-3">
-            <div className="flex flex-col">
-              <label htmlFor="number" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-                Broj stola
-              </label>
-              <input
-                id="number"
-                name="number"
-                type="number"
-                min={1}
-                required
-                aria-invalid={numberInvalid || undefined}
-                aria-describedby={numberInvalid ? 'table-form-error' : undefined}
-                defaultValue={table?.number}
-                className={inputClass}
-              />
-            </div>
-            <div className="flex flex-col">
-              <label htmlFor="name" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-                Naziv (opciono)
-              </label>
-              <input
-                id="name"
-                name="name"
-                defaultValue={table?.name ?? ''}
-                className={inputClass}
-              />
-            </div>
-            <div className="flex flex-col">
-              <label htmlFor="capacity" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-                Kapacitet (broj mesta)
-              </label>
-              <input
-                id="capacity"
-                name="capacity"
-                type="number"
-                min={1}
-                defaultValue={table?.capacity ?? 4}
-                className={inputClass}
-              />
-            </div>
-            <div className="flex flex-col">
-              <span className="mb-1 text-xs text-gray-600 dark:text-gray-400">Oblik stola</span>
-              <div className="grid grid-cols-3 gap-2">
-                {(Object.keys(SHAPE_LABEL) as TableShape[]).map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    onClick={() => setShape(option)}
-                    aria-pressed={shape === option}
-                    className={`flex flex-col items-center gap-1.5 rounded-lg border-2 py-2.5 text-xs transition ${
-                      shape === option
-                        ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300'
-                        : 'border-transparent bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-slate-700 dark:text-gray-300 dark:hover:bg-slate-600'
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`border-2 border-current ${
-                        option === 'round'
-                          ? 'h-6 w-6 rounded-full'
-                          : option === 'square'
-                            ? 'h-6 w-6 rounded-md'
-                            : 'h-5 w-8 rounded-md'
+          <WriteLockNotice />
+          <WriteLock>
+            <div className="grid gap-3">
+              <div className="flex flex-col">
+                <label htmlFor="number" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                  Broj stola
+                </label>
+                <input
+                  id="number"
+                  name="number"
+                  type="number"
+                  min={1}
+                  required
+                  aria-invalid={numberInvalid || undefined}
+                  aria-describedby={numberInvalid ? 'table-form-error' : undefined}
+                  defaultValue={table?.number}
+                  className={inputClass}
+                />
+              </div>
+              <div className="flex flex-col">
+                <label htmlFor="name" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                  Naziv (opciono)
+                </label>
+                <input
+                  id="name"
+                  name="name"
+                  defaultValue={table?.name ?? ''}
+                  className={inputClass}
+                />
+              </div>
+              <div className="flex flex-col">
+                <label htmlFor="capacity" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                  Kapacitet (broj mesta)
+                </label>
+                <input
+                  id="capacity"
+                  name="capacity"
+                  type="number"
+                  min={1}
+                  defaultValue={table?.capacity ?? 4}
+                  className={inputClass}
+                />
+              </div>
+              <div className="flex flex-col">
+                <span className="mb-1 text-xs text-gray-600 dark:text-gray-400">Oblik stola</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(Object.keys(SHAPE_LABEL) as TableShape[]).map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      onClick={() => setShape(option)}
+                      aria-pressed={shape === option}
+                      className={`flex flex-col items-center gap-1.5 rounded-lg border-2 py-2.5 text-xs transition ${
+                        shape === option
+                          ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300'
+                          : 'border-transparent bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-slate-700 dark:text-gray-300 dark:hover:bg-slate-600'
                       }`}
-                    />
-                    {SHAPE_LABEL[option]}
-                  </button>
-                ))}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`border-2 border-current ${
+                          option === 'round'
+                            ? 'h-6 w-6 rounded-full'
+                            : option === 'square'
+                              ? 'h-6 w-6 rounded-md'
+                              : 'h-5 w-8 rounded-md'
+                        }`}
+                      />
+                      {SHAPE_LABEL[option]}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
+          </WriteLock>
 
           {error && (
             <p
@@ -642,14 +645,16 @@ function TableFormModal({
 
           <div className="mt-5 flex items-center justify-between gap-2">
             {table ? (
-              <button
-                type="button"
-                onClick={handleDeactivate}
-                disabled={saving}
-                className="min-h-11 rounded px-2 text-sm text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:opacity-50 dark:text-red-400"
-              >
-                Deaktiviraj
-              </button>
+              <WriteLock>
+                <button
+                  type="button"
+                  onClick={handleDeactivate}
+                  disabled={saving}
+                  className="min-h-11 rounded px-2 text-sm text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:opacity-50 dark:text-red-400"
+                >
+                  Deaktiviraj
+                </button>
+              </WriteLock>
             ) : (
               <span />
             )}
@@ -662,13 +667,15 @@ function TableFormModal({
               >
                 Otkaži
               </button>
-              <button type="submit" disabled={saving} className={primaryButtonClass}>
-                {saving ? 'Čuvanje…' : 'Sačuvaj'}
-              </button>
+              <WriteLock>
+                <button type="submit" disabled={saving} className={primaryButtonClass}>
+                  {saving ? 'Čuvanje…' : 'Sačuvaj'}
+                </button>
+              </WriteLock>
             </div>
           </div>
         </form>
-      </WriteLock>
+      </>
     </div>
   );
 }

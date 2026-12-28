@@ -56,4 +56,15 @@ describe('items: saving a product per licence state', () => {
     expect(screen.queryByRole('button', { name: 'Kreiraj artikal' })).toBeNull();
     expect(screen.queryByTestId('write-lock-notice')).toBeNull();
   });
+
+  it('the open form can still be closed after the licence lapses', () => {
+    render(<ItemsPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Novi artikal' }));
+    act(() => applyLicenceState({ state: 'EXPIRED', reason: 'expired' }));
+    expect(isOff(screen.getByLabelText('Naziv'))).toBe(true);
+    const close = screen.getByRole('button', { name: 'Zatvori' });
+    expect(isOff(close)).toBe(false);
+    fireEvent.click(close);
+    expect(screen.queryByLabelText('Naziv')).toBeNull();
+  });
 });

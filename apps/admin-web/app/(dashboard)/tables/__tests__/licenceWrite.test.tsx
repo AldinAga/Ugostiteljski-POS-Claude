@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import {
   WRITE_STATES,
   applyLicenceState,
@@ -63,5 +63,17 @@ describe('tables: editing the floor plan per licence state', () => {
     expect(isOff(add)).toBe(false);
     expect(mutate).toHaveBeenCalledOnce();
     expect(screen.queryByTestId('write-lock-notice')).toBeNull();
+  });
+
+  it('the open table dialog can still be cancelled after the licence lapses', () => {
+    render(<TablesLayoutPage />);
+    fireEvent.click(screen.getByRole('button', { name: '+ Novi sto' }));
+    act(() => applyLicenceState({ state: 'EXPIRED', reason: 'expired' }));
+    expect(isOff(screen.getByRole('button', { name: 'Sačuvaj' }))).toBe(true);
+    expect(isOff(screen.getByLabelText('Broj stola'))).toBe(true);
+    const cancel = screen.getByRole('button', { name: 'Otkaži' });
+    expect(isOff(cancel)).toBe(false);
+    fireEvent.click(cancel);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

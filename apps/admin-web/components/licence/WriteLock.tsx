@@ -9,10 +9,17 @@ import { useLicenceRefusalText } from '@/hooks/useLicenceLocked';
  * to work after a real expiry because reading stays open. `contents` keeps the layout unchanged.
  * Pair it with one WriteLockNotice per page so the reason is on screen before any click.
  */
-export function WriteLock({ children }: { children: ReactNode }) {
+export function WriteLock({
+  children,
+  active = true,
+}: {
+  children: ReactNode;
+  /** false keeps the group usable, e.g. a button that currently only closes a form. */
+  active?: boolean;
+}) {
   const reason = useLicenceRefusalText();
   return (
-    <fieldset disabled={reason !== null} className="contents">
+    <fieldset disabled={active && reason !== null} className="contents">
       {children}
     </fieldset>
   );

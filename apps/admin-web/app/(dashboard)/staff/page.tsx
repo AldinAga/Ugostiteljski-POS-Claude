@@ -200,7 +200,7 @@ function StaffView() {
       <PageHeader
         title="Zaposleni"
         actions={
-          <WriteLock>
+          <WriteLock active={!showForm}>
             <button
               type="button"
               onClick={() => (showForm ? setShowForm(false) : openCreate())}
@@ -238,33 +238,36 @@ function StaffView() {
       )}
 
       {pinFor && (
-        <WriteLock>
+        <>
           <form
             onSubmit={onSubmitPin}
             className="mb-6 flex flex-wrap items-end gap-3 admin-card p-6"
             aria-label={`Postavi PIN: ${fullName(pinFor)}`}
           >
-            <div className="flex flex-col">
-              <label htmlFor="newPin" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-                {`Novi PIN za ${fullName(pinFor)}`}
-              </label>
-              <input
-                id="newPin"
-                type="password"
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={6}
-                value={pinValue}
-                onChange={(e) => setPinValue(e.target.value)}
-                className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-              />
-              <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                4 do 6 cifara. Svaki zaposleni mora imati drugačiji PIN.
-              </span>
-            </div>
-            <button type="submit" disabled={setEmployeePin.isPending} className="btn-primary">
-              {setEmployeePin.isPending ? 'Čuvanje…' : 'Sačuvaj PIN'}
-            </button>
+            <WriteLock>
+              <div className="flex flex-col">
+                <label htmlFor="newPin" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                  {`Novi PIN za ${fullName(pinFor)}`}
+                </label>
+                <input
+                  id="newPin"
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={6}
+                  value={pinValue}
+                  onChange={(e) => setPinValue(e.target.value)}
+                  className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                />
+                <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  4 do 6 cifara. Svaki zaposleni mora imati drugačiji PIN.
+                </span>
+              </div>
+              <button type="submit" disabled={setEmployeePin.isPending} className="btn-primary">
+                {setEmployeePin.isPending ? 'Čuvanje…' : 'Sačuvaj PIN'}
+              </button>
+            </WriteLock>
+            {/* Leaving the form must work even when the licence lapses while it is open. */}
             <button
               type="button"
               className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
@@ -273,7 +276,7 @@ function StaffView() {
               Otkaži
             </button>
           </form>
-        </WriteLock>
+        </>
       )}
 
       {showForm && (

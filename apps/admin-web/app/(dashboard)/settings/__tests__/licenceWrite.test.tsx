@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import {
   WRITE_STATES,
   applyLicenceState,
@@ -31,6 +31,7 @@ vi.mock('@/hooks/useModules', () => ({
   useInvalidateModules: () => vi.fn(),
 }));
 const idle = { mutateAsync: vi.fn(), isPending: false };
+const updateEndpoint = vi.fn();
 vi.mock('@/hooks', () => ({
   useSetTenantModuleEnabled: () => idle,
   useTenant: () => ({
@@ -49,7 +50,7 @@ vi.mock('@/hooks', () => ({
     isLoading: false,
   }),
   useCreateWebhookEndpoint: () => idle,
-  useUpdateWebhookEndpoint: () => idle,
+  useUpdateWebhookEndpoint: () => ({ mutateAsync: updateEndpoint, isPending: false }),
   useDeleteWebhookEndpoint: () => idle,
 }));
 vi.mock('@/stores/auth-store', () => ({
@@ -103,5 +104,24 @@ describe('settings: every changing control per licence state', () => {
       expect(screen.queryByTestId('write-lock-notice')).toBeNull();
     }
     expect(isOff(history)).toBe(false);
+  });
+
+  it('a revealed webhook secret can still be hidden after the licence lapses', async () => {
+    updateEndpoint.mockResolvedValue({ id: 'e1', secret: 'tajna-vrednost' });
+    render(<SettingsPage />);
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Regeneriši secret za https://erp.example.rs/hook' })
+      );
+    });
+    expect(screen.getByText('tajna-vrednost')).toBeTruthy();
+    act(() => applyLicenceState({ state: 'EXPIRED', reason: 'expired' }));
+    expect(
+      isOff(screen.getByRole('button', { name: 'Ukloni endpoint https://erp.example.rs/hook' }))
+    ).toBe(true);
+    const hide = screen.getByRole('button', { name: 'Sakrij' });
+    expect(isOff(hide)).toBe(false);
+    fireEvent.click(hide);
+    expect(screen.queryByText('tajna-vrednost')).toBeNull();
   });
 });

@@ -52,4 +52,15 @@ describe('units of measure: saving per licence state', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(create).toHaveBeenCalledOnce();
   });
+
+  it('the open form can still be closed after the licence lapses', () => {
+    render(<UnitsOfMeasurePage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Nova jedinica mere' }));
+    act(() => applyLicenceState({ state: 'EXPIRED', reason: 'expired' }));
+    expect(isOff(screen.getByLabelText('Kod'))).toBe(true);
+    const close = screen.getByRole('button', { name: 'Zatvori' });
+    expect(isOff(close)).toBe(false);
+    fireEvent.click(close);
+    expect(screen.queryByLabelText('Kod')).toBeNull();
+  });
 });

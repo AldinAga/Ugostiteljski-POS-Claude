@@ -147,7 +147,7 @@ export default function LocationsPage() {
         title="Lokacije"
         actions={
           canManage && (
-            <WriteLock>
+            <WriteLock active={!showForm}>
               <button
                 type="button"
                 onClick={() => {

@@ -96,7 +96,7 @@ export default function ItemsPage() {
         description="Katalog artikala i njihove osnovne podatke."
         actions={
           canCreate && (
-            <WriteLock>
+            <WriteLock active={!showForm}>
               <button
                 type="button"
                 onClick={() => {
