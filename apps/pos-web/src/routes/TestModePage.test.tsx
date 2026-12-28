@@ -143,6 +143,37 @@ describe('test mode screen', () => {
     expect(host.textContent).toContain('samo vlasnik');
   });
 
+  it('a switch that went through but whose answer and re-read are lost is not shown as "off"', async () => {
+    gateway.put.mockRejectedValue(new Error('Network Error'));
+    await mount();
+    await click('Uključi test režim');
+    gateway.get.mockImplementation(async () => {
+      throw new Error('Network Error');
+    });
+    await click('Da, uključi test režim');
+    expect(host.textContent).toContain('nije poznato');
+    expect(host.textContent).not.toContain('Test režim je isključen');
+    expect(host.textContent).not.toContain('Svaki račun je pravi');
+    expect(button('Uključi test režim')).toBeUndefined();
+  });
+
+  it('a 200 without a boolean trainingMode is no answer, not "off"', async () => {
+    gateway.put.mockResolvedValue({ ok: true });
+    await mount();
+    await click('Uključi test režim');
+    gateway.get.mockImplementation(async () => ({ something: 'else' }));
+    await click('Da, uključi test režim');
+    expect(host.textContent).toContain('nije jasan');
+    expect(host.textContent).toContain('nije poznato');
+    expect(host.textContent).not.toContain('Test režim je isključen');
+  });
+
+  it('a first read with a body that has no trainingMode shows an unknown state', async () => {
+    await mount({ complianceMode: 'optional' });
+    expect(host.textContent).toContain('nije poznato');
+    expect(button('Uključi test režim')).toBeUndefined();
+  });
+
   it('an unreadable state is not shown as "off"', async () => {
     await mount(new Error('Network Error'));
     expect(host.textContent).toContain('ne može pročitati');

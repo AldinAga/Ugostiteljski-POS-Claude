@@ -572,7 +572,9 @@ export async function getReceiptMode(): Promise<ReceiptMode> {
 /** The same read, but null when it failed: the test-mode screen must not call an unknown state "off". */
 export async function readReceiptMode(): Promise<ReceiptMode | null> {
   try {
-    return parseReceiptMode(await gatewayClient.get<Partial<ReceiptMode>>('/fiscal/receipt-mode'));
+    const r = await gatewayClient.get<Partial<ReceiptMode>>('/fiscal/receipt-mode');
+    // No boolean trainingMode is no answer: a body that says nothing must not read as "off".
+    return typeof r?.trainingMode === 'boolean' ? parseReceiptMode(r) : null;
   } catch {
     return null;
   }
@@ -585,7 +587,16 @@ export async function readReceiptMode(): Promise<ReceiptMode | null> {
  */
 export async function setTrainingMode(enabled: boolean): Promise<ReceiptMode> {
   const r = await gatewayClient.put<Partial<ReceiptMode>>('/fiscal/training-mode', { enabled });
+  // The request was accepted but the answer says nothing usable: the mode may have changed.
+  if (typeof r?.trainingMode !== 'boolean') throw new TrainingModeUnknownError();
   return parseReceiptMode(r);
+}
+
+export class TrainingModeUnknownError extends Error {
+  constructor() {
+    super('Training mode answer unreadable');
+    this.name = 'TrainingModeUnknownError';
+  }
 }
 
 const TRAINING_ERRORS: Record<string, string> = {
@@ -596,6 +607,9 @@ const TRAINING_ERRORS: Record<string, string> = {
 };
 
 export function trainingModeErrorMessage(error: unknown): string {
+  if (error instanceof TrainingModeUnknownError) {
+    return 'Odgovor gatewaya nije jasan, pa se ne zna da li je test režim promenjen.';
+  }
   const response = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)
     ?.response;
   const code = response?.data?.code;

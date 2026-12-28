@@ -46,7 +46,9 @@ export function TestModePage() {
     } catch (e) {
       setError(trainingModeErrorMessage(e));
       setConfirming(false);
-      // The refusal may mean the state moved (a real receipt was just issued): read it again.
+      // After a failed switch the state is not known (it may have gone through, or a real receipt
+      // may have closed the door): show nothing as fact until a fresh read says so.
+      setMode(null);
       void load();
     } finally {
       inFlight.current = false;
@@ -92,7 +94,7 @@ export function TestModePage() {
       <div className="pos-scroll">
         {loadFailed && (
           <div className="banner banner--warning" role="alert">
-            Stanje test režima se trenutno ne može pročitati. Proverite vezu sa gatewayom.{' '}
+            Stanje test režima nije poznato: ne može se pročitati. Proverite vezu sa gatewayom.{' '}
             <TouchButton variant="secondary" size="sm" onClick={() => void load()}>
               Pokušaj ponovo
             </TouchButton>
