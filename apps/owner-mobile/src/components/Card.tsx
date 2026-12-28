@@ -19,7 +19,7 @@ export function Card({ children, style, elevated = false }: CardProps) {
           backgroundColor: theme.colors.surface,
           borderColor: theme.colors.border,
         },
-        elevated && styles.elevated,
+        elevated && [styles.elevated, { shadowColor: theme.colors.shadow }],
         style,
       ]}
     >
@@ -35,7 +35,6 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   elevated: {
-    shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 8,
