@@ -210,7 +210,8 @@ describe('fiscal profile screen', () => {
     await type('Status lokala', 'optional');
     await save();
     expect(gateway.post).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('više nije obveznik');
+    expect(host.textContent).toContain('nije obveznik fiskalizacije');
+    expect(host.textContent).not.toContain('neće morati slati');
     await act(async () => {
       button('Da, sačuvaj')!.click();
     });
@@ -252,5 +253,52 @@ describe('fiscal profile screen', () => {
     await save();
     expect(host.textContent).toContain('ne zna da li je profil sačuvan');
     expect(host.textContent).not.toContain('Fiskalni profil je sačuvan');
+  });
+
+  it('a mock profile on an obliged venue asks first, and says what MOCK- means', async () => {
+    await mount();
+    await type('Provajder', 'mock');
+    await save();
+    expect(gateway.post).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('MOCK-');
+    expect(host.textContent).toContain('ne izdaje prave fiskalne račune');
+    expect(host.textContent).not.toContain('nije obveznik fiskalizacije');
+    await act(async () => {
+      button('Da, sačuvaj')!.click();
+    });
+    expect(gateway.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('a mock profile keeps the stored device fields instead of wiping them', async () => {
+    await mount();
+    await type('Provajder', 'mock');
+    await save();
+    await act(async () => {
+      button('Da, sačuvaj')!.click();
+    });
+    expect(gateway.post.mock.calls[0]![1]).toMatchObject({
+      provider: 'mock',
+      baseUrl: 'http://192.168.1.50:8888',
+      apiKeyRef: 'FISCAL_PFR_API_KEY',
+      tin: '123456789',
+      businessName: 'Kafana Test doo',
+    });
+  });
+
+  it('a mock profile does not send a stored field that is no longer valid', async () => {
+    await mount({
+      profiles: [{ ...PROFILE, base_url: 'ftp://nope', api_key_ref: 'lower' }],
+      effectiveComplianceMode: 'required',
+      stornoApprovalThresholdMinor: 0,
+    });
+    await type('Provajder', 'mock');
+    await save();
+    await act(async () => {
+      button('Da, sačuvaj')!.click();
+    });
+    const body = gateway.post.mock.calls[0]![1] as Record<string, unknown>;
+    expect(body).not.toHaveProperty('baseUrl');
+    expect(body).not.toHaveProperty('apiKeyRef');
+    expect(body).toMatchObject({ tin: '123456789' });
   });
 });

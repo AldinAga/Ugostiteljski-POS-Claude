@@ -104,7 +104,7 @@ export function FiscalProfilePage() {
       setMessage({ kind: 'error', text: 'Ispravite označena polja pa sačuvajte ponovo.' });
       return;
     }
-    if (form.mode !== 'required' && !confirming) {
+    if ((form.mode !== 'required' || form.provider === 'mock') && !confirming) {
       setConfirming(true);
       return;
     }
@@ -307,13 +307,24 @@ export function FiscalProfilePage() {
             {confirming && (
               <div
                 role="alertdialog"
-                aria-label="Potvrda izmene statusa lokala"
+                aria-label="Potvrda izmene fiskalnog profila"
                 className="banner banner--warning"
               >
-                <p>
-                  Lokal više nije obveznik fiskalizacije: računi se neće morati slati na PFR. Ovo
-                  radite samo ako lokal zaista nije obveznik.
-                </p>
+                {form.provider === 'mock' && (
+                  <p>
+                    Probni (mock) provajder ne izdaje prave fiskalne račune. Na računaru gateway-a
+                    koji nije u produkcionom režimu (FISCAL_PRODUCTION) prodaje se zatvaraju sa
+                    probnom oznakom MOCK- kao da su uspele. Uključite ga samo za probu, nikad u
+                    pravom lokalu.
+                  </p>
+                )}
+                {form.mode !== 'required' && (
+                  <p>
+                    Lokal je označen kao da nije obveznik fiskalizacije: račun se može zatvoriti bez
+                    fiskalnog računa, a neuspeo fiskalni račun ne blokira naplatu. Ovo radite samo
+                    ako lokal zaista nije obveznik.
+                  </p>
+                )}
                 <TouchButton variant="primary" disabled={busy} onClick={() => void save()}>
                   {busy ? 'Čuvanje…' : 'Da, sačuvaj'}
                 </TouchButton>{' '}

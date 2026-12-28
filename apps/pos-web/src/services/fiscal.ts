@@ -650,6 +650,12 @@ export async function saveFiscalProfile(
 ): Promise<FiscalProfile> {
   const threshold = parseStornoThreshold(form.stornoThreshold);
   const http = form.provider === 'http';
+  const keep = {
+    baseUrl: isPlainHttpUrl(form.baseUrl.trim()),
+    apiKeyRef: ENV_VAR_NAME.test(form.apiKeyRef.trim()),
+    tin: form.tin.trim() !== '' && form.tin.trim().length <= 32,
+    businessName: form.businessName.trim() !== '' && form.businessName.length <= 200,
+  };
   const r = await gatewayClient.post<{ profile?: FiscalProfile }>('/fiscal/profiles', {
     id,
     tenantId: getActiveTenantId(),
@@ -658,14 +664,12 @@ export async function saveFiscalProfile(
     pfrType: form.pfrType,
     fiscalComplianceMode: form.mode,
     active: true,
-    ...(http
-      ? {
-          baseUrl: form.baseUrl.trim(),
-          apiKeyRef: form.apiKeyRef.trim(),
-          tin: form.tin.trim(),
-          businessName: form.businessName.trim(),
-        }
-      : {}),
+    // The gateway writes what it is sent and nulls what is left out, so a mock profile keeps the
+    // stored device fields (when they are still valid) instead of wiping them.
+    ...(http || keep.baseUrl ? { baseUrl: form.baseUrl.trim() } : {}),
+    ...(http || keep.apiKeyRef ? { apiKeyRef: form.apiKeyRef.trim() } : {}),
+    ...(http || keep.tin ? { tin: form.tin.trim() } : {}),
+    ...(http || keep.businessName ? { businessName: form.businessName.trim() } : {}),
     ...(typeof threshold === 'number' ? { stornoApprovalThresholdMinor: threshold } : {}),
   });
   if (!r?.profile || typeof r.profile.id !== 'string') throw new FiscalProfileSaveUnknownError();
