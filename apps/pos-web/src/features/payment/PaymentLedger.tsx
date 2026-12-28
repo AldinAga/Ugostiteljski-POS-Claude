@@ -26,6 +26,8 @@ interface PaymentLedgerProps {
    * employee, so this is where the permission is applied: without it there is no void control.
    */
   canVoid: boolean;
+  /** The gateway's hard lock refuses a payment void (423): the control is shown but not usable. */
+  voidLockedOut?: boolean;
   onVoid(paymentId: string): Promise<unknown>;
 }
 
@@ -36,7 +38,14 @@ interface PaymentLedgerProps {
  * whole till, looks different on every WebView and cannot be styled or tested. The first tap
  * arms the row, the second tap within five seconds voids; anything else disarms it.
  */
-export function PaymentLedger({ summary, currency, busy, canVoid, onVoid }: PaymentLedgerProps) {
+export function PaymentLedger({
+  summary,
+  currency,
+  busy,
+  canVoid,
+  voidLockedOut = false,
+  onVoid,
+}: PaymentLedgerProps) {
   const [armedId, setArmedId] = useState<string | null>(null);
   const [voidingId, setVoidingId] = useState<string | null>(null);
   const disarmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -71,7 +80,7 @@ export function PaymentLedger({ summary, currency, busy, canVoid, onVoid }: Paym
     }
   }
 
-  const voidLocked = busy || summary.closed || voidingId !== null;
+  const voidLocked = busy || summary.closed || voidingId !== null || voidLockedOut;
   const paidShare = summary.totalMinor > 0 ? summary.paidMinor / summary.totalMinor : 0;
 
   return (

@@ -512,6 +512,7 @@ export function PaymentPage() {
               currency={currency}
               busy={isSubmitting || showResult}
               canVoid={canVoid}
+              voidLockedOut={licenceLock !== null}
               onVoid={handleVoid}
             />
           ) : (

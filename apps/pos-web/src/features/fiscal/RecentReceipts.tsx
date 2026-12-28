@@ -7,6 +7,7 @@ import {
   type FiscalDocumentListItem,
 } from '@/services/fiscal';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
 import { AdvanceDialog, type AdvanceDraft } from './AdvanceDialog';
@@ -84,9 +85,12 @@ export function RecentReceipts({
     readAdvanceDraft(locationId)
   );
 
-  const canRefund = hasPermission(permissions, FISCAL_PERMISSIONS.refund);
-  const canCopy = hasPermission(permissions, FISCAL_PERMISSIONS.copy);
-  const canAdvance = hasPermission(permissions, FISCAL_PERMISSIONS.advance);
+  // Copy, storno, resend and a new advance are all refused with 423 by a locked gateway (only the
+  // first receipt of a bill paid before the lock gets through), so none is offered while locked.
+  const gatewayLocked = useLicenceLockStore((s) => s.gateway) !== null;
+  const canRefund = hasPermission(permissions, FISCAL_PERMISSIONS.refund) && !gatewayLocked;
+  const canCopy = hasPermission(permissions, FISCAL_PERMISSIONS.copy) && !gatewayLocked;
+  const canAdvance = hasPermission(permissions, FISCAL_PERMISSIONS.advance) && !gatewayLocked;
 
   const load = useCallback(async (): Promise<FiscalDocumentListItem[] | null> => {
     try {

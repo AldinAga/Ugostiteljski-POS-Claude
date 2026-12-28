@@ -442,7 +442,9 @@ export function OrdersPage() {
                     <TouchButton
                       variant="danger"
                       size="sm"
-                      disabled={!user || isAddingItem}
+                      // The gateway refuses a line change under a licence lock (423), so none is offered.
+                      disabled={!user || isAddingItem || licenceLock !== null}
+                      title={licenceLock ? licenceLockHeadline(licenceLock) : undefined}
                       onClick={() => user && removeItem(item.id, user.id)}
                     >
                       Ukloni
@@ -463,7 +465,9 @@ export function OrdersPage() {
               variant="secondary"
               size="xl"
               fullWidth
-              disabled={!hasSendableItems || isSending}
+              // Sending is a gateway write too: refused under a licence lock, so not offered.
+              disabled={!hasSendableItems || isSending || licenceLock !== null}
+              title={licenceLock ? licenceLockHeadline(licenceLock) : undefined}
               onClick={handleSend}
             >
               {isSending

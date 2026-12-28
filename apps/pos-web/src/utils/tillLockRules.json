@@ -1,0 +1,145 @@
+{
+  "_about": "Every call the till makes to the Site Gateway that a licence lock can touch, and what the gateway's hard lock answers per state. This file is the one source for two tests: apps/pos-web/src/routes/tillActions.licence.test.tsx (no control offers a call marked 423) and apps/site-gateway/src/components/hard-lock-till-actions.test.ts (the real lock gives exactly these answers). Change a lock rule and the gateway test fails; add a till call and the pos-web test fails until it is listed here.",
+  "states": ["expired", "suspended", "cancelled", "revoked", "missing"],
+  "sources": [
+    "components/AddDeviceDialog.tsx",
+    "components/LicenceLockBanner.tsx",
+    "features/payment/usePaymentSummary.ts",
+    "services/fiscal.ts",
+    "services/print.ts",
+    "stores/cart.ts",
+    "utils/adopt.ts"
+  ],
+  "actions": [
+    {
+      "id": "create-order",
+      "label": "first product tap on a free table",
+      "method": "POST",
+      "path": "/orders",
+      "answers": { "all": 423 }
+    },
+    {
+      "id": "add-item",
+      "label": "product tile",
+      "method": "POST",
+      "path": "/orders/o-open/items",
+      "answers": { "all": 423 }
+    },
+    {
+      "id": "remove-item",
+      "label": "Ukloni",
+      "method": "POST",
+      "path": "/orders/o-open/items/i1/void",
+      "answers": { "all": 423 }
+    },
+    {
+      "id": "send-to-kitchen",
+      "label": "Pošalji u kuhinju",
+      "method": "POST",
+      "path": "/orders/o-open/send-to-kitchen",
+      "answers": { "all": 423 }
+    },
+    {
+      "id": "take-payment",
+      "label": "Naplati (cash or card)",
+      "method": "POST",
+      "path": "/orders/o-open/payments",
+      "answers": { "all": 200 }
+    },
+    {
+      "id": "void-payment",
+      "label": "Storniraj (payment)",
+      "method": "POST",
+      "path": "/orders/o-open/payments/p1/void",
+      "answers": { "all": 423 }
+    },
+    {
+      "id": "print-receipt",
+      "label": "receipt of a paid bill",
+      "method": "POST",
+      "path": "/print/jobs",
+      "body": {
+        "documentType": "receipt",
+        "documentId": "o-paid",
+        "printerId": "p-ok",
+        "payload": "AA=="
+      },
+      "answers": { "all": 200 }
+    },
+    {
+      "id": "print-prebill",
+      "label": "Predračun",
+      "method": "POST",
+      "path": "/print/jobs",
+      "body": {
+        "documentType": "prebill",
+        "documentId": "o-open",
+        "printerId": "p-ok",
+        "payload": "AA=="
+      },
+      "answers": { "all": 200 }
+    },
+    {
+      "id": "fiscal-issue",
+      "label": "fiscal receipt of a paid bill (the fiscal service still checks the bill)",
+      "method": "POST",
+      "path": "/fiscal/invoices",
+      "answers": { "all": 200 }
+    },
+    {
+      "id": "fiscal-copy",
+      "label": "Kopija",
+      "method": "POST",
+      "path": "/fiscal/invoices/d1/copy",
+      "answers": { "all": 423 }
+    },
+    {
+      "id": "fiscal-refund",
+      "label": "Storno (fiscal)",
+      "method": "POST",
+      "path": "/fiscal/invoices/d1/refund",
+      "answers": { "all": 423 }
+    },
+    {
+      "id": "fiscal-resend",
+      "label": "Pošalji ponovo",
+      "method": "POST",
+      "path": "/fiscal/invoices/d1/resend",
+      "answers": { "all": 423 }
+    },
+    {
+      "id": "adopt-qr-bill",
+      "label": "taking over a QR bill",
+      "method": "POST",
+      "path": "/orders/o-open/adopt",
+      "answers": { "all": 200 }
+    },
+    {
+      "id": "read-bill",
+      "label": "re-reading an open bill",
+      "method": "GET",
+      "path": "/orders/o-open/local",
+      "answers": { "all": 200 }
+    },
+    {
+      "id": "read-payments",
+      "label": "payments of an open bill",
+      "method": "GET",
+      "path": "/orders/o-open/payments",
+      "answers": { "all": 200 }
+    },
+    {
+      "id": "read-recent-receipts",
+      "label": "Nedavni računi (the list)",
+      "method": "GET",
+      "path": "/fiscal/invoices",
+      "answers": {
+        "expired": 200,
+        "missing": 200,
+        "suspended": 423,
+        "cancelled": 423,
+        "revoked": 423
+      }
+    }
+  ]
+}

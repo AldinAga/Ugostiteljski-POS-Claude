@@ -1549,6 +1549,8 @@ describe('PaymentPage — several payments on one bill', () => {
         reference: null,
         cashSessionId: null,
       });
+      // The till learns of the lock from this very refusal, so it starts unaware.
+      useLicenceLockStore.getState().clear();
       await renderPage();
       gateway.post.mockImplementationOnce(async () => {
         throw locked();
@@ -1561,6 +1563,23 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(alert).toContain('Storniranje uplate trenutno nije dostupno.');
       expect(alert).not.toContain('Locked');
       expect(host.textContent).toContain(`Plaćeno${formatMinor(3000, 'RSD')}`);
+    });
+
+    // The gateway answers 423 to every payment void under a lock (tillLockRules.json), so a till
+    // that already knows of the lock must not offer one.
+    it('offers no payment void once the lock is known', async () => {
+      ledger.payments.push({
+        id: 'p-known',
+        orderId: ORDER_ID,
+        methodType: 'card',
+        status: 'captured',
+        amountMinor: 3000,
+        reference: null,
+        cashSessionId: null,
+      });
+      await renderPage();
+
+      expect((button('Storniraj') as HTMLButtonElement).disabled).toBe(true);
     });
   });
 });
