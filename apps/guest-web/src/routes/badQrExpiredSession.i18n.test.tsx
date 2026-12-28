@@ -239,6 +239,15 @@ describe.each(LANGS)(
         ([u, b]) => String(u).endsWith('/items') && (b as { productId: string }).productId === 'p1'
       );
       expect(pizzaAdds).toHaveLength(1); // the pizza is on one order only
+      // Only the surplus (the drink) becomes a NEW order, after the old one was finished.
+      const orders = api.post.mock.calls.filter(([u]) => u === '/orders');
+      expect(orders).toHaveLength(2);
+      const drinkAdds = api.post.mock.calls.filter(
+        ([u, b]) => String(u).endsWith('/items') && (b as { productId: string }).productId === 'p2'
+      );
+      expect(drinkAdds).toHaveLength(1);
+      expect(new Set(keys).size).toBe(2); // the old key, and one key for the new order
+      expect(keys[3]).not.toBe(keys[0]);
     });
   }
 );
