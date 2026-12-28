@@ -6,6 +6,7 @@ import { useTheme } from '../stores/ThemeContext';
 import { useResource } from '../hooks/useResource';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import { useBackToTop } from '../components/BackToTop';
+import { InlineErrorBanner } from '../components/ScreenState';
 import {
   cashApi,
   CashMovement,
@@ -121,13 +122,7 @@ export function CashSessionDetailScreen({ route }: Props) {
             Nije u vašem paketu. Presek smene nije dostupan.
           </Text>
         ) : summary.error && !summary.data ? (
-          <Text
-            accessibilityRole="alert"
-            accessibilityLiveRegion="polite"
-            style={{ color: theme.colors.error }}
-          >
-            {summary.error}
-          </Text>
+          <InlineErrorBanner message={summary.error} onRetry={() => void summary.reload()} />
         ) : summary.loading && !summary.data ? (
           <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.textSecondary }}>
             Učitavanje preseka...
@@ -173,13 +168,7 @@ export function CashSessionDetailScreen({ route }: Props) {
           />
         ) : null}
         {movements.error ? (
-          <Text
-            accessibilityRole="alert"
-            accessibilityLiveRegion="polite"
-            style={{ color: theme.colors.error }}
-          >
-            {movements.error}
-          </Text>
+          <InlineErrorBanner message={movements.error} onRetry={() => void movements.reload()} />
         ) : null}
         {movements.data && movements.data.length === 0 ? (
           <Text style={{ color: theme.colors.textSecondary }}>Nema kretanja.</Text>

@@ -59,6 +59,9 @@ export const THEME_CONFIG = {
       border: '#E3DFD6',
       // Form-field outline: WCAG 1.4.11 asks 3:1, which the decorative border cannot give.
       inputBorder: '#8A8578',
+      // Elevation shadow and modal scrim: decorative, never carry text.
+      shadow: '#000000',
+      scrim: 'rgba(0,0,0,0.4)',
     },
     spacing: {
       xs: 4,
@@ -93,6 +96,8 @@ export const THEME_CONFIG = {
       warning: '#FFB547',
       border: '#262B33',
       inputBorder: '#6E7681',
+      shadow: '#000000',
+      scrim: 'rgba(0,0,0,0.6)',
     },
     spacing: {
       xs: 4,
