@@ -1,4 +1,6 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql as sqlTag } from 'drizzle-orm';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import * as schema from '../../src/database/schema';
 import { InventoryService } from '../../src/modules/inventory/inventory.service';
@@ -221,5 +223,136 @@ describe('Fiscal training closed and receipt kind (real Postgres)', () => {
     closing.payload.amountMinor = 58000;
     await ingest(s, closing);
     expect(await kindOf(s)).toBe('training');
+  });
+
+  const auditRefusals = async (s: Seed) =>
+    (
+      await db
+        .select()
+        .from(schema.auditLogs)
+        .where(
+          and(
+            eq(schema.auditLogs.tenantId, s.tenantId),
+            eq(schema.auditLogs.action, 'sync.receipt_kind_refused')
+          )
+        )
+    ).length;
+  const fiscalDoc = (s: Seed, extra: Record<string, unknown> = {}) =>
+    db.insert(schema.fiscalDocuments).values({
+      tenantId: s.tenantId,
+      locationId: s.locationId,
+      gatewayDocumentId: crypto.randomUUID(),
+      orderId: s.orderId,
+      invoiceType: 'Normal',
+      transactionType: 'Sale',
+      status: 'succeeded',
+      totalAmountMinor: 98000,
+      invoiceNumber: 'AB-1',
+      issuedAt: new Date('2026-12-20T10:00:00Z'),
+      ...extra,
+    } as any);
+
+  it('a bill opened in training but closed fiscally counts again', async () => {
+    const s = await seed();
+    await db
+      .update(schema.orders)
+      .set({ receiptKind: 'training' })
+      .where(eq(schema.orders.id, s.orderId));
+    await addItem(s);
+    await ingest(s, paymentEvent(s, 'fiscal'));
+    expect(await kindOf(s)).toBe('fiscal');
+  });
+
+  it('training is refused for a bill the cloud already fiscalized: payment kept, bill stays fiscal, audited', async () => {
+    const s = await seed();
+    await addItem(s);
+    await fiscalDoc(s);
+    expect((await ingest(s, paymentEvent(s, 'training'))).status).toBe('accepted');
+    expect(await kindOf(s)).toBe('fiscal');
+    expect(await auditRefusals(s)).toBe(1);
+    const paid = await db
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.orderId, s.orderId));
+    expect(paid).toHaveLength(1);
+  });
+
+  it('non_fiscal is refused for a bill the cloud already fiscalized too', async () => {
+    const s = await seed();
+    await addItem(s);
+    await fiscalDoc(s);
+    await ingest(s, paymentEvent(s, 'non_fiscal'));
+    expect(await kindOf(s)).toBe('fiscal');
+  });
+
+  it('a mock or Training-type document does not block training', async () => {
+    const s = await seed();
+    await addItem(s);
+    await fiscalDoc(s, { invoiceType: 'Training' });
+    await ingest(s, paymentEvent(s, 'training'));
+    expect(await kindOf(s)).toBe('training');
+  });
+
+  it('training stamped after the location closed training is refused; one stamped before is kept', async () => {
+    const s = await seed();
+    await ingest(s, closedEvent(s, '2026-12-20T10:00:00.000Z', 'doc-1'));
+
+    await addItem(s);
+    const after = paymentEvent(s, 'training');
+    after.occurredAt = '2026-12-21T10:00:00.000Z';
+    await ingest(s, after);
+    expect(await kindOf(s)).toBe('fiscal');
+    expect(await auditRefusals(s)).toBe(1);
+
+    // A bill rung up before the first real receipt that reaches the cloud late is legitimate.
+    const [older] = await db
+      .insert(schema.orders)
+      .values({
+        tenantId: s.tenantId,
+        locationId: s.locationId,
+        orderNumber: 2,
+        businessDate: '2026-12-19',
+        status: 'open',
+      })
+      .returning();
+    const early = { ...s, orderId: older.id as string };
+    await addItem(early);
+    const before = paymentEvent(early, 'training');
+    before.occurredAt = '2026-12-19T10:00:00.000Z';
+    await ingest(early, before);
+    expect(await kindOf(early)).toBe('training');
+  });
+
+  it('the 0070 backfill closes training for a location that already has a real fiscal document', async () => {
+    const real = await seed();
+    const mock = await seed();
+    const demo = await seed();
+    await fiscalDoc(real, {
+      issuedAt: new Date('2026-12-10T10:00:00Z'),
+      gatewayDocumentId: 'first',
+    });
+    await fiscalDoc(real, { issuedAt: new Date('2026-12-11T10:00:00Z') });
+    await fiscalDoc(mock, { invoiceNumber: 'MOCK-0001' });
+    await db
+      .update(schema.tenants)
+      .set({ isDemo: true })
+      .where(eq(schema.tenants.id, demo.tenantId));
+    await fiscalDoc(demo);
+
+    const sql = fs
+      .readFileSync(
+        path.resolve(__dirname, '../../src/database/migrations/0070_fiscal_training.sql'),
+        'utf8'
+      )
+      .split('--> statement-breakpoint')
+      .find((st) => st.includes('INSERT INTO "fiscal_location_settings"'))!;
+    await db.execute(sqlTag.raw(sql));
+
+    expect((await settings(real)).fiscalTrainingClosedAt?.toISOString()).toBe(
+      '2026-12-10T10:00:00.000Z'
+    );
+    expect((await settings(real)).fiscalTrainingFirstDocumentId).toBe('first');
+    expect(await settings(mock)).toBeUndefined();
+    expect(await settings(demo)).toBeUndefined();
   });
 });
