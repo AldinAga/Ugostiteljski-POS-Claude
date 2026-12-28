@@ -333,6 +333,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       .split(',')
       .map((h) => h.trim().toLowerCase())
       .filter(Boolean),
+    currentDevice: (deviceId) => deviceAuth.authenticateById(deviceId),
     checkTerminalLink: (device) => {
       try {
         return judgeTerminalLink(device, terminalLinkChecks);

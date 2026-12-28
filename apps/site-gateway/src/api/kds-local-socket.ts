@@ -4,6 +4,7 @@ import type { HardLockState } from '../components/hard-lock.js';
 import { judgeKdsLicence } from '../components/kds/kds-licence-gate.js';
 import type { KdsChangeWatcher } from '../components/kds/kds-change-watcher.js';
 import type { KdsScope } from '../components/kds/local-kds.service.js';
+import type { AuthenticatedDevice } from '../core/device-auth.js';
 import type { Logger } from '../core/logger.js';
 import { judgeOrigin, type TerminalLinkRefusal } from './cloud-proxy.js';
 import type { LocalBoardFn } from './kds-local-routes.js';
@@ -42,6 +43,12 @@ export interface KdsLocalSocketDeps {
    * gateway, a pending or never-linked terminal get no socket, and one that turns so while open
    * is closed. Required, so a caller cannot forget it.
    */
+  /**
+   * The device as the database has it NOW (DeviceAuthService.authenticateById): null once it was
+   * unpaired (DELETE /api/pairing/devices/:id), so a screen revoked while its socket is open is
+   * closed on the next push or ping instead of keeping the snapshot taken at the upgrade.
+   */
+  currentDevice: (deviceId: string) => AuthenticatedDevice | null;
   checkTerminalLink: (device: FastifyRequest['device']) => TerminalLinkRefusal | null;
   maxPerDevice?: number;
   pingMs?: number;
@@ -114,7 +121,17 @@ export function registerKdsLocalSocket(fastify: FastifyInstance, deps: KdsLocalS
       /** The licence verdict for a kitchen read; false after closing the socket on a refusal. */
       const licenceAllows = async (): Promise<'expired' | null | false> => {
         // The REST routes refuse a revoked or unlinked terminal on every call; so does the socket.
-        const refusal = deps.checkTerminalLink(request.device);
+        const fresh = deps.currentDevice(kds.deviceId);
+        if (
+          !fresh ||
+          fresh.tenantId !== kds.tenantId ||
+          (fresh.locationId ?? null) !== kds.locationId
+        ) {
+          // Unpaired, or moved to another place, since the upgrade: this socket is no longer its.
+          closeWith(4403, 'revoked');
+          return false;
+        }
+        const refusal = deps.checkTerminalLink(fresh);
         if (refusal) {
           closeWith(4403, refusal.code);
           return false;

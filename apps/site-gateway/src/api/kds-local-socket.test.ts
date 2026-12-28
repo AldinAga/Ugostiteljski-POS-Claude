@@ -168,6 +168,7 @@ describe('local kitchen WebSocket (/ws/kds-local)', () => {
       boardSource: board,
       getLicenceState: async () => licence,
       watcher,
+      currentDevice: (id) => new DeviceAuthService(db, logger).authenticateById(id),
       checkTerminalLink: (device) =>
         judgeTerminalLink(device, {
           linkRevoked: () => link.revoked,
@@ -492,6 +493,35 @@ describe('local kitchen WebSocket (/ws/kds-local)', () => {
       subscribe(s.ws);
       await until(() => s.frames.some((f) => f.type === 'board:sync'));
       link.revoked = true;
+      expect(await s.closed).toBe(4403);
+    });
+
+    it('closes 4403 once this screen was unpaired while its socket was open (no more boards)', async () => {
+      seedItem('i-1', 'o-1', 'queued');
+      const s = await open();
+      await s.opened;
+      subscribe(s.ws);
+      await until(() => s.frames.some((f) => f.type === 'board:sync'));
+      const before = s.frames.length;
+
+      // What DELETE /api/pairing/devices/:id does (DevicePairingService.removeDevice).
+      db.prepare(
+        `UPDATE device SET status = 'revoked', credential_hash = NULL WHERE id = 'kds-1'`
+      ).run();
+      s.ws.send(JSON.stringify({ type: 'board:snapshot:request' }));
+      expect(await s.closed).toBe(4403);
+      expect(s.frames.length).toBe(before);
+    });
+
+    it('closes an unpaired screen that was silent, on the ping tick', async () => {
+      await restartWith({ maxPerDevice: 2, pingMs: 30 });
+      const s = await open();
+      await s.opened;
+      subscribe(s.ws);
+      await until(() => s.frames.some((f) => f.type === 'board:sync'));
+      db.prepare(
+        `UPDATE device SET status = 'revoked', credential_hash = NULL WHERE id = 'kds-1'`
+      ).run();
       expect(await s.closed).toBe(4403);
     });
 
