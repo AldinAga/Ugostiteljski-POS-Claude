@@ -46,6 +46,11 @@ export interface ReceiptScope {
 export interface ReceiptModeStatus {
   /** Training is on right now at this location. */
   trainingMode: boolean;
+  /**
+   * Training is switched on but suspended: a real receipt waits for the PFR or gave up, so new
+   * bills close as real. The till should say so; trainingMode is false meanwhile.
+   */
+  trainingSuspended: boolean;
   /** Training could still be switched on (no real fiscal receipt has been issued here). */
   trainingAvailable: boolean;
   complianceMode: string;
@@ -187,6 +192,12 @@ export class ReceiptModeService {
     const complianceMode = this.complianceMode(scope);
     return {
       trainingMode,
+      // Switched on but held back by a real receipt that waits or gave up: bills go to the real PFR.
+      trainingSuspended:
+        !trainingMode &&
+        trainingAvailable &&
+        this.readEnabled(scope) &&
+        this.realReceiptWaiting(scope),
       trainingAvailable,
       complianceMode,
       // Either condition is enough: an obligor ('required', or no profile) only while training; a

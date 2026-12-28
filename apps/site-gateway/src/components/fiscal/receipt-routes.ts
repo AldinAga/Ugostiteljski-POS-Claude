@@ -11,7 +11,7 @@ import { ReceiptModeError, type ReceiptModeService } from './receipt-mode.servic
 /**
  * The receipt choice (fiscal or non-fiscal) and the training mode behind it.
  *
- *   GET  /fiscal/receipt-mode    { trainingMode, trainingAvailable, complianceMode, canChooseNonFiscal }
+ *   GET  /fiscal/receipt-mode    { trainingMode, trainingSuspended, trainingAvailable, complianceMode, canChooseNonFiscal }
  *                                read by the till when it opens a payment; if the read fails the till
  *                                offers the fiscal receipt only
  *   PUT  /fiscal/training-mode   owner only (fiscal.training.manage); 409 TRAINING_CLOSED once a real
