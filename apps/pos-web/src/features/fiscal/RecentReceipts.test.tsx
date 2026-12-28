@@ -240,6 +240,28 @@ describe('refund eligibility', () => {
     expect(host.textContent).toContain('Ne znamo stanje računa');
     expect(host.textContent).not.toContain('Nema fiskalnih računa.');
   });
+
+  it.each([
+    [
+      'a gateway 423',
+      423,
+      { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' },
+      'pretplata je suspendovana',
+    ],
+    ['a cloud 402', 402, { code: 'subscription_expired' }, 'Licenca je istekla'],
+  ])('%s is told as the licence, not as a lost connection', async (_n, status, data, text) => {
+    gateway.get.mockImplementation(async (url: string) => {
+      if (url === '/fiscal/profiles') return { profiles: [], effectiveComplianceMode: 'optional' };
+      throw Object.assign(new Error(String(status)), {
+        isAxiosError: true,
+        response: { status, data },
+      });
+    });
+    await mount(ALL);
+    expect(host.textContent).toContain(text);
+    expect(host.textContent).toContain('Spisak računa trenutno nije dostupan');
+    expect(host.textContent).not.toContain('veza sa fiskalnim servisom');
+  });
 });
 
 describe('Refund dialog', () => {
