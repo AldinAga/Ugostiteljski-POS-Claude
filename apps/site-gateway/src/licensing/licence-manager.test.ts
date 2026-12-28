@@ -1718,3 +1718,84 @@ describe('a pinned set is checked the same way in both shapes', () => {
     expect(() => parseRootKeySet(at(1).signed!, NOW)).toThrow(/issued_at je više od 24 h/);
   });
 });
+
+// ---- Licensing matrix B4: a revoked installation and a rotated key, restarted with no network ----
+
+describe('revoked and rotated keys across an offline restart', () => {
+  const offlineFetch = (async () => {
+    throw new TypeError('fetch failed');
+  }) as unknown as typeof fetch;
+
+  it('a revocation that arrived after a key rotation is still a lock after an offline restart, and the new key does not lift it', async () => {
+    const g = await activated();
+    nowMs += HOUR;
+    double.rotateKey();
+    double.reissue({});
+    await g.licence.refreshLicence();
+    expect(g.store.getKeySet()?.keys.map((k) => k.key_id)).toContain('key-2');
+    expect(g.licence.evaluate().state).toBe('VALID');
+
+    double.revoke(g.store.getInstallationId()!);
+    await confirmRevocation(g);
+    expect((await g.hardLock.forceRefresh()).reasonCode).toBe('INSTALLATION_REVOKED');
+
+    const restarted = gateway({ fetchImpl: offlineFetch });
+    expect(restarted.store.getKeySet()?.keys.map((k) => k.key_id)).toContain('key-2');
+    expect(restarted.licence.evaluate()).toMatchObject({
+      state: 'INVALID',
+      reason: 'installation_revoked',
+    });
+    expect(await restarted.hardLock.forceRefresh()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'INSTALLATION_REVOKED',
+    });
+    // A fresh licence signed by the new key, put in by hand or by the inbox, is not applied either.
+    expect(await restarted.licence.applyEnvelope(double.reissue({}))).toBe('invalid');
+    expect(restarted.licence.evaluate().reason).toBe('installation_revoked');
+    // Offline there is nothing that can lift it: a heartbeat that cannot reach the parent changes nothing.
+    await restarted.licence.heartbeat();
+    expect((await restarted.hardLock.forceRefresh()).reasonCode).toBe('INSTALLATION_REVOKED');
+  });
+
+  it('a licence under a key the gateway never learned locks after an offline restart, and unlocks when the parent is back and the keys are fetched', async () => {
+    const g = await activated();
+    nowMs += HOUR;
+    double.rotateKey();
+    const next = double.reissue({});
+    // The newer licence reached the database before its key did.
+    db.prepare('UPDATE installation_licence SET envelope = ?').run(JSON.stringify(next));
+
+    const restarted = gateway({ fetchImpl: offlineFetch });
+    expect(restarted.licence.evaluate()).toMatchObject({ state: 'INVALID', reason: 'unknown_key' });
+    expect(await restarted.hardLock.forceRefresh()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'ENTITLEMENT_MISSING',
+    });
+
+    const back = gateway();
+    expect(back.licence.evaluate().reason).toBe('unknown_key');
+    await back.licence.syncKeys();
+    expect(back.licence.evaluate().state).toBe('VALID');
+    expect((await back.hardLock.forceRefresh()).isLocked).toBe(false);
+    void g;
+  });
+
+  it('after an offline restart a revoked installation stays locked, and a reinstated one does not unlock without a new activation', async () => {
+    const g = await activated();
+    expect(g.licence.evaluate().state).toBe('VALID');
+    double.revoke(g.store.getInstallationId()!);
+    await confirmRevocation(g);
+
+    const restarted = gateway({ fetchImpl: offlineFetch });
+    expect(await restarted.hardLock.forceRefresh()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'INSTALLATION_REVOKED',
+    });
+    // A confirmed revocation is stored and never lifts by itself: even when the parent reinstates the
+    // installation and is reachable again, the till stays locked until the box is activated anew.
+    double.reinstate(g.store.getInstallationId()!);
+    const back = gateway();
+    await back.licence.refreshLicence();
+    expect((await back.hardLock.forceRefresh()).reasonCode).toBe('INSTALLATION_REVOKED');
+  });
+});
