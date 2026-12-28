@@ -424,6 +424,8 @@ export async function listRecentFiscalDocuments(limit = 50): Promise<FiscalDocum
 export interface FiscalQueueStatus {
   waiting: number;
   failedTerminal: number;
+  /** Receipts parked because the payment changed after a request that may have reached the PFR. Absent on an older gateway. */
+  needsPfrCheck?: number;
   oldestWaitingSince?: string;
   lastError?: 'timeout' | 'no_connection' | 'rejected' | 'other';
   /** Receipts wait for the PFR and it has been long enough to call it an outage. */

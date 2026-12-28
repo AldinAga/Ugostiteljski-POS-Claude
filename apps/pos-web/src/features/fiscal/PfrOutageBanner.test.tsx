@@ -62,6 +62,24 @@ describe('PfrOutageBanner', () => {
     expect(host.textContent).toBe('');
   });
 
+  it.each([
+    [1, 'Jedan račun treba proveriti u PFR-u da li je izdat.'],
+    [3, '3 računa treba proveriti u PFR-u da li su izdati.'],
+  ])('shows %s parked receipt(s) even with no outage and no failed receipt', async (n, text) => {
+    queue.mockResolvedValue(status({ degraded: true, failedTerminal: 0, needsPfrCheck: n }));
+    await render();
+    expect(host.textContent).toContain(text);
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/fiscal');
+    expect(host.textContent).not.toContain('čekaju');
+    expect(host.textContent).not.toContain('nije moglo da se fiskalizuje');
+  });
+
+  it('a gateway that sends no needsPfrCheck still hides the banner with nothing to say', async () => {
+    queue.mockResolvedValue(status({ degraded: true, failedTerminal: 0 }));
+    await render();
+    expect(host.textContent).toBe('');
+  });
+
   it('points at the receipt list when a receipt gave up', async () => {
     queue.mockResolvedValue(status({ degraded: true, failedTerminal: 2 }));
     await render();
