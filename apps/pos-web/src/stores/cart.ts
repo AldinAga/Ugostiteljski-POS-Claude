@@ -693,10 +693,10 @@ export const useCartStore = create<CartState>((set, get) => {
         // Show the gateway's own copy of the bill, so the cashier sees whether the line is gone
         // instead of being told to refresh on a screen with no refresh control.
         try {
-          const fresh = await gatewayClient.get<{ order: OrderResponse }>(
-            `/orders/${orderId}/local`
-          );
-          const mapped = mapOrder(fresh.order);
+          const fresh = await gatewayClient.get<OrderResponse>(`/orders/${orderId}/local`);
+          // An answer without a line list is not a bill: keep the cart as it is rather than empty it.
+          if (!Array.isArray(fresh?.items)) throw new Error('unreadable order response');
+          const mapped = mapOrder(fresh);
           setIfCurrent(generation, {
             revision: mapped.revision,
             status: mapped.status,

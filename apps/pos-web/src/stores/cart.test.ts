@@ -755,14 +755,12 @@ describe('useCartStore', () => {
       });
     // The gateway booked the void; only its answer was lost.
     const booked = {
-      order: {
-        id: 'order-1',
-        revision: 4,
-        status: 'open',
-        currency: 'RSD',
-        totalMinor: 4000,
-        items: [line('keep', 4000), line('drop', 6000, 'voided')],
-      },
+      id: 'order-1',
+      revision: 4,
+      status: 'open',
+      currency: 'RSD',
+      totalMinor: 4000,
+      items: [line('keep', 4000), line('drop', 6000, 'voided')],
     };
 
     it.each([
@@ -795,6 +793,19 @@ describe('useCartStore', () => {
       expect(state.error).toContain('nije sigurno da je stavka uklonjena');
       expect(state.error).not.toContain('ponovo učitan');
       expect(state.items.map((i) => i.id)).toEqual(['keep', 'drop']); // nothing was invented
+    });
+
+    it('keeps the cart when the re-read answer has no line list', async () => {
+      seedCart();
+      gatewayPostMock.mockRejectedValueOnce({ response: { status: 504, data: '' } });
+      // The shape the gateway used to return: a raw row, no items.
+      gatewayGetMock.mockResolvedValueOnce({ order: { id: 'order-1' }, synced: false });
+
+      await useCartStore.getState().removeItem('drop', 'emp-1');
+
+      const state = useCartStore.getState();
+      expect(state.error).not.toContain('ponovo učitan');
+      expect(state.items.map((i) => i.id)).toEqual(['keep', 'drop']);
     });
 
     it('re-reads for a line that is already gone, instead of telling the cashier to refresh', async () => {
