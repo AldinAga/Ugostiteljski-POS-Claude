@@ -327,6 +327,10 @@ const BLOCKED_READ_ROUTES: ReadonlyArray<{
   { path: /^\/orders\/[^/]+\/local$/ },
   { path: /^\/orders\/[^/]+\/payments$/ },
   { path: /^\/fiscal\/invoices\/[^/]+$/ },
+  // Closed bills still waiting for their fiscal receipt: the list the till works down with
+  // POST /fiscal/invoices, which a locked gateway still answers for bills opened before the lock.
+  // Hiding it would leave a real sale unfiscalised and unseen exactly when the till is blocked.
+  { path: /^\/fiscal\/unfiscalized$/ },
   // Without orderId this is the recent-receipts list (history), which stays locked.
   { path: /^\/fiscal\/invoices$/, query: (q) => (q.get('orderId') ?? '') !== '' },
   { path: /^\/fiscal\/profiles$/ },
