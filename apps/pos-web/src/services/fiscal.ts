@@ -2,6 +2,7 @@ import { DEFAULT_COMPLIANCE_MODE } from '@platform/fiscal-rs';
 import type { FiscalComplianceMode, FiscalDocumentStatus } from '@platform/fiscal-rs';
 import { gatewayClient } from '@/api/gatewayClient';
 import { apiClient } from '@/api/client';
+import { getActiveTenantId } from '@/utils/tenant';
 
 // The shared vocabulary lives in the package; the names stay the same for every importer here.
 export type {
@@ -526,4 +527,175 @@ export async function issueAdvance(
     input.options
   );
   return { document, advanceKey };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fiscal profile (first venue): the manager enters the PFR device address and the NAME of the
+// environment variable that holds its key. The key itself is never typed here, never sent, never
+// shown: the gateway refuses anything that is not a variable name (API_KEY_REF_INVALID).
+// ---------------------------------------------------------------------------------------------
+
+export interface FiscalProfileForm {
+  provider: 'mock' | 'http';
+  baseUrl: string;
+  apiKeyRef: string;
+  pfrType: 'LPFR' | 'VPFR';
+  tin: string;
+  businessName: string;
+  mode: FiscalComplianceMode;
+  /** Dinars as typed ("1.500,00"); empty keeps the stored threshold, "0" means always ask. */
+  stornoThreshold: string;
+}
+
+export type FiscalProfileField =
+  'baseUrl' | 'apiKeyRef' | 'tin' | 'businessName' | 'stornoThreshold';
+
+const ENV_VAR_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
+
+function isPlainHttpUrl(value: string): boolean {
+  if (/\s/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      url.hostname !== '' &&
+      url.username === '' &&
+      url.password === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** The threshold in minor units: undefined = leave as stored, null = not a valid amount. */
+export function parseStornoThreshold(text: string): number | undefined | null {
+  const t = text.trim();
+  if (t === '') return undefined;
+  if (/^0+([.,]0{1,2})?$/.test(t)) return 0;
+  const cleaned = t.replace(/\./g, '').replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  const [whole, fraction = ''] = cleaned.split('.');
+  const minor = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  return Number.isSafeInteger(minor) && minor <= 2_147_483_647 ? minor : null;
+}
+
+/**
+ * Checks the entry before anything is sent, with the gateway's own rules. A messages never repeats
+ * the typed value: a key pasted by mistake must not be echoed on screen.
+ */
+export function validateFiscalProfileForm(
+  form: FiscalProfileForm
+): Partial<Record<FiscalProfileField, string>> {
+  const errors: Partial<Record<FiscalProfileField, string>> = {};
+  if (form.provider === 'http') {
+    if (!isPlainHttpUrl(form.baseUrl.trim())) {
+      errors.baseUrl =
+        'Upišite adresu uređaja kao http ili https, npr. http://192.168.1.50:8888, bez korisnika i lozinke.';
+    }
+    if (!ENV_VAR_NAME.test(form.apiKeyRef.trim())) {
+      errors.apiKeyRef =
+        'Upišite IME promenljive (velika slova, cifre i donja crta, npr. FISCAL_PFR_API_KEY), ne sam ključ.';
+    }
+    if (!/^\d{9}$/.test(form.tin.trim())) errors.tin = 'PIB ima tačno 9 cifara.';
+    if (form.businessName.trim() === '')
+      errors.businessName = 'Upišite poslovno ime kako stoji na računu.';
+    else if (form.businessName.length > 200) errors.businessName = 'Poslovno ime je predugo.';
+  }
+  if (parseStornoThreshold(form.stornoThreshold) === null) {
+    errors.stornoThreshold =
+      'Upišite iznos u dinarima, npr. 1.500,00. Nula znači uvek traži supervizora.';
+  }
+  return errors;
+}
+
+export interface FiscalProfilesView {
+  profile: FiscalProfile | null;
+  effectiveComplianceMode: FiscalComplianceMode | null;
+  stornoApprovalThresholdMinor: number | null;
+}
+
+/** The location's profiles as the gateway holds them; null when they could not be read. */
+export async function readFiscalProfiles(): Promise<FiscalProfilesView | null> {
+  try {
+    const r = await gatewayClient.get<Partial<ListFiscalProfilesResponse>>('/fiscal/profiles');
+    if (!r || !Array.isArray(r.profiles)) return null;
+    const profile = r.profiles.find((p) => p.active === 1) ?? r.profiles[0] ?? null;
+    return {
+      profile,
+      effectiveComplianceMode: r.effectiveComplianceMode ?? null,
+      stornoApprovalThresholdMinor:
+        typeof r.stornoApprovalThresholdMinor === 'number' ? r.stornoApprovalThresholdMinor : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export class FiscalProfileSaveUnknownError extends Error {
+  constructor() {
+    super('Fiscal profile answer unreadable');
+    this.name = 'FiscalProfileSaveUnknownError';
+  }
+}
+
+/**
+ * Writes the profile (POST /fiscal/profiles, a manager's signed assertion, attached by
+ * gatewayClient). The write is an upsert on `id`, so repeating it after a lost answer changes
+ * nothing twice. Everything is sent every time: an omitted field falls back to the gateway default.
+ */
+export async function saveFiscalProfile(
+  id: string,
+  locationId: string,
+  form: FiscalProfileForm
+): Promise<FiscalProfile> {
+  const threshold = parseStornoThreshold(form.stornoThreshold);
+  const http = form.provider === 'http';
+  const r = await gatewayClient.post<{ profile?: FiscalProfile }>('/fiscal/profiles', {
+    id,
+    tenantId: getActiveTenantId(),
+    locationId,
+    provider: form.provider,
+    pfrType: form.pfrType,
+    fiscalComplianceMode: form.mode,
+    active: true,
+    ...(http
+      ? {
+          baseUrl: form.baseUrl.trim(),
+          apiKeyRef: form.apiKeyRef.trim(),
+          tin: form.tin.trim(),
+          businessName: form.businessName.trim(),
+        }
+      : {}),
+    ...(typeof threshold === 'number' ? { stornoApprovalThresholdMinor: threshold } : {}),
+  });
+  if (!r?.profile || typeof r.profile.id !== 'string') throw new FiscalProfileSaveUnknownError();
+  return r.profile;
+}
+
+const PROFILE_ERRORS: Record<string, string> = {
+  API_KEY_REF_INVALID:
+    'U polju za ključ mora biti IME promenljive (npr. FISCAL_PFR_API_KEY), ne sam ključ. Ključ se postavlja na računaru gateway-a.',
+  BASE_URL_INVALID:
+    'Adresa uređaja nije ispravna: mora biti http ili https adresa, bez korisnika i lozinke.',
+  DEMO_NO_REAL_FISCAL:
+    'Ovo je demo lokacija i ne može da dobije pravi fiskalni uređaj. Profil nije sačuvan.',
+};
+
+export function fiscalProfileErrorMessage(error: unknown): string {
+  if (error instanceof FiscalProfileSaveUnknownError) {
+    return 'Odgovor gateway-a nije jasan, pa se ne zna da li je profil sačuvan. Pokušajte ponovo: isti profil se samo ažurira.';
+  }
+  const response = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)
+    ?.response;
+  const code = response?.data?.code;
+  if (typeof code === 'string' && Object.hasOwn(PROFILE_ERRORS, code)) return PROFILE_ERRORS[code]!;
+  if (response?.status === 401 || response?.status === 403) {
+    return 'Profil može da menja samo menadžer ili vlasnik, posle prijave PIN-om.';
+  }
+  if (response?.status === 409)
+    return 'Profil sa ovim ID-jem pripada drugom lokalu. Profil nije sačuvan.';
+  if (!response || (response.status ?? 0) >= 500) {
+    return 'Nema odgovora od gateway-a, pa se ne zna da li je profil sačuvan. Pokušajte ponovo: isti profil se samo ažurira.';
+  }
+  return 'Gateway je odbio unos. Proverite polja i pokušajte ponovo.';
 }

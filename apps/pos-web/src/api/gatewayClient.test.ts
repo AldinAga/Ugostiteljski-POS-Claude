@@ -72,6 +72,16 @@ describe('withDeviceAuthHeaders — employee assertion', () => {
     );
   });
 
+  it('sends it when the fiscal profile is WRITTEN, not when it is read', () => {
+    setEmployeeAssertion('signed-assertion-1');
+    const post = { ...requestConfig('/fiscal/profiles'), method: 'post' };
+    expect(withDeviceAuthHeaders(post).headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe(
+      'signed-assertion-1'
+    );
+    const get = { ...requestConfig('/fiscal/profiles'), method: 'get' };
+    expect(withDeviceAuthHeaders(get).headers.get(EMPLOYEE_ASSERTION_HEADER)).toBeFalsy();
+  });
+
   it('does not send it on plain fiscal issuance or listing', () => {
     setEmployeeAssertion('signed-assertion-1');
     for (const url of ['/fiscal/invoices', '/fiscal/invoices/d-1']) {

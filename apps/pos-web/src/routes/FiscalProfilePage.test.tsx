@@ -1,0 +1,253 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+
+const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
+vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('@/components/DemoChip', () => ({ DemoChip: () => null }));
+vi.mock('@/stores', async (orig) => {
+  const real = await orig<typeof import('@/stores')>();
+  real.useCartStore.setState({ locationId: 'loc-1' });
+  return real;
+});
+
+import { FiscalProfilePage } from './FiscalProfilePage';
+import { parseStornoThreshold, validateFiscalProfileForm } from '@/services/fiscal';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const PROFILE = {
+  id: 'p1',
+  tenant_id: 't',
+  location_id: 'loc-1',
+  provider: 'http',
+  base_url: 'http://192.168.1.50:8888',
+  api_key_ref: 'FISCAL_PFR_API_KEY',
+  pfr_type: 'LPFR',
+  business_name: 'Kafana Test doo',
+  tin: '123456789',
+  active: 1,
+  fiscal_compliance_mode: 'required',
+  created_at: '',
+  updated_at: '',
+};
+
+let host: HTMLDivElement;
+let root: Root;
+
+const button = (text: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text);
+const input = (label: string) =>
+  [...host.querySelectorAll<HTMLLabelElement>('label')]
+    .find((l) => l.textContent?.startsWith(label))
+    ?.querySelector('input,select') as HTMLInputElement | HTMLSelectElement;
+
+async function type(label: string, value: string) {
+  await act(async () => {
+    const el = input(label);
+    const proto = el instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
+    Object.getOwnPropertyDescriptor(proto.prototype, 'value')!.set!.call(el, value);
+    el.dispatchEvent(
+      new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true })
+    );
+  });
+}
+
+async function mount(
+  read: unknown = {
+    profiles: [PROFILE],
+    effectiveComplianceMode: 'required',
+    stornoApprovalThresholdMinor: 0,
+  }
+) {
+  gateway.get.mockImplementation(async () => {
+    if (read instanceof Error) throw read;
+    return read;
+  });
+  await act(async () => {
+    root.render(
+      <MemoryRouter>
+        <FiscalProfilePage />
+      </MemoryRouter>
+    );
+  });
+}
+
+const save = async () =>
+  act(async () => {
+    button('Sačuvaj profil')!.click();
+  });
+
+beforeEach(() => {
+  gateway.get.mockReset();
+  gateway.post.mockReset();
+  gateway.post.mockResolvedValue({ profile: PROFILE });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+describe('fiscal profile validation', () => {
+  const ok = {
+    provider: 'http' as const,
+    baseUrl: 'http://192.168.1.50:8888',
+    apiKeyRef: 'FISCAL_PFR_API_KEY',
+    pfrType: 'LPFR' as const,
+    tin: '123456789',
+    businessName: 'Kafana',
+    mode: 'required' as const,
+    stornoThreshold: '',
+  };
+
+  it('accepts a complete entry', () => {
+    expect(validateFiscalProfileForm(ok)).toEqual({});
+  });
+
+  it.each([
+    ['a pasted key instead of a variable name', { apiKeyRef: 'sk-live-abc123' }, 'apiKeyRef'],
+    ['a lower-case name', { apiKeyRef: 'fiscal_key' }, 'apiKeyRef'],
+    ['an address with credentials', { baseUrl: 'http://user:pw@192.168.1.50' }, 'baseUrl'],
+    ['an address that is not http', { baseUrl: 'ftp://192.168.1.50' }, 'baseUrl'],
+    ['an address with a space', { baseUrl: 'http://192.168.1.50 :8888' }, 'baseUrl'],
+    ['a PIB with 8 digits', { tin: '12345678' }, 'tin'],
+    ['an empty business name', { businessName: '  ' }, 'businessName'],
+    ['a threshold that is not an amount', { stornoThreshold: 'abc' }, 'stornoThreshold'],
+  ])('refuses %s', (_name, change, field) => {
+    const errors = validateFiscalProfileForm({ ...ok, ...change });
+    expect(Object.keys(errors)).toEqual([field]);
+  });
+
+  it('never repeats a typed key in the message', () => {
+    const errors = validateFiscalProfileForm({ ...ok, apiKeyRef: 'sk-live-abc123' });
+    expect(errors.apiKeyRef).not.toContain('sk-live');
+  });
+
+  it('a mock profile needs no device fields', () => {
+    expect(
+      validateFiscalProfileForm({ ...ok, provider: 'mock', baseUrl: '', apiKeyRef: '', tin: '' })
+    ).toEqual({});
+  });
+
+  it('reads the storno threshold: empty keeps, zero means always, dinars become minor units', () => {
+    expect(parseStornoThreshold('')).toBeUndefined();
+    expect(parseStornoThreshold('0')).toBe(0);
+    expect(parseStornoThreshold('1.500,50')).toBe(150050);
+    expect(parseStornoThreshold('x')).toBeNull();
+    expect(parseStornoThreshold('99999999999')).toBeNull();
+  });
+});
+
+describe('fiscal profile screen', () => {
+  it('shows the stored profile and explains that the key is not typed here', async () => {
+    await mount();
+    expect(input('Adresa uređaja').value).toBe('http://192.168.1.50:8888');
+    expect(input('Ime promenljive').value).toBe('FISCAL_PFR_API_KEY');
+    expect(host.textContent).toContain('NE upisuje');
+    expect(gateway.post).not.toHaveBeenCalled();
+  });
+
+  it('an unreadable profile offers a retry and no form', async () => {
+    await mount(new Error('Network Error'));
+    expect(host.textContent).toContain('ne može pročitati');
+    expect(host.querySelector('form')).toBeNull();
+  });
+
+  it('saves once with the whole profile, the stored id and the threshold in minor units', async () => {
+    await mount();
+    await type('Storno iznad', '1.500,00');
+    await save();
+    expect(gateway.post).toHaveBeenCalledTimes(1);
+    expect(gateway.post.mock.calls[0]![0]).toBe('/fiscal/profiles');
+    expect(gateway.post.mock.calls[0]![1]).toMatchObject({
+      id: 'p1',
+      locationId: 'loc-1',
+      provider: 'http',
+      baseUrl: 'http://192.168.1.50:8888',
+      apiKeyRef: 'FISCAL_PFR_API_KEY',
+      pfrType: 'LPFR',
+      tin: '123456789',
+      businessName: 'Kafana Test doo',
+      fiscalComplianceMode: 'required',
+      stornoApprovalThresholdMinor: 150000,
+    });
+    expect(host.textContent).toContain('Fiskalni profil je sačuvan');
+  });
+
+  it('a pasted key is stopped before anything is sent, and is not shown back in the message', async () => {
+    await mount();
+    await type('Ime promenljive', 'sk-live-abc123');
+    await save();
+    expect(gateway.post).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('IME promenljive');
+    expect(host.textContent).not.toContain('sk-live');
+  });
+
+  it('a double tap sends one request', async () => {
+    let release!: (v: unknown) => void;
+    gateway.post.mockImplementation(() => new Promise((r) => (release = r)));
+    await mount();
+    await act(async () => {
+      const b = button('Sačuvaj profil')!;
+      b.click();
+      b.click();
+    });
+    expect(gateway.post).toHaveBeenCalledTimes(1);
+    await act(async () => release({ profile: PROFILE }));
+  });
+
+  it('leaving "obveznik" asks first and sends nothing until confirmed', async () => {
+    await mount();
+    await type('Status lokala', 'optional');
+    await save();
+    expect(gateway.post).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('više nije obveznik');
+    await act(async () => {
+      button('Da, sačuvaj')!.click();
+    });
+    expect(gateway.post).toHaveBeenCalledTimes(1);
+    expect(gateway.post.mock.calls[0]![1]).toMatchObject({ fiscalComplianceMode: 'optional' });
+  });
+
+  it.each([
+    ['API_KEY_REF_INVALID', 400, 'ne sam ključ'],
+    ['BASE_URL_INVALID', 400, 'http ili https'],
+    ['DEMO_NO_REAL_FISCAL', 409, 'demo lokacija'],
+  ])('%s is told in plain words', async (code, status, text) => {
+    gateway.post.mockRejectedValue({ response: { status, data: { code, error: 'x' } } });
+    await mount();
+    await save();
+    expect(host.textContent!.toLowerCase()).toContain(text.toLowerCase());
+    expect(host.textContent).not.toContain('Fiskalni profil je sačuvan');
+  });
+
+  it('a refusal for lack of a manager says who may', async () => {
+    gateway.post.mockRejectedValue({ response: { status: 403, data: {} } });
+    await mount();
+    await save();
+    expect(host.textContent).toContain('menadžer ili vlasnik');
+  });
+
+  it('a lost answer does not claim "saved" or "not saved"', async () => {
+    gateway.post.mockRejectedValue(new Error('Network Error'));
+    await mount();
+    await save();
+    expect(host.textContent).toContain('ne zna da li je profil sačuvan');
+    expect(host.textContent).not.toContain('Fiskalni profil je sačuvan');
+    expect(host.textContent).not.toContain('nije sačuvan');
+  });
+
+  it('a 201 without a profile is no success', async () => {
+    gateway.post.mockResolvedValue({ ok: true });
+    await mount();
+    await save();
+    expect(host.textContent).toContain('ne zna da li je profil sačuvan');
+    expect(host.textContent).not.toContain('Fiskalni profil je sačuvan');
+  });
+});

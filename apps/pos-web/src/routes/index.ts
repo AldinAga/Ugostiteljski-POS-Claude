@@ -6,3 +6,4 @@ export { OrdersPage } from './OrdersPage';
 export { PaymentPage } from './PaymentPage';
 export { CustomerDisplayPage } from './CustomerDisplayPage';
 export { RecentReceiptsPage } from './RecentReceiptsPage';
+export { FiscalProfilePage } from './FiscalProfilePage';

@@ -12,6 +12,7 @@ import { appBasePath } from '@/utils/gatewayMode';
 import { useGuestRequestsRefresh } from '@/hooks/useGuestRequestsRefresh';
 import {
   CustomerDisplayPage,
+  FiscalProfilePage,
   LoginPage,
   OrdersPage,
   PairingPage,
@@ -159,6 +160,16 @@ export function App() {
               <PairingGuard>
                 <AuthGuard>
                   <RecentReceiptsPage />
+                </AuthGuard>
+              </PairingGuard>
+            }
+          />
+          <Route
+            path="/fiscal/profile"
+            element={
+              <PairingGuard>
+                <AuthGuard>
+                  <FiscalProfilePage />
                 </AuthGuard>
               </PairingGuard>
             }
