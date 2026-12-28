@@ -51,6 +51,36 @@ describe('print service', () => {
     __resetPrinterCacheForTests();
   });
 
+  describe('buildReceiptPayloadBase64: receipt kind', () => {
+    const base = {
+      orderId: 'order-1',
+      items: [{ name: 'Espresso', quantity: 1, unitPriceMinor: 25000, lineTotalMinor: 25000 }],
+      totalMinor: 25000,
+      currency: 'RSD',
+    };
+    const has = (input: Parameters<typeof buildReceiptPayloadBase64>[0], text: string) =>
+      Buffer.from(buildReceiptPayloadBase64(input), 'base64').includes(
+        Buffer.from(encodeTextBytes(text))
+      );
+
+    it.each([
+      ['training', 'PROBNI RAČUN - NIJE PRAVI FISKALNI'],
+      ['non_fiscal', 'OVO NIJE FISKALNI RAČUN'],
+    ] as const)('a %s receipt says so, at the top and at the foot', (receiptKind, words) => {
+      const bytes = Buffer.from(buildReceiptPayloadBase64({ ...base, receiptKind }), 'base64');
+      const needle = Buffer.from(encodeTextBytes(words));
+      const first = bytes.indexOf(needle);
+      expect(first).toBeGreaterThan(-1);
+      expect(bytes.indexOf(needle, first + needle.length)).toBeGreaterThan(first); // twice
+    });
+
+    it('a fiscal or unspecified receipt carries no such banner', () => {
+      for (const receiptKind of [undefined, 'fiscal' as const]) {
+        expect(has({ ...base, receiptKind }, 'NIJE')).toBe(false);
+      }
+    });
+  });
+
   describe('buildReceiptPayloadBase64', () => {
     it('encodes a valid base64 ESC/POS payload containing item names, total and timestamp', () => {
       const base64 = buildReceiptPayloadBase64({
