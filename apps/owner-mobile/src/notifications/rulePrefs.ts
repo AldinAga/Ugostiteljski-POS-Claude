@@ -1,4 +1,5 @@
 import type { NotificationRule, UpdateRuleBody } from '../api/notificationsApi';
+import { licenceRefusalText } from '../licence/licenceLock';
 import type { Permission, PushStatus } from '../push/pushRegistration';
 
 /**
@@ -153,7 +154,17 @@ export async function setPref(
   } catch (err) {
     return {
       ok: false,
-      reason: err instanceof Error && err.message ? err.message : 'Čuvanje nije uspelo.',
+      reason:
+        licenceRefusalText(err) ??
+        (err instanceof Error && err.message ? err.message : 'Čuvanje nije uspelo.'),
     };
   }
+}
+
+/** Text for a failed rule load: the licence reason on 402, else the server message. */
+export function loadErrorText(err: unknown): string {
+  return (
+    licenceRefusalText(err) ??
+    (err instanceof Error && err.message ? err.message : 'Učitavanje podešavanja nije uspelo.')
+  );
 }

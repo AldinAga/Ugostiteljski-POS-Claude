@@ -18,6 +18,7 @@ import {
   findRule,
   formatMinorAsRsd,
   isPushOn,
+  loadErrorText,
   parseRsdToMinor,
   readThresholdMinor,
   setPref,
@@ -36,11 +37,7 @@ export function PushPrefsSection() {
     notificationsApi
       .listRules()
       .then(setRules)
-      .catch((err: unknown) =>
-        setLoadError(
-          err instanceof Error && err.message ? err.message : 'Učitavanje podešavanja nije uspelo.'
-        )
-      );
+      .catch((err: unknown) => setLoadError(loadErrorText(err)));
   }, []);
   useEffect(load, [load]);
 
