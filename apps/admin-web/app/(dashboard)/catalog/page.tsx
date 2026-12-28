@@ -1,5 +1,6 @@
 'use client';
 
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import {
@@ -246,18 +247,21 @@ export default function CatalogPage() {
       {/* ------------------------------------------------------------------ */}
       {/* Kategorije */}
       {/* ------------------------------------------------------------------ */}
+      {canManage && <WriteLockNotice />}
       <section className="admin-card p-5" aria-label="Kategorije">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Kategorije</h2>
           {canManage && (
-            <button
-              type="button"
-              onClick={() => setEditingCategory('new')}
-              className="btn-primary press flex items-center gap-1.5"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.5} />
-              Nova kategorija
-            </button>
+            <WriteLock>
+              <button
+                type="button"
+                onClick={() => setEditingCategory('new')}
+                className="btn-primary press flex items-center gap-1.5"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.5} />
+                Nova kategorija
+              </button>
+            </WriteLock>
           )}
         </div>
 
@@ -311,34 +315,36 @@ export default function CatalogPage() {
                   {category.name}
                 </button>
                 {canManage && (
-                  <div className="flex gap-1 transition-opacity sm:pointer-events-none sm:absolute sm:-right-1 sm:-top-1 sm:opacity-0 sm:group-focus-within:pointer-events-auto sm:group-focus-within:opacity-100 sm:group-hover:pointer-events-auto sm:group-hover:opacity-100">
-                    <button
-                      type="button"
-                      aria-label={`Uredi kategoriju ${category.name}`}
-                      onClick={() => setEditingCategory(category)}
-                      className={`rounded-full p-2 bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200 sm:h-5 sm:w-5 ${focusRing}`}
-                    >
-                      <Pencil className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Deaktiviraj kategoriju ${category.name}`}
-                      title="Deaktiviraj (sakrij, može se vratiti iz baze po potrebi)"
-                      onClick={() => handleDeactivateCategory(category)}
-                      className={`rounded-full p-2 bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200 sm:h-5 sm:w-5 ${focusRing}`}
-                    >
-                      <Archive className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Trajno obriši kategoriju ${category.name}`}
-                      title="Trajno obriši"
-                      onClick={() => handleDeleteCategory(category)}
-                      className={`rounded-full p-2 bg-white text-red-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-red-400 sm:h-5 sm:w-5 ${focusRing}`}
-                    >
-                      <Trash2 className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
-                    </button>
-                  </div>
+                  <WriteLock>
+                    <div className="flex gap-1 transition-opacity sm:pointer-events-none sm:absolute sm:-right-1 sm:-top-1 sm:opacity-0 sm:group-focus-within:pointer-events-auto sm:group-focus-within:opacity-100 sm:group-hover:pointer-events-auto sm:group-hover:opacity-100">
+                      <button
+                        type="button"
+                        aria-label={`Uredi kategoriju ${category.name}`}
+                        onClick={() => setEditingCategory(category)}
+                        className={`rounded-full p-2 bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200 sm:h-5 sm:w-5 ${focusRing}`}
+                      >
+                        <Pencil className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Deaktiviraj kategoriju ${category.name}`}
+                        title="Deaktiviraj (sakrij, može se vratiti iz baze po potrebi)"
+                        onClick={() => handleDeactivateCategory(category)}
+                        className={`rounded-full p-2 bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200 sm:h-5 sm:w-5 ${focusRing}`}
+                      >
+                        <Archive className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Trajno obriši kategoriju ${category.name}`}
+                        title="Trajno obriši"
+                        onClick={() => handleDeleteCategory(category)}
+                        className={`rounded-full p-2 bg-white text-red-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-red-400 sm:h-5 sm:w-5 ${focusRing}`}
+                      >
+                        <Trash2 className="h-4 w-4 sm:h-3 sm:w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </WriteLock>
                 )}
               </div>
             ))}
@@ -358,14 +364,16 @@ export default function CatalogPage() {
             Proizvodi {selectedCategoryId && '— filtrirano po kategoriji'}
           </h2>
           {canManage && (
-            <button
-              type="button"
-              onClick={() => setEditingProduct('new')}
-              className="btn-primary press flex items-center gap-1.5"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2.5} />
-              Novi proizvod
-            </button>
+            <WriteLock>
+              <button
+                type="button"
+                onClick={() => setEditingProduct('new')}
+                className="btn-primary press flex items-center gap-1.5"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.5} />
+                Novi proizvod
+              </button>
+            </WriteLock>
           )}
         </div>
 
@@ -562,25 +570,27 @@ function ProductCard({
           </div>
         )}
         {canManage && (
-          <div className="absolute right-2 top-2 flex gap-1.5">
-            <button
-              type="button"
-              onClick={onEdit}
-              aria-label={`Uredi ${product.name}`}
-              className={`flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
-            >
-              <Pencil className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onDelete}
-              aria-label={`Trajno obriši ${product.name}`}
-              title="Trajno obriši"
-              className={`flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
-            >
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
+          <WriteLock>
+            <div className="absolute right-2 top-2 flex gap-1.5">
+              <button
+                type="button"
+                onClick={onEdit}
+                aria-label={`Uredi ${product.name}`}
+                className={`flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200 ${focusRing}`}
+              >
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={onDelete}
+                aria-label={`Trajno obriši ${product.name}`}
+                title="Trajno obriši"
+                className={`flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-red-400 ${focusRing}`}
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </WriteLock>
         )}
       </div>
       <div className={compact ? 'p-2' : spacious ? 'p-4' : 'p-3'}>
@@ -721,67 +731,69 @@ function CategoryFormModal({
           </button>
         </div>
 
-        <div className="mb-4 flex justify-center">
-          <label className="group relative flex h-24 w-24 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-gray-100 to-gray-200 text-gray-500 ring-2 ring-white shadow focus-within:ring-primary-500 dark:from-gray-700 dark:to-gray-900 dark:text-gray-300">
-            {previewUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={previewUrl} alt="" className="h-full w-full object-cover" />
-            ) : (
-              <ImagePlus className="h-8 w-8" strokeWidth={1.5} aria-hidden="true" />
-            )}
-            <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
-              <Upload className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              aria-label="Slika kategorije"
-              className="sr-only"
-              onChange={(e) => handleFileChange(e.target.files?.[0])}
-            />
-          </label>
-        </div>
-        {uploading && (
-          <p role="status" className="mb-2 text-center text-xs text-gray-500 dark:text-gray-400">
-            Otpremanje slike…
-          </p>
-        )}
-
-        <div className="grid gap-3">
-          <div className="flex flex-col">
-            <label htmlFor="cat-name" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Naziv
+        <WriteLock>
+          <div className="mb-4 flex justify-center">
+            <label className="group relative flex h-24 w-24 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-gray-100 to-gray-200 text-gray-500 ring-2 ring-white shadow focus-within:ring-primary-500 dark:from-gray-700 dark:to-gray-900 dark:text-gray-300">
+              {previewUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={previewUrl} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <ImagePlus className="h-8 w-8" strokeWidth={1.5} aria-hidden="true" />
+              )}
+              <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                <Upload className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Slika kategorije"
+                className="sr-only"
+                onChange={(e) => handleFileChange(e.target.files?.[0])}
+              />
             </label>
-            <input
-              id="cat-name"
-              name="name"
-              required
-              defaultValue={category?.name ?? ''}
-              className={inputClass}
-            />
           </div>
-          {!category && (
-            <div className="flex flex-col">
-              <label htmlFor="cat-code" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-                Šifra
-              </label>
-              <input id="cat-code" name="code" required className={inputClass} />
-            </div>
+          {uploading && (
+            <p role="status" className="mb-2 text-center text-xs text-gray-500 dark:text-gray-400">
+              Otpremanje slike…
+            </p>
           )}
-          <div className="flex flex-col">
-            <label htmlFor="cat-desc" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Opis (opciono)
-            </label>
-            <textarea
-              id="cat-desc"
-              name="description"
-              defaultValue={category?.description ?? ''}
-              rows={2}
-              className={inputClass}
-            />
+
+          <div className="grid gap-3">
+            <div className="flex flex-col">
+              <label htmlFor="cat-name" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Naziv
+              </label>
+              <input
+                id="cat-name"
+                name="name"
+                required
+                defaultValue={category?.name ?? ''}
+                className={inputClass}
+              />
+            </div>
+            {!category && (
+              <div className="flex flex-col">
+                <label htmlFor="cat-code" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                  Šifra
+                </label>
+                <input id="cat-code" name="code" required className={inputClass} />
+              </div>
+            )}
+            <div className="flex flex-col">
+              <label htmlFor="cat-desc" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Opis (opciono)
+              </label>
+              <textarea
+                id="cat-desc"
+                name="description"
+                defaultValue={category?.description ?? ''}
+                rows={2}
+                className={inputClass}
+              />
+            </div>
           </div>
-        </div>
+        </WriteLock>
 
         {error && (
           <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
@@ -798,9 +810,11 @@ function CategoryFormModal({
           >
             Otkaži
           </button>
-          <button type="submit" disabled={saving} className="btn-primary press">
-            {saving ? 'Čuvanje…' : 'Sačuvaj'}
-          </button>
+          <WriteLock>
+            <button type="submit" disabled={saving} className="btn-primary press">
+              {saving ? 'Čuvanje…' : 'Sačuvaj'}
+            </button>
+          </WriteLock>
         </div>
       </form>
     </div>
@@ -995,202 +1009,209 @@ function ProductFormModal({
           </button>
         </div>
 
-        <div className="mb-4 flex justify-center">
-          <label className="group relative flex aspect-[4/3] w-full max-w-xs cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-100 to-gray-200 text-gray-500 ring-1 ring-gray-200 focus-within:ring-2 focus-within:ring-primary-500 dark:from-gray-700 dark:to-gray-900 dark:text-gray-300 dark:ring-gray-700">
-            {previewUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={previewUrl} alt="" className="h-full w-full object-cover" />
-            ) : (
-              <div className="flex flex-col items-center gap-1.5">
-                <ImagePlus className="h-8 w-8" strokeWidth={1.5} aria-hidden="true" />
-                <span className="text-xs">Dodaj sliku</span>
-              </div>
-            )}
-            <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
-              <Upload className="h-6 w-6" aria-hidden="true" />
-            </span>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              aria-label="Slika proizvoda"
-              className="sr-only"
-              onChange={(e) => handleFileChange(e.target.files?.[0])}
-            />
-          </label>
-        </div>
-        {uploading && (
-          <p role="status" className="mb-2 text-center text-xs text-gray-500 dark:text-gray-400">
-            Otpremanje slike…
-          </p>
-        )}
+        <WriteLock>
+          <div className="mb-4 flex justify-center">
+            <label className="group relative flex aspect-[4/3] w-full max-w-xs cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-100 to-gray-200 text-gray-500 ring-1 ring-gray-200 focus-within:ring-2 focus-within:ring-primary-500 dark:from-gray-700 dark:to-gray-900 dark:text-gray-300 dark:ring-gray-700">
+              {previewUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={previewUrl} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex flex-col items-center gap-1.5">
+                  <ImagePlus className="h-8 w-8" strokeWidth={1.5} aria-hidden="true" />
+                  <span className="text-xs">Dodaj sliku</span>
+                </div>
+              )}
+              <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                <Upload className="h-6 w-6" aria-hidden="true" />
+              </span>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Slika proizvoda"
+                className="sr-only"
+                onChange={(e) => handleFileChange(e.target.files?.[0])}
+              />
+            </label>
+          </div>
+          {uploading && (
+            <p role="status" className="mb-2 text-center text-xs text-gray-500 dark:text-gray-400">
+              Otpremanje slike…
+            </p>
+          )}
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="flex flex-col sm:col-span-2">
-            <label htmlFor="prod-name" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Naziv
-            </label>
-            <input
-              id="prod-name"
-              name="name"
-              required
-              defaultValue={product?.name ?? ''}
-              className={inputClass}
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="prod-price" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Cena ({!product || product.currency === 'RSD' ? 'din.' : product.currency})
-            </label>
-            <input
-              id="prod-price"
-              name="price"
-              type="number"
-              step="0.01"
-              min="0"
-              required
-              defaultValue={priceDisplay}
-              className={inputClass}
-            />
-          </div>
-          <div className="flex flex-col">
-            <label
-              htmlFor="prod-category"
-              className="mb-1 text-xs text-gray-500 dark:text-gray-400"
-            >
-              Kategorija
-            </label>
-            <select
-              id="prod-category"
-              name="categoryId"
-              defaultValue={product?.categoryId ?? defaultCategoryId ?? ''}
-              className={inputClass}
-            >
-              <option value="">Bez kategorije</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex flex-col sm:col-span-2">
-            <label htmlFor="prod-desc" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Opis (opciono)
-            </label>
-            <textarea
-              id="prod-desc"
-              name="description"
-              defaultValue={product?.description ?? ''}
-              rows={2}
-              className={inputClass}
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="prod-station" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Kuhinjska stanica (opciono)
-            </label>
-            <input
-              id="prod-station"
-              name="kitchenStation"
-              defaultValue={product?.kitchenStation ?? ''}
-              className={inputClass}
-            />
-          </div>
-          <div className="flex flex-col">
-            <label
-              htmlFor="prod-allergens"
-              className="mb-1 text-xs text-gray-500 dark:text-gray-400"
-            >
-              Alergeni (odvojeni zarezom)
-            </label>
-            <input
-              id="prod-allergens"
-              name="allergens"
-              defaultValue={(product?.allergens ?? []).join(', ')}
-              className={inputClass}
-            />
-          </div>
-          <div className="flex flex-col sm:col-span-2">
-            <label htmlFor="prod-tags" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Oznake (odvojene zarezom)
-            </label>
-            <input
-              id="prod-tags"
-              name="tags"
-              defaultValue={(product?.tags ?? []).join(', ')}
-              className={inputClass}
-            />
-          </div>
-          {COGS_ENABLED && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-col sm:col-span-2">
+              <label htmlFor="prod-name" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Naziv
+              </label>
+              <input
+                id="prod-name"
+                name="name"
+                required
+                defaultValue={product?.name ?? ''}
+                className={inputClass}
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="prod-price" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Cena ({!product || product.currency === 'RSD' ? 'din.' : product.currency})
+              </label>
+              <input
+                id="prod-price"
+                name="price"
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                defaultValue={priceDisplay}
+                className={inputClass}
+              />
+            </div>
+            <div className="flex flex-col">
+              <label
+                htmlFor="prod-category"
+                className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+              >
+                Kategorija
+              </label>
+              <select
+                id="prod-category"
+                name="categoryId"
+                defaultValue={product?.categoryId ?? defaultCategoryId ?? ''}
+                className={inputClass}
+              >
+                <option value="">Bez kategorije</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col sm:col-span-2">
+              <label htmlFor="prod-desc" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Opis (opciono)
+              </label>
+              <textarea
+                id="prod-desc"
+                name="description"
+                defaultValue={product?.description ?? ''}
+                rows={2}
+                className={inputClass}
+              />
+            </div>
+            <div className="flex flex-col">
+              <label
+                htmlFor="prod-station"
+                className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+              >
+                Kuhinjska stanica (opciono)
+              </label>
+              <input
+                id="prod-station"
+                name="kitchenStation"
+                defaultValue={product?.kitchenStation ?? ''}
+                className={inputClass}
+              />
+            </div>
+            <div className="flex flex-col">
+              <label
+                htmlFor="prod-allergens"
+                className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+              >
+                Alergeni (odvojeni zarezom)
+              </label>
+              <input
+                id="prod-allergens"
+                name="allergens"
+                defaultValue={(product?.allergens ?? []).join(', ')}
+                className={inputClass}
+              />
+            </div>
+            <div className="flex flex-col sm:col-span-2">
+              <label htmlFor="prod-tags" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Oznake (odvojene zarezom)
+              </label>
+              <input
+                id="prod-tags"
+                name="tags"
+                defaultValue={(product?.tags ?? []).join(', ')}
+                className={inputClass}
+              />
+            </div>
+            {COGS_ENABLED && (
+              <fieldset className="sm:col-span-2">
+                <legend className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                  Ishod robe pri stornu
+                </legend>
+                {(
+                  [
+                    ['written_off', 'Otpis', 'Vraćeno jelo ne ide na zalihu (hrana).'],
+                    [
+                      'restocked',
+                      'Nazad na zalihu',
+                      'Pakovana roba se vraća na zalihu po snimljenoj ceni.',
+                    ],
+                  ] as const
+                ).map(([value, label, hint]) => (
+                  <label
+                    key={value}
+                    className="flex min-h-11 items-start gap-2 py-1 text-sm text-gray-800 dark:text-gray-200"
+                  >
+                    <input
+                      type="radio"
+                      name="refundDisposition"
+                      value={value}
+                      defaultChecked={(product?.refundDisposition ?? 'written_off') === value}
+                      className={`mt-0.5 h-5 w-5 ${focusRing}`}
+                    />
+                    <span>
+                      {label}
+                      <span className="block text-xs text-gray-500 dark:text-gray-400">{hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <fieldset className="sm:col-span-2">
               <legend className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-                Ishod robe pri stornu
+                Modifikatori (grupe opcija)
               </legend>
-              {(
-                [
-                  ['written_off', 'Otpis', 'Vraćeno jelo ne ide na zalihu (hrana).'],
-                  [
-                    'restocked',
-                    'Nazad na zalihu',
-                    'Pakovana roba se vraća na zalihu po snimljenoj ceni.',
-                  ],
-                ] as const
-              ).map(([value, label, hint]) => (
-                <label
-                  key={value}
-                  className="flex min-h-11 items-start gap-2 py-1 text-sm text-gray-800 dark:text-gray-200"
-                >
-                  <input
-                    type="radio"
-                    name="refundDisposition"
-                    value={value}
-                    defaultChecked={(product?.refundDisposition ?? 'written_off') === value}
-                    className={`mt-0.5 h-5 w-5 ${focusRing}`}
-                  />
-                  <span>
-                    {label}
-                    <span className="block text-xs text-gray-500 dark:text-gray-400">{hint}</span>
-                  </span>
-                </label>
-              ))}
+              {(groupsQuery.data ?? []).filter((g) => g.isActive || groupIds.includes(g.id))
+                .length === 0 && (
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  Još nema grupa. Napravite ih u odeljku Modifikatori.
+                </p>
+              )}
+              {(groupsQuery.data ?? [])
+                .filter((g) => g.isActive || groupIds.includes(g.id))
+                .map((g) => (
+                  <label
+                    key={g.id}
+                    className="flex min-h-11 items-center gap-2 text-sm text-gray-800 dark:text-gray-200"
+                  >
+                    <input
+                      type="checkbox"
+                      className="h-5 w-5"
+                      checked={groupIds.includes(g.id)}
+                      onChange={(e) =>
+                        setGroupIds((cur) =>
+                          e.target.checked ? [...cur, g.id] : cur.filter((x) => x !== g.id)
+                        )
+                      }
+                    />
+                    {g.name}
+                    {!g.isActive && (
+                      <span className="text-xs text-amber-700 dark:text-amber-300">
+                        (sakrivena)
+                      </span>
+                    )}
+                  </label>
+                ))}
             </fieldset>
-          )}
-          <fieldset className="sm:col-span-2">
-            <legend className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Modifikatori (grupe opcija)
-            </legend>
-            {(groupsQuery.data ?? []).filter((g) => g.isActive || groupIds.includes(g.id))
-              .length === 0 && (
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                Još nema grupa. Napravite ih u odeljku Modifikatori.
-              </p>
-            )}
-            {(groupsQuery.data ?? [])
-              .filter((g) => g.isActive || groupIds.includes(g.id))
-              .map((g) => (
-                <label
-                  key={g.id}
-                  className="flex min-h-11 items-center gap-2 text-sm text-gray-800 dark:text-gray-200"
-                >
-                  <input
-                    type="checkbox"
-                    className="h-5 w-5"
-                    checked={groupIds.includes(g.id)}
-                    onChange={(e) =>
-                      setGroupIds((cur) =>
-                        e.target.checked ? [...cur, g.id] : cur.filter((x) => x !== g.id)
-                      )
-                    }
-                  />
-                  {g.name}
-                  {!g.isActive && (
-                    <span className="text-xs text-amber-700 dark:text-amber-300">(sakrivena)</span>
-                  )}
-                </label>
-              ))}
-          </fieldset>
-        </div>
+          </div>
+        </WriteLock>
 
         {error && (
           <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
@@ -1207,9 +1228,11 @@ function ProductFormModal({
           >
             Otkaži
           </button>
-          <button type="submit" disabled={saving} className="btn-primary press">
-            {saving ? 'Čuvanje…' : 'Sačuvaj'}
-          </button>
+          <WriteLock>
+            <button type="submit" disabled={saving} className="btn-primary press">
+              {saving ? 'Čuvanje…' : 'Sačuvaj'}
+            </button>
+          </WriteLock>
         </div>
       </form>
     </div>

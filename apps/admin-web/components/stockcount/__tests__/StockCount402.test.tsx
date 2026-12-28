@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { setLicenceLockLevel } from '@/lib/licenceLock';
+import { isOff } from '@/lib/__tests__/licenceStates';
 import { CASES_402, lockLike, serverError } from '@/lib/__tests__/licence402Cases';
 import { apiClient } from '@/api/client';
 import type { StockCount, Warehouse } from '@/types';
@@ -84,8 +85,11 @@ describe.each(CASES_402)('stock count screen, $name', (c) => {
     );
     render(screenEl());
     const input = await screen.findByLabelText('Izbrojano: Kafa');
-    lockLike(c);
+    // The lock lands while a count is being typed: the input switches off, and a save that
+    // still gets through (value typed a moment before) is refused locally with the same text.
     fireEvent.change(input, { target: { value: '4' } });
+    act(() => lockLike(c));
+    expect(isOff(input)).toBe(true);
     fireEvent.blur(input);
     expect(await screen.findAllByText(c.text)).toHaveLength(1);
     expect(patch).toHaveBeenCalled();
@@ -111,13 +115,15 @@ describe.each(CASES_402)('stock count list, $name', (c) => {
     expect(screen.queryByText(/Popis nije pokrenut/)).toBeNull();
   });
 
-  it('refused start, pre-flight, list readable: once', async () => {
+  it('start under the lock: the button is off, nothing is sent', async () => {
     get.mockResolvedValue([]);
     render(tabEl());
     await screen.findByText('Nema popisa zaliha.');
-    lockLike(c);
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'w1' } });
+    expect(isOff(screen.getByRole('button', { name: 'Pokreni popis' }))).toBe(false);
+    act(() => lockLike(c));
+    expect(isOff(screen.getByRole('button', { name: 'Pokreni popis' }))).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Pokreni popis' }));
-    expect(await screen.findAllByText(c.text)).toHaveLength(1);
+    expect(post).not.toHaveBeenCalled();
   });
 });

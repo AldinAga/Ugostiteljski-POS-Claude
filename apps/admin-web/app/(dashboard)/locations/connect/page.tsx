@@ -37,6 +37,7 @@ import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
 import { QrCode } from '@/components/QrCode';
 import { PendingDevices } from './PendingDevices';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import type { DevicePairingCode, DeviceSummary, GatewayCandidate } from '@/types';
 
 type Step = 'location' | 'code' | 'devices';
@@ -426,6 +427,8 @@ export default function ConnectRestaurantPage() {
         </p>
       )}
 
+      <WriteLockNotice />
+
       <section
         key={step}
         className="admin-card p-6 motion-safe:animate-[wizard-in_260ms_cubic-bezier(0.23,1,0.32,1)]"
@@ -603,16 +606,18 @@ export default function ConnectRestaurantPage() {
                     </p>
                   )}
                 </div>
-                <button
-                  type="submit"
-                  className="btn-primary btn-shine inline-flex w-full items-center justify-center gap-2"
-                  disabled={!isWellFormedCode(typed) || claimGateway.isPending}
-                >
-                  {claimGateway.isPending && (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                  )}
-                  Poveži
-                </button>
+                <WriteLock>
+                  <button
+                    type="submit"
+                    className="btn-primary btn-shine inline-flex w-full items-center justify-center gap-2"
+                    disabled={!isWellFormedCode(typed) || claimGateway.isPending}
+                  >
+                    {claimGateway.isPending && (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                    )}
+                    Poveži
+                  </button>
+                </WriteLock>
               </div>
             )}
 
@@ -629,14 +634,16 @@ export default function ConnectRestaurantPage() {
                   Unesite drugi kod
                 </button>
               )}
-              <button
-                type="button"
-                onClick={createCode}
-                disabled={generate.isPending}
-                className="inline-flex min-h-11 items-center font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-60 dark:text-primary-300"
-              >
-                Gateway ne prikazuje kod?
-              </button>
+              <WriteLock>
+                <button
+                  type="button"
+                  onClick={createCode}
+                  disabled={generate.isPending}
+                  className="inline-flex min-h-11 items-center font-medium text-primary-600 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 disabled:opacity-60 dark:text-primary-300"
+                >
+                  Gateway ne prikazuje kod?
+                </button>
+              </WriteLock>
             </div>
           </form>
         )}
@@ -667,13 +674,15 @@ export default function ConnectRestaurantPage() {
               )}
               <div className="mt-4 flex justify-center gap-2">
                 {expired ? (
-                  <button
-                    type="button"
-                    className="btn-primary inline-flex items-center gap-2"
-                    onClick={createCode}
-                  >
-                    <RotateCcw className="h-4 w-4" aria-hidden /> Novi kod
-                  </button>
+                  <WriteLock>
+                    <button
+                      type="button"
+                      className="btn-primary inline-flex items-center gap-2"
+                      onClick={createCode}
+                    >
+                      <RotateCcw className="h-4 w-4" aria-hidden /> Novi kod
+                    </button>
+                  </WriteLock>
                 ) : (
                   <button
                     type="button"
@@ -711,18 +720,20 @@ export default function ConnectRestaurantPage() {
                   <ul className="grid gap-2 sm:grid-cols-2">
                     {candidates.map((c) => (
                       <li key={c.announceId}>
-                        <button
-                          type="button"
-                          onClick={() => chooseCandidate(c)}
-                          className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 text-left transition hover:border-primary-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 active:scale-[0.98] motion-reduce:active:scale-100 dark:border-white/10"
-                        >
-                          <span className="truncate font-medium text-gray-900 dark:text-white">
-                            {c.hostname}
-                          </span>
-                          <span className="font-mono text-sm font-bold tracking-widest text-primary-700 dark:text-primary-300">
-                            {c.fingerprint}
-                          </span>
-                        </button>
+                        <WriteLock>
+                          <button
+                            type="button"
+                            onClick={() => chooseCandidate(c)}
+                            className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 text-left transition hover:border-primary-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 active:scale-[0.98] motion-reduce:active:scale-100 dark:border-white/10"
+                          >
+                            <span className="truncate font-medium text-gray-900 dark:text-white">
+                              {c.hostname}
+                            </span>
+                            <span className="font-mono text-sm font-bold tracking-widest text-primary-700 dark:text-primary-300">
+                              {c.fingerprint}
+                            </span>
+                          </button>
+                        </WriteLock>
                       </li>
                     ))}
                   </ul>
@@ -789,13 +800,15 @@ export default function ConnectRestaurantPage() {
                   <StatusLabel device={gateway} now={now} stale={stale} />
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setConfirm({ kind: 'gateway' })}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
-              >
-                Zameni gateway
-              </button>
+              <WriteLock>
+                <button
+                  type="button"
+                  onClick={() => setConfirm({ kind: 'gateway' })}
+                  className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
+                >
+                  Zameni gateway
+                </button>
+              </WriteLock>
             </div>
             {confirm?.kind === 'gateway' && (
               <ConfirmBar
@@ -845,14 +858,16 @@ export default function ConnectRestaurantPage() {
                       </div>
                       <div className="flex items-center gap-3">
                         <StatusLabel device={t} now={now} stale={stale} />
-                        <button
-                          type="button"
-                          onClick={() => setConfirm({ kind: 'device', id: t.id })}
-                          aria-label={`Ukloni uređaj ${t.name}`}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden /> Ukloni uređaj
-                        </button>
+                        <WriteLock>
+                          <button
+                            type="button"
+                            onClick={() => setConfirm({ kind: 'device', id: t.id })}
+                            aria-label={`Ukloni uređaj ${t.name}`}
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden /> Ukloni uređaj
+                          </button>
+                        </WriteLock>
                       </div>
                     </div>
                     {confirm?.kind === 'device' && confirm.id === t.id && (
@@ -995,15 +1010,17 @@ function ConfirmBar({
         >
           Otkaži
         </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onConfirm}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-red-600 px-3 py-1.5 font-medium text-white transition hover:bg-red-700 disabled:opacity-60"
-        >
-          {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
-          Potvrdi
-        </button>
+        <WriteLock>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onConfirm}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-red-600 px-3 py-1.5 font-medium text-white transition hover:bg-red-700 disabled:opacity-60"
+          >
+            {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+            Potvrdi
+          </button>
+        </WriteLock>
       </div>
     </div>
   );
