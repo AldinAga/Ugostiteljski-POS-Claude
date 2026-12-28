@@ -289,3 +289,72 @@ test.describe('Kasa u grejsu i posle isteka licence, pravi gateway', () => {
     expect(created.status()).toBe(423);
   });
 });
+
+// The pre-bill ("Predračun") is the one print that needs no paid bill, so the lock has its own
+// rules for it: allowed for a bill that is still open, in every licence state, but only in the shape
+// the till sends, only for an open bill, and only a few times a minute.
+test.describe('Predračun pod svakom licencom, pravi gateway', () => {
+  test.beforeEach(async ({ page }) => {
+    await pairTill(page);
+  });
+
+  test.afterAll(async ({ request }) => {
+    await setLicence(request, 'open');
+  });
+
+  for (const mode of ['open', 'grace', 'expired', 'suspended', 'cancelled', 'revoked'] as const) {
+    test(`licenca ${mode}: predračun otvorenog računa se štampa`, async ({ page, request }) => {
+      await openAnotherBill(request);
+      await setLicence(request, mode);
+      const before = ((await (await request.get(`${CONTROL}/__ctl/prebills`)).json()) as string[])
+        .length;
+      await loginWithPin(page);
+      await expect(pos.tablesHeading(page)).toBeVisible();
+      await page.getByRole('button', { name: /^Sto 1, .*Zauzet$/ }).click();
+      await expect(pos.ordersHeading(page)).toBeVisible();
+
+      await page.getByRole('button', { name: /^Predračun/ }).click();
+      await expect(page.getByText('Predračun je poslat na štampač.')).toBeVisible();
+      await expect(page.getByText(/Predračun nije odštampan/)).toHaveCount(0);
+
+      // The gateway took it as one more pre-bill job (the id is the bill's, then the suffix).
+      const jobs = (await (await request.get(`${CONTROL}/__ctl/prebills`)).json()) as string[];
+      expect(jobs).toHaveLength(before + 1);
+      expect(jobs.at(-1)).toMatch(/^[0-9a-f-]{36}:pb:[0-9a-z]+$/);
+    });
+  }
+
+  test('pod blokadom: samo otvoren račun, samo oblik koji kasa šalje, pet u minuti', async ({
+    request,
+  }) => {
+    const open = await openAnotherBill(request);
+    await setLicence(request, 'suspended');
+    const send = (documentType: string, documentId: string, payload = 'AA==') =>
+      request.post('/print/jobs', {
+        headers: AUTH_HEADERS,
+        data: {
+          tenantId: TENANT_ID,
+          locationId: LOCATION_ID,
+          documentType,
+          documentId,
+          printerId: '88888888-8888-4888-8888-888888888801',
+          payload,
+        },
+      });
+
+    // Not the till's shape, not an open bill, a receipt label on an open bill, a huge payload.
+    expect((await send('prebill', open)).status()).toBe(423);
+    expect((await send('prebill', `${open}:pb:`)).status()).toBe(423);
+    expect((await send('prebill', `${crypto.randomUUID()}:pb:abc`)).status()).toBe(423);
+    expect((await send('receipt', open)).status()).toBe(423);
+    expect((await send('prebill', `${open}:pb:abc`, 'A'.repeat(16 * 1024 + 1))).status()).toBe(423);
+
+    // Five in a minute, then its own answer (not the lock's), so the till can say what is going on.
+    for (let i = 0; i < 5; i++) {
+      expect((await send('prebill', `${open}:pb:t${i}`)).status()).toBeLessThan(300);
+    }
+    const sixth = await send('prebill', `${open}:pb:t9`);
+    expect(sixth.status()).toBe(429);
+    expect(await sixth.json()).toMatchObject({ error: 'TooManyPreBills' });
+  });
+});

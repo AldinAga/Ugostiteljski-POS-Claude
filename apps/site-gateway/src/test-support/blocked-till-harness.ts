@@ -18,7 +18,16 @@ import { runMigrations } from '../database/migrate.js';
 import { createGateway } from '../core/gateway.js';
 import { DeviceAuthService, registerDeviceAuth, sha256Hex } from '../core/device-auth.js';
 import { EmployeeAssertionVerifier } from '../core/employee-assertion.js';
-import { HardLockManager, installHardLock, type HardLockState } from '../components/hard-lock.js';
+import {
+  HardLockManager,
+  installHardLock,
+  locationPrinterLookup,
+  openOrderLookup,
+  paidOrderLookup,
+  type HardLockState,
+} from '../components/hard-lock.js';
+import { PrintQueueService } from '../components/print/print-queue.service.js';
+import { registerPrintRoutes } from '../components/print/print-routes.js';
 import { LocalOrderService } from '../components/orders/local-order.service.js';
 import { registerOrderRoutes } from '../components/orders/order-routes.js';
 import { UnconfiguredCloudOrderClient } from '../components/orders/cloud-order-client.js';
@@ -149,6 +158,17 @@ const cloud = http.createServer((req, res) => {
     return json(res, 200, { id });
   }
   if (url.pathname === '/__ctl/seen') return json(res, 200, seen);
+  // The ids of the pre-bill jobs the gateway accepted (documentType 'prebill'), oldest first.
+  if (url.pathname === '/__ctl/prebills') {
+    const rows = db
+      .prepare(`SELECT document_id FROM print_jobs WHERE document_type = 'prebill' ORDER BY rowid`)
+      .all() as { document_id: string }[];
+    return json(
+      res,
+      200,
+      rows.map((r) => r.document_id)
+    );
+  }
 
   if (method === 'POST' && path === '/employees/verify-pin') {
     return json(
@@ -269,7 +289,17 @@ const cloud = http.createServer((req, res) => {
 });
 
 // ---- the gateway ------------------------------------------------------------
-const lock = new HardLockManager({} as Config, {} as never, logger);
+// The same lookups main.ts hands the real lock: a receipt only for a paid bill, a pre-bill only for
+// an open one, both to an active printer of this device's location.
+const lock = new HardLockManager(
+  {} as Config,
+  {
+    isPaidOrder: paidOrderLookup(db),
+    isOpenOrder: openOrderLookup(db),
+    isLocationPrinter: locationPrinterLookup(db),
+  } as never,
+  logger
+);
 lock.getHardLockState = async () => currentState();
 
 const gateway = createGateway({} as Config, logger);
@@ -303,6 +333,20 @@ fiscal.upsertProfile({
   fiscal_compliance_mode: 'optional',
 });
 registerFiscalRoutes(gateway, fiscal, logger, verifier, { splitByItem: false });
+// Print routes and one active default printer. The queue is never started, so a job is only
+// recorded (a test asks for it), and no network printer is contacted.
+const printQueue = new PrintQueueService(db, logger);
+printQueue.registerPrinter({
+  id: '88888888-8888-4888-8888-888888888801',
+  name: 'Šank',
+  locationId: LOCATION_ID,
+  connectionType: 'network',
+  connectionTarget: '127.0.0.1:9',
+  paperWidth: 80,
+  isDefault: true,
+  active: true,
+});
+registerPrintRoutes(gateway, printQueue, logger);
 registerOrderRoutes(gateway, orders, logger, verifier, new UnconfiguredCloudOrderClient());
 await registerAppHosting(gateway, { posDist, logger });
 await registerCloudProxy(gateway, {
