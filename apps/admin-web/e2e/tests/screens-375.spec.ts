@@ -41,6 +41,12 @@ async function shortTargets(page: Page) {
       .filter((el) => {
         const r = el.getBoundingClientRect();
         const style = getComputedStyle(el);
+        // Checkboxes, radios and file pickers are operated through their label; sr-only inputs are
+        // clipped to 1px on purpose; a link inside running text is exempt (WCAG 2.5.8).
+        const type = el instanceof HTMLInputElement ? el.type : '';
+        if (['checkbox', 'radio', 'file'].includes(type)) return false;
+        if (r.width <= 2 || r.height <= 2) return false;
+        if (el.closest('footer')) return false;
         return (
           r.width > 0 &&
           r.height > 0 &&

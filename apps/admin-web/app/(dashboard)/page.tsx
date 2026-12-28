@@ -219,7 +219,10 @@ export default function DashboardPage() {
             Prodaja zadnjih 7 dana
           </h2>
           {canViewReports && (
-            <Link href="/reports" className="text-sm text-primary-600 hover:underline">
+            <Link
+              href="/reports"
+              className="inline-flex min-h-11 items-center text-sm text-primary-600 hover:underline"
+            >
               Svi izveštaji
             </Link>
           )}

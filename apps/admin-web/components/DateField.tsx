@@ -150,7 +150,7 @@ export default function DateField({
           onChange={(e) => onType(e.target.value)}
           onBlur={onBlur}
           onInvalid={(e) => setError(e.currentTarget.validationMessage)}
-          className={`w-full rounded border py-2 pl-3 pr-10 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500 ${
+          className={`min-h-11 w-full rounded border py-2 pl-3 pr-10 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500 ${
             error ? 'border-red-500' : ''
           } ${className}`}
         />

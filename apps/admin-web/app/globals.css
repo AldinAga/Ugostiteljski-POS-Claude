@@ -327,7 +327,7 @@ body {
 
   /* Primary call-to-action: saffron fill, dark ink (white fails on saffron). */
   .btn-primary {
-    @apply rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white disabled:opacity-50 dark:focus-visible:ring-primary-500 dark:focus-visible:ring-offset-gray-950;
+    @apply min-h-11 rounded-xl bg-primary-500 px-4 py-2 text-sm font-semibold text-on-primary shadow-sm transition hover:bg-primary-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white disabled:opacity-50 dark:focus-visible:ring-primary-500 dark:focus-visible:ring-offset-gray-950;
   }
 
   /* Icon chip -- the little rounded-square backdrop behind a Lucide nav/brand icon. */

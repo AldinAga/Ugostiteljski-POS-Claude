@@ -115,7 +115,11 @@ function ModuleHistory({ moduleKey }: { moduleKey: string }) {
         <QueryErrorNotice error={q.error}>
           <p role="alert" className="text-red-600 dark:text-red-400">
             Istorija nije učitana.{' '}
-            <button type="button" onClick={() => q.refetch()} className="underline">
+            <button
+              type="button"
+              onClick={() => q.refetch()}
+              className="inline-flex min-h-11 items-center underline"
+            >
               Pokušaj ponovo
             </button>
           </p>
@@ -219,7 +223,11 @@ export function ModuleTogglesSection({ copy }: { copy: { intro: string; errorFal
         <QueryErrorNotice error={modulesQuery.error}>
           <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             Moduli nisu učitani.{' '}
-            <button type="button" onClick={() => modulesQuery.refetch()} className="underline">
+            <button
+              type="button"
+              onClick={() => modulesQuery.refetch()}
+              className="inline-flex min-h-11 items-center underline"
+            >
               Pokušaj ponovo
             </button>
           </p>
