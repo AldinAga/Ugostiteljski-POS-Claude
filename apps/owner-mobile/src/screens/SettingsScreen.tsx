@@ -7,6 +7,7 @@ import {
   ScrollView,
   Pressable,
   Alert,
+  Platform,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -16,6 +17,7 @@ import { THEME_PREFERENCES, ThemePreference } from '../utils/theme';
 import { MainStackParamList } from '../types';
 import { PushStatusRow } from '../components/PushStatusRow';
 import { PushPrefsSection } from '../notifications/PushPrefsSection';
+import { pushPrefsAvailable } from '../notifications/pushAvailability';
 import { config } from '../utils/config';
 import { useBackToTop } from '../components/BackToTop';
 
@@ -86,7 +88,7 @@ export function SettingsScreen() {
           </View>
         </View>
 
-        {config.features.push ? (
+        {pushPrefsAvailable(Platform.OS, config.features.push) ? (
           <View style={styles.section}>
             <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
               Obaveštenja
