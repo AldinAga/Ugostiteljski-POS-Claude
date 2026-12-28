@@ -8,6 +8,7 @@ vi.mock('@/routes', () => {
   const Stub = () => null;
   return {
     CustomerDisplayPage: Stub,
+    FiscalProfilePage: Stub,
     LoginPage: Stub,
     OrdersPage: Stub,
     PairingPage: Stub,
