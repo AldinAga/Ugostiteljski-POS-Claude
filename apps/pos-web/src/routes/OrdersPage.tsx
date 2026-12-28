@@ -20,6 +20,10 @@ import { prepAreaOf, type SelectedModifier } from '@/utils/modifierSelection';
 import { readableTextColor } from '@/utils/color';
 import { appPath } from '@/utils/gatewayMode';
 import { licenceLockHeadline, licenceLockMessage } from '@/utils/licenceLock';
+import { printPreBill } from '@/services/print';
+import { gatewayClient } from '@/api/gatewayClient';
+import type { PaymentSummary } from '@/features/payment/usePaymentSummary';
+import { getActiveTenantId } from '@/utils/tenant';
 
 const FALLBACK_CATEGORY_COLOR = '#f5a524';
 
@@ -45,6 +49,7 @@ export function OrdersPage() {
     isSending,
     error: cartError,
     orderId,
+    locationId,
     billChoices,
     chooseBill,
     addProduct,
@@ -56,6 +61,8 @@ export function OrdersPage() {
   const licenceLock = useLicenceLockStore((s) => s.lock);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [pendingProduct, setPendingProduct] = useState<Product | null>(null);
+  const [preBillBusy, setPreBillBusy] = useState(false);
+  const [preBillStatus, setPreBillStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const catalogRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -91,6 +98,71 @@ export function OrdersPage() {
   const pendingCount = items.filter((i) => i.status === 'pending').length;
   const hasSendableItems = pendingCount > 0;
   const canPay = items.length > 0 && orderStatus !== 'idle';
+  const billLines = items.filter((item) => item.status !== 'voided');
+  const canPrintPreBill = !!orderId && billLines.length > 0 && !preBillBusy;
+
+  // The pre-bill only shows what is owed: it pays nothing and closes nothing. What is owed comes
+  // from the gateway's ledger, read right before printing: a part-paid bill (480, paid 200) must
+  // ask for 280, not 480 again. If the ledger cannot be read nothing is printed, because any
+  // figure from the cart would be a guess at money. Failure is told as failure; "queued" is the
+  // most the till knows, so that is all the success text claims.
+  async function handlePreBill() {
+    if (!canPrintPreBill || !orderId) return;
+    setPreBillBusy(true);
+    setPreBillStatus(null);
+    const fail = (text: string) => setPreBillStatus({ ok: false, text });
+    try {
+      let summary: PaymentSummary;
+      try {
+        summary = await gatewayClient.get<PaymentSummary>(`/orders/${orderId}/payments`);
+        if (
+          typeof summary?.totalMinor !== 'number' ||
+          typeof summary.paidMinor !== 'number' ||
+          typeof summary.remainingMinor !== 'number'
+        ) {
+          throw new Error('unreadable ledger');
+        }
+      } catch {
+        fail('Predračun nije odštampan: stanje plaćanja nije moguće pročitati.');
+        return;
+      }
+      if (summary.closed) {
+        fail('Predračun nije odštampan: račun je već plaćen.');
+        return;
+      }
+      const linesMinor = billLines.reduce((sum, item) => sum + item.lineTotalMinor, 0);
+      if (summary.totalMinor !== linesMinor) {
+        fail(
+          'Predračun nije odštampan: stavke na kasi i račun se ne slažu. Otvorite račun ponovo.'
+        );
+        return;
+      }
+      try {
+        await printPreBill({
+          tenantId: getActiveTenantId(),
+          locationId: locationId ?? undefined,
+          orderId,
+          items: billLines.map((item) => ({
+            name: item.productName,
+            quantity: item.quantity,
+            unitPriceMinor: item.unitPriceMinor,
+            lineTotalMinor: item.lineTotalMinor,
+          })),
+          totalMinor: summary.totalMinor,
+          paidMinor: summary.paidMinor,
+          remainingMinor: summary.remainingMinor,
+          currency,
+          tableLabel,
+          requestedBy: user?.id,
+        });
+        setPreBillStatus({ ok: true, text: 'Predračun je poslat na štampač.' });
+      } catch {
+        fail('Predračun nije odštampan: štampač nije dostupan.');
+      }
+    } finally {
+      setPreBillBusy(false);
+    }
+  }
 
   async function handleConfirmItem(
     quantity: number,
@@ -407,6 +479,28 @@ export function OrdersPage() {
             >
               Naplati
             </TouchButton>
+            {/* Open bills only, and available under a licence lock: it changes nothing. */}
+            <TouchButton
+              variant="secondary"
+              size="lg"
+              fullWidth
+              disabled={!canPrintPreBill}
+              onClick={() => void handlePreBill()}
+            >
+              {preBillBusy ? 'Štampanje…' : 'Predračun (nije fiskalni račun)'}
+            </TouchButton>
+            {preBillStatus && (
+              <p
+                className={
+                  preBillStatus.ok
+                    ? 'pos-prebill-status'
+                    : 'pos-prebill-status banner banner--error'
+                }
+                role={preBillStatus.ok ? 'status' : 'alert'}
+              >
+                {preBillStatus.text}
+              </p>
+            )}
           </div>
         </aside>
       </div>

@@ -102,10 +102,28 @@ export interface HardLockDeps {
    * only to such a printer; without this dependency every print is refused (fail closed).
    */
   isLocationPrinter?: (scope: { locationId: string }, printerId: string) => boolean;
+  /**
+   * True when `orderId` is a bill of this tenant and location that is still open. While locked,
+   * POST /print/jobs also lets the cashier print the pre-bill (documentType 'prebill') of such a
+   * bill: the guest asks for it before paying, and it is no fiscal document. Without this
+   * dependency every pre-bill is refused (fail closed).
+   */
+  isOpenOrder?: (scope: { tenantId: string; locationId: string }, orderId: string) => boolean;
 }
 
 /** Largest base64 payload POST /print/jobs accepts while locked (a receipt, not a document). */
 export const LOCKED_PRINT_PAYLOAD_MAX = 64 * 1024;
+
+/**
+ * A pre-bill is a few lines of text, and under a lock it is the one print that needs no paid bill,
+ * so it is bounded harder: a smaller payload, and a few per bill per minute (a guest asks once or
+ * twice, a loop does not). The till names it "<orderId>:pb:<base-36 time>" (print.ts).
+ */
+export const LOCKED_PREBILL_PAYLOAD_MAX = 16 * 1024;
+export const LOCKED_PREBILL_MAX_PER_MINUTE = 5;
+const PREBILL_WINDOW_MS = 60_000;
+const PREBILL_TRACKED_BILLS_MAX = 500;
+const PREBILL_DOCUMENT_ID = /^(.+):pb:[0-9a-z]+$/;
 
 /** The isLocationPrinter dependency over the printers table; no location matches nothing. */
 export function locationPrinterLookup(
@@ -131,6 +149,19 @@ export function paidOrderLookup(db: Database.Database): NonNullable<HardLockDeps
       .prepare(
         `SELECT 1 FROM local_orders
           WHERE id = ? AND tenant_id = ? AND location_id = ? AND closed_at IS NOT NULL`
+      )
+      .get(orderId, scope.tenantId, scope.locationId) !== undefined;
+}
+
+/** The isOpenOrder dependency over local_orders: an unclosed bill of this tenant AND location. */
+export function openOrderLookup(db: Database.Database): NonNullable<HardLockDeps['isOpenOrder']> {
+  return (scope, orderId) =>
+    scope.tenantId !== '' &&
+    scope.locationId !== '' &&
+    db
+      .prepare(
+        `SELECT 1 FROM local_orders
+          WHERE id = ? AND tenant_id = ? AND location_id = ? AND closed_at IS NULL`
       )
       .get(orderId, scope.tenantId, scope.locationId) !== undefined;
 }
@@ -456,6 +487,8 @@ export class HardLockManager {
   private warnedAuditFailure = false;
   private lastWarnedReason: string | undefined;
   private lastWarnedMono: number | undefined;
+  /** Pre-bill print times per bill, newest last, for the per-minute limit while locked. */
+  private preBillStamps = new Map<string, number[]>();
 
   constructor(config: Config, deps: HardLockDeps, logger: Logger) {
     this.config = config;
@@ -995,20 +1028,32 @@ export class HardLockManager {
     const body = request.body as
       | { documentType?: unknown; documentId?: unknown; printerId?: unknown; payload?: unknown }
       | undefined;
+    const isPreBill = body?.documentType === 'prebill';
+    // A pre-bill's id carries a suffix (several may be printed for one bill); the bill is what
+    // comes before it, and only an id of exactly that shape is accepted.
+    const orderId =
+      typeof body?.documentId === 'string'
+        ? isPreBill
+          ? PREBILL_DOCUMENT_ID.exec(body.documentId)?.[1]
+          : body.documentId
+        : undefined;
     if (
-      body?.documentType === 'receipt' &&
-      typeof body.documentId === 'string' &&
-      body.documentId.length > 0 &&
-      typeof body.payload === 'string' &&
-      body.payload.length <= LOCKED_PRINT_PAYLOAD_MAX &&
+      (body?.documentType === 'receipt' || isPreBill) &&
+      orderId &&
+      typeof body?.payload === 'string' &&
+      body.payload.length <= (isPreBill ? LOCKED_PREBILL_PAYLOAD_MAX : LOCKED_PRINT_PAYLOAD_MAX) &&
       typeof body.printerId === 'string' &&
       request.tenantId &&
       this.deps.isLocationPrinter?.({ locationId: request.locationId ?? '' }, body.printerId) ===
         true &&
-      this.deps.isPaidOrder?.(
+      // A receipt is for a bill paid in full; a pre-bill is for one still open.
+      (isPreBill ? this.deps.isOpenOrder : this.deps.isPaidOrder)?.(
         { tenantId: request.tenantId, locationId: request.locationId ?? '' },
-        body.documentId
-      ) === true
+        orderId
+      ) === true &&
+      // Last, because it records the attempt: only a request that is otherwise allowed counts.
+      (!isPreBill ||
+        this.takePreBillSlot(`${request.tenantId}/${request.locationId ?? ''}/${orderId}`))
     ) {
       return;
     }
@@ -1023,6 +1068,26 @@ export class HardLockManager {
       requestedAction: 'print_receipt',
       retryAfter: 60,
     });
+  }
+
+  /** True and recorded when this bill may have another pre-bill printed within the minute. */
+  private takePreBillSlot(key: string): boolean {
+    const now = (this.deps.monotonicMs ?? (() => performance.now()))();
+    const recent = (this.preBillStamps.get(key) ?? []).filter((t) => now - t < PREBILL_WINDOW_MS);
+    if (recent.length >= LOCKED_PREBILL_MAX_PER_MINUTE) {
+      this.preBillStamps.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    // Re-insert so the Map's order is least recently used first, then trim it.
+    this.preBillStamps.delete(key);
+    this.preBillStamps.set(key, recent);
+    while (this.preBillStamps.size > PREBILL_TRACKED_BILLS_MAX) {
+      const oldest = this.preBillStamps.keys().next().value;
+      if (oldest === undefined) break;
+      this.preBillStamps.delete(oldest);
+    }
+    return true;
   }
 
   async forceRefresh(): Promise<HardLockState> {

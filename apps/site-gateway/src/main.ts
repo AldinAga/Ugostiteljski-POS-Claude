@@ -60,6 +60,7 @@ import {
   locationPrinterLookup,
   startLockTimer,
   paidOrderLookup,
+  openOrderLookup,
 } from './components/hard-lock.js';
 import { LicenceStore } from './licensing/licence-store.js';
 import { LicenceClient } from './licensing/licence-client.js';
@@ -216,6 +217,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       db,
       // A receipt may be printed while locked only for a bill of this location that is paid.
       isPaidOrder: paidOrderLookup(db),
+      isOpenOrder: openOrderLookup(db),
       isLocationPrinter: locationPrinterLookup(db),
     },
     logger
