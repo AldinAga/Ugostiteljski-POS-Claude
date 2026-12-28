@@ -147,7 +147,7 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
       )}
       <div>
         <h2 id="licence-heading" className="text-lg font-semibold admin-heading">
-          {stateLabel(status.state, status.reason)}
+          {stateLabel(status.state, status.reason, status.trial)}
         </h2>
         <p className="mt-1 text-sm text-gray-700 dark:text-gray-300">
           {stateExplanation(status.state, status.reason)}
