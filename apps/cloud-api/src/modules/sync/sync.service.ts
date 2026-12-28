@@ -188,6 +188,8 @@ interface OrderItemVoidedOfflinePayload extends OfflineVoidActor {
   locationId?: string;
   employeeId?: string | null;
   reason?: string | null;
+  /** Only when this void closed the bill: fiscal, training or non_fiscal. */
+  receiptKind?: string | null;
   /** Whether the item was already sent to the kitchen when the gateway voided it. */
   wasSent?: boolean;
 }
@@ -555,6 +557,27 @@ export class SyncService {
   }
 
   /**
+   * Marks the order with the kind of receipt the gateway closed it with. Absent or fiscal changes
+   * nothing. An unknown value is ignored with a warning (a newer gateway must never stall an outbox
+   * that carries money), which books the bill as fiscal, the pre-existing behaviour.
+   */
+  private async markReceiptKind(
+    tenantId: string,
+    orderId: string,
+    kind: string | null | undefined
+  ): Promise<void> {
+    if (!kind || kind === 'fiscal') return;
+    if (!(RECEIPT_KINDS as readonly string[]).includes(kind)) {
+      this.logger.warn(`Ignoring unknown receiptKind ${kind} on order ${orderId}`);
+      return;
+    }
+    await this.db
+      .update(schema.orders)
+      .set({ receiptKind: kind })
+      .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)));
+  }
+
+  /**
    * The location's first real fiscal receipt (the gateway closes its training mode with it). Written
    * once and never changed: a redelivery or a second event leaves the stored value alone, and the
    * location is the device's own, never a body field. The gateway checks this value before it lets
@@ -688,22 +711,7 @@ export class SyncService {
         businessDate: payload.businessDate,
       });
       // A bill opened in training mode is marked from the start, so an unpaid one never counts either.
-      if (payload.receiptKind && payload.receiptKind !== 'fiscal') {
-        if (!(RECEIPT_KINDS as readonly string[]).includes(payload.receiptKind)) {
-          await this.refuseEvent(
-            tenantId,
-            deviceId,
-            dto,
-            'SYNC_ORDER_REFUSED',
-            'invalid_receipt_kind',
-            `receiptKind ${payload.receiptKind}`
-          );
-        }
-        await this.db
-          .update(schema.orders)
-          .set({ receiptKind: payload.receiptKind })
-          .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)));
-      }
+      await this.markReceiptKind(tenantId, clientOrderId, payload.receiptKind);
     } catch (error) {
       this.logger.error(
         `Failed to apply order.created.offline for clientOrderId=${clientOrderId}: ${
@@ -868,18 +876,6 @@ export class SyncService {
       }
     }
 
-    const receiptKind = payload.receiptKind ?? 'fiscal';
-    if (!(RECEIPT_KINDS as readonly string[]).includes(receiptKind)) {
-      await this.refuseEvent(
-        tenantId,
-        deviceId,
-        dto,
-        'SYNC_PAYMENT_REFUSED',
-        'invalid_receipt_kind',
-        `receiptKind ${String(receiptKind)}`
-      );
-    }
-
     try {
       await this.paymentService.capturePayment({
         id: clientPaymentId,
@@ -903,13 +899,8 @@ export class SyncService {
         // overlapping sync payment is recorded (and logged) instead of rejected.
         enforceRemaining: false,
       });
-      // Only a non-default kind is written; the tenant filter keeps a forged order id of another tenant out.
-      if (receiptKind !== 'fiscal') {
-        await this.db
-          .update(schema.orders)
-          .set({ receiptKind })
-          .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)));
-      }
+      // The closing payment names the kind; earlier partial payments follow the order, so they are re-booked with it.
+      await this.markReceiptKind(tenantId, clientOrderId, payload.receiptKind);
     } catch (error) {
       this.logger.error(
         `Failed to apply order.payment_recorded.offline for clientOrderId=${clientOrderId} clientPaymentId=${clientPaymentId}: ${
@@ -1028,6 +1019,8 @@ export class SyncService {
         // the gateway's sent event preceded this void and the claim is wrong.
         allowSent: wasSent,
       });
+      // Present only when this void closed the bill (it was reduced to what is already paid).
+      await this.markReceiptKind(tenantId, clientOrderId, payload.receiptKind);
       return {};
     } catch (error) {
       if (error instanceof OrderNotOpenError) {
