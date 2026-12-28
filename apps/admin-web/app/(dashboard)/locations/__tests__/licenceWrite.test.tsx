@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
-import { WRITE_STATES, applyLicenceState, resetLicenceState, isOff } from '@/lib/__tests__/licenceStates';
+import {
+  WRITE_STATES,
+  applyLicenceState,
+  resetLicenceState,
+  isOff,
+} from '@/lib/__tests__/licenceStates';
 
 vi.mock('@/hooks', () => ({
   useLocations: () => ({
