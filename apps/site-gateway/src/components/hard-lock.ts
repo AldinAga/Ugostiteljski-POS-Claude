@@ -338,6 +338,9 @@ export const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; a
  * like the other allow-list routes: safe_mode and hard_lock pass alike.
  */
 const REFUND_ROUTE = /^\/fiscal\/invoices\/[^/]+\/refund$/;
+// A storno above the location's threshold needs a supervisor's PIN, which the till sends to cloud-api
+// through the gateway's /api/backend proxy; without this door that request would be 423 first.
+const APPROVAL_ROUTE = /^\/api\/backend\/auth\/approval-assertion$/;
 export function stornoPassesLock(
   state: Pick<HardLockState, 'isLocked' | 'reasonCode' | 'plainExpiry' | 'underlyingBlocked'>
 ): boolean {
@@ -1012,7 +1015,12 @@ export class HardLockManager {
       return;
     }
 
-    if (method === 'POST' && path !== null && REFUND_ROUTE.test(path) && stornoPassesLock(state)) {
+    if (
+      method === 'POST' &&
+      path !== null &&
+      (REFUND_ROUTE.test(path) || APPROVAL_ROUTE.test(path)) &&
+      stornoPassesLock(state)
+    ) {
       this.auditAllowlistPass(request.device?.id, method, path, 'fiscal_refund', state);
       return;
     }

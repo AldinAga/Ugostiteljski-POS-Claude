@@ -93,6 +93,7 @@ const ROUTE_OF_ACTION: Record<string, string> = {
   close_order: '/orders/o-1/payments',
   print_receipt: '/print/jobs',
   fiscal_refund: '/fiscal/invoices/f-1/refund',
+  fiscal_approval: '/api/backend/auth/approval-assertion',
 };
 
 /** What the till gets back for a business write: null = let through, else the 423 body. */
@@ -497,6 +498,7 @@ describe("owner's decision: a storno of an issued receipt passes an expired or s
         reasonCode: 'ENTITLEMENT_EXPIRED',
       });
       expect(await write(g, 'fiscal_refund')).toBeNull();
+      expect(await write(g, 'fiscal_approval')).toBeNull();
       expect(await write(g)).toMatchObject({ reasonCode: 'ENTITLEMENT_EXPIRED' });
     }
   );
@@ -507,6 +509,7 @@ describe("owner's decision: a storno of an issued receipt passes an expired or s
     await g.licence.refreshLicence();
     expect(await g.hardLock.forceRefresh()).toMatchObject({ reasonCode: 'ENTITLEMENT_SUSPENDED' });
     expect(await write(g, 'fiscal_refund')).toBeNull();
+    expect(await write(g, 'fiscal_approval')).toBeNull();
     expect(await write(g)).toMatchObject({ reasonCode: 'ENTITLEMENT_SUSPENDED' });
   });
 
@@ -516,6 +519,7 @@ describe("owner's decision: a storno of an issued receipt passes an expired or s
     await g.licence.refreshLicence();
     expect((await g.hardLock.forceRefresh()).isLocked).toBe(true);
     expect(await write(g, 'fiscal_refund')).toMatchObject({ reasonCode: 'ENTITLEMENT_EXPIRED' });
+    expect(await write(g, 'fiscal_approval')).toMatchObject({ reasonCode: 'ENTITLEMENT_EXPIRED' });
   });
 
   it('a licence the verifier refuses is not part of it either: the storno stays locked', async () => {
@@ -523,5 +527,6 @@ describe("owner's decision: a storno of an issued receipt passes an expired or s
     db.prepare('UPDATE installation_licence SET envelope = ?').run('{"format":2}');
     expect(g.licence.evaluate().state).toBe('INVALID');
     expect(await write(g, 'fiscal_refund')).toMatchObject({ reasonCode: 'ENTITLEMENT_MISSING' });
+    expect(await write(g, 'fiscal_approval')).toMatchObject({ reasonCode: 'ENTITLEMENT_MISSING' });
   });
 });

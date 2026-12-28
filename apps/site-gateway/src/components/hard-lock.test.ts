@@ -365,8 +365,10 @@ describe('hard lock: bypass attempts', () => {
   });
 
   it.each([
-    '/api/backend/auth/approval-assertion',
+    // approval-assertion is not here: a plain expiry lets a supervisor approve a storno (below).
     '/api/backend/employees',
+    '/api/backend/auth/approval-assertions',
+    '/api/backend/auth/refresh',
     '/api/backend/auth/login/discover',
   ])('other proxied auth writes stay locked: POST %s', async (url) => {
     const res = await app.inject({ method: 'POST', url });

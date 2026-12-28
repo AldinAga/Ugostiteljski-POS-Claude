@@ -64,6 +64,8 @@ const OPEN_WRITES: Array<[string, string]> = [
 
 /** A storno of a receipt already issued: open under an expiry and a suspension only. */
 const STORNO: [string, string] = ['POST', '/fiscal/invoices/doc-1/refund'];
+/** The supervisor's PIN for a storno above the threshold goes to cloud-api through the proxy. */
+const STORNO_APPROVAL: [string, string] = ['POST', '/api/backend/auth/approval-assertion'];
 
 /** Writes that are shut under every lock. */
 const SHUT_WRITES: Array<[string, string]> = [
@@ -109,6 +111,7 @@ describe('fiscal writes behind a licence lock', () => {
     app.post('/orders/:id/payments', record('pay'));
     app.post('/fiscal/invoices', record('issue'));
     app.post('/fiscal/invoices/:id/refund', record('refund'));
+    app.post('/api/backend/auth/approval-assertion', record('approval'));
     app.post('/fiscal/invoices/:id/copy', record('copy'));
     app.post('/fiscal/invoices/:id/resend', record('resend'));
     app.route({
@@ -131,10 +134,10 @@ describe('fiscal writes behind a licence lock', () => {
     app.inject({ method: method as 'POST', url, headers: till });
 
   it('control: with no lock every one of these routes reaches its handler', async () => {
-    for (const [method, url] of [...OPEN_WRITES, STORNO, ...SHUT_WRITES]) {
+    for (const [method, url] of [...OPEN_WRITES, STORNO, STORNO_APPROVAL, ...SHUT_WRITES]) {
       expect((await call(method, url)).statusCode, `${method} ${url}`).toBe(200);
     }
-    expect(reached).toHaveLength(OPEN_WRITES.length + 1 + SHUT_WRITES.length);
+    expect(reached).toHaveLength(OPEN_WRITES.length + 2 + SHUT_WRITES.length);
   });
 
   describe.each(LOCKS)('%s', (_name, locked) => {
@@ -150,17 +153,20 @@ describe('fiscal writes behind a licence lock', () => {
       }
     );
 
-    it('a storno of an issued receipt: open under an expiry or a suspension, 423 under every other lock', async () => {
-      const res = await call(...STORNO);
-      if (STORNO_OPEN.has(_name)) {
-        expect(res.statusCode).toBe(200);
-        expect(reached).toEqual(['refund']);
-      } else {
-        expect(res.statusCode).toBe(423);
-        expect(res.json()).toMatchObject({ error: 'Locked', reasonCode: locked.reasonCode });
-        expect(reached).toEqual([]);
+    it.each([STORNO, STORNO_APPROVAL])(
+      '%s %s: open under an expiry or a suspension, 423 under every other lock',
+      async (m, u) => {
+        const res = await call(m, u);
+        if (STORNO_OPEN.has(_name)) {
+          expect(res.statusCode).toBe(200);
+          expect(reached).toHaveLength(1);
+        } else {
+          expect(res.statusCode).toBe(423);
+          expect(res.json()).toMatchObject({ error: 'Locked', reasonCode: locked.reasonCode });
+          expect(reached).toEqual([]);
+        }
       }
-    });
+    );
 
     it.each(SHUT_WRITES)(
       '%s %s is 423 with the lock reason and never reaches a handler',
