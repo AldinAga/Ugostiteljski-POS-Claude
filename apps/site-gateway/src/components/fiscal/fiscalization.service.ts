@@ -1186,7 +1186,8 @@ export class FiscalizationService {
       }
       return {
         written: result.changes,
-        previous: [...new Set(before.map((r) => r.storno_approval_threshold_minor))],
+        // The column is NOT NULL DEFAULT 0; the row type marks it optional, hence the fallback.
+        previous: [...new Set(before.map((r) => r.storno_approval_threshold_minor ?? 0))],
       };
     })();
   }
