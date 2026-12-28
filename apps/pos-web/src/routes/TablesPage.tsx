@@ -15,7 +15,11 @@ import {
 } from '@/components';
 import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
-import { FISCAL_PERMISSIONS, hasPermission } from '@/features/fiscal/fiscalFlow';
+import {
+  FISCAL_PERMISSIONS,
+  TRAINING_PERMISSION,
+  hasPermission,
+} from '@/features/fiscal/fiscalFlow';
 import { useNow } from '@/hooks';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useLicenceLockStore } from '@/stores/licenceLock';
@@ -255,7 +259,7 @@ export function TablesPage() {
               Nedavni računi
             </TouchButton>
           )}
-          {canAddDevice(user?.permissions) && (
+          {hasPermission(user?.permissions, TRAINING_PERMISSION) && (
             <TouchButton
               variant="secondary"
               size="sm"

@@ -10,6 +10,9 @@ import { extractErrorMessage } from '@/utils/errors';
 import { licenceLockOf } from '@/utils/licenceLock';
 
 /** Permission keys the till flows are gated on (cloud-api seeds them; we consume by name). */
+/** Switching the test mode: the owner only (cloud-api catalog; the gateway asks for it in the signed assertion). */
+export const TRAINING_PERMISSION = 'fiscal.training.manage';
+
 export const FISCAL_PERMISSIONS = {
   refund: 'pos.payments.refund',
   copy: 'pos.fiscal.copy',
