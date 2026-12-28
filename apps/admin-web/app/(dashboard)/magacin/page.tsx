@@ -140,6 +140,8 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // React nulls event.currentTarget once the handler yields, so keep the form for the reset after the await.
+    const formEl = event.currentTarget;
     setError(null);
     setInvalid([]);
     const form = new FormData(event.currentTarget);
@@ -172,7 +174,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
       }
       setShowForm(false);
       setEditing(null);
-      event.currentTarget.reset();
+      formEl.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Čuvanje skladišta nije uspelo.');
     }
@@ -381,6 +383,8 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // React nulls event.currentTarget once the handler yields, so keep the form for the reset after the await.
+    const formEl = event.currentTarget;
     setError(null);
     setInvalid([]);
     const form = new FormData(event.currentTarget);
@@ -433,7 +437,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
       }
       setShowForm(false);
       setEditing(null);
-      event.currentTarget.reset();
+      formEl.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Čuvanje dobavljača nije uspelo.');
     }
@@ -691,6 +695,8 @@ function ProductsTab({
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // React nulls event.currentTarget once the handler yields, so keep the form for the reset after the await.
+    const formEl = event.currentTarget;
     setError(null);
     setInvalid([]);
     const form = new FormData(event.currentTarget);
@@ -750,7 +756,7 @@ function ProductsTab({
       }
       setShowForm(false);
       setEditing(null);
-      event.currentTarget.reset();
+      formEl.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Čuvanje artikla nije uspelo.');
     }
@@ -1123,6 +1129,8 @@ function MovementsTab({
 
   async function onAdjustment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // React nulls event.currentTarget once the handler yields, so keep the form for the reset after the await.
+    const formEl = event.currentTarget;
     setError(null);
     setInvalid([]);
     const form = new FormData(event.currentTarget);
@@ -1149,7 +1157,7 @@ function MovementsTab({
         quantityDelta,
         reason,
       });
-      event.currentTarget.reset();
+      formEl.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Korekcija nije uspela.');
     }
@@ -1157,6 +1165,8 @@ function MovementsTab({
 
   async function onWastage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // React nulls event.currentTarget once the handler yields, so keep the form for the reset after the await.
+    const formEl = event.currentTarget;
     setError(null);
     setInvalid([]);
     const form = new FormData(event.currentTarget);
@@ -1178,7 +1188,7 @@ function MovementsTab({
     }
     try {
       await recordWastage.mutateAsync({ inventoryProductId, warehouseId, quantityWasted, reason });
-      event.currentTarget.reset();
+      formEl.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Otpis nije uspeo.');
     }
@@ -1186,6 +1196,8 @@ function MovementsTab({
 
   async function onTransfer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // React nulls event.currentTarget once the handler yields, so keep the form for the reset after the await.
+    const formEl = event.currentTarget;
     setError(null);
     setInvalid([]);
     const form = new FormData(event.currentTarget);
@@ -1217,7 +1229,7 @@ function MovementsTab({
         toWarehouseId,
         quantity,
       });
-      event.currentTarget.reset();
+      formEl.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Transfer nije uspeo.');
     }
