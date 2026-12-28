@@ -739,7 +739,8 @@ export class FiscalizationService {
    * Bills closed as real fiscal ones for which no fiscal sale document exists, older than
    * `olderThanMinutes`: the till closed the bill but never called POST /fiscal/invoices (a crash, a
    * power-off), so a real sale is on the books with no receipt. A training or non-fiscal bill is not
-   * listed, and neither is a bill whose document exists in ANY state (a waiting or given-up one is
+   * listed, nor is a bill closed before receipt_kind existed (NULL): it may have been rung up by hand
+   * on a fiscal device, and a button would issue a second receipt for it. Neither is a bill whose document exists in ANY state (a waiting or given-up one is
    * already shown by the queue banner). Nothing is issued here: a person fiscalises each bill from
    * the till, which holds the items and tenders, so a retry can never issue a second receipt by
    * itself. Scoped by tenant and location in SQL; a zero-total bill has nothing to fiscalise.
@@ -752,7 +753,7 @@ export class FiscalizationService {
                   WHERE i.local_order_id = o.id AND i.status <> 'voided') AS totalMinor
            FROM local_orders o
           WHERE o.tenant_id = ? AND o.location_id = ? AND o.closed_at IS NOT NULL
-            AND COALESCE(o.receipt_kind, 'fiscal') = 'fiscal'
+            AND o.receipt_kind = 'fiscal'
             AND o.closed_at <= datetime('now', ?)
             AND NOT EXISTS (
               SELECT 1 FROM fiscal_documents d

@@ -750,11 +750,26 @@ describe('receipt choice and training mode', () => {
       expect(await listed()).toEqual([real]);
     });
 
-    it('another location never sees this location bills', async () => {
+    it('another location, or another tenant, never sees this location bills', async () => {
       const id = newOrder();
       await pay(id, 480);
       age(id, 10);
+      expect(await listed()).toEqual([id]);
       db.prepare(`UPDATE local_orders SET location_id = 'loc-elsewhere' WHERE id = ?`).run(id);
+      expect(await listed()).toEqual([]);
+      db.prepare(
+        `UPDATE local_orders SET location_id = ?, tenant_id = 'tenant-elsewhere' WHERE id = ?`
+      ).run(LOCATION, id);
+      expect(await listed()).toEqual([]);
+      db.prepare(`UPDATE local_orders SET tenant_id = ? WHERE id = ?`).run(TENANT, id);
+      expect(await listed()).toEqual([id]);
+    });
+
+    it('a bill closed before receipt_kind existed (NULL) is not listed: it may have been rung up by hand', async () => {
+      const id = newOrder();
+      await pay(id, 480);
+      age(id, 10);
+      db.prepare(`UPDATE local_orders SET receipt_kind = NULL WHERE id = ?`).run(id);
       expect(await listed()).toEqual([]);
     });
   });
