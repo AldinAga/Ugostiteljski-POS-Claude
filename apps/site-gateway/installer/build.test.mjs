@@ -235,7 +235,8 @@ describe('a production build stops without its trust inputs (A1)', () => {
       expect(message).toMatch(/UGPOS_UPDATE_TRUSTED_PUBLIC_KEY is not usable/);
       expect(message).not.toContain(value);
     }
-  });
+    // 15 s: 14 cases each parse a key; on a loaded CI runner this passed 5 s only by luck.
+  }, 15_000);
 
   it('keeps the key id rule of keygen.mjs and agrees with the gateway parser', () => {
     const keygen = readFileSync(new URL('./signing/keygen.mjs', import.meta.url), 'utf8');
