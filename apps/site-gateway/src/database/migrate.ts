@@ -7,7 +7,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 /** Exported so restore.ts can refuse a backup written by a newer gateway than this one. */
-export const SCHEMA_VERSION = 33;
+export const SCHEMA_VERSION = 34;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -298,6 +298,9 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
 
   // v32 -> v33: fiscal_resends is a new table (schema.sql creates it with IF NOT EXISTS), so there
   // is no ALTER step; a database already at v32 gets it because the bump re-runs schema.sql. A receipt resent before this version has no record, and none is invented.
+
+  // v33 -> v34: fiscal_profile_changes is a new table (schema.sql creates it with IF NOT EXISTS), so
+  // there is no ALTER step. A profile changed before this version has no record, and none is invented.
 }
 
 function tableExistsSync(db: Database.Database, table: string): boolean {

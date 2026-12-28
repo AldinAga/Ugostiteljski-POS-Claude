@@ -613,6 +613,36 @@ describe('runMigrations v30 — cloud board mirror', () => {
   });
 });
 
+describe('runMigrations v34 — fiscal profile change record', () => {
+  it('a v33 database gains fiscal_profile_changes, keeps its profile, and a second run changes nothing', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    db.exec(`DROP TABLE fiscal_profile_changes;
+             DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (33);`);
+    db.prepare(
+      `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider) VALUES ('p1', 't', 'l', 'mock')`
+    ).run();
+
+    runMigrations(db);
+
+    expect(columns(db, 'fiscal_profile_changes')).toEqual(
+      expect.arrayContaining(['profile_id', 'source', 'employee_id', 'before_json', 'after_json'])
+    );
+    expect(db.prepare('SELECT COUNT(*) AS c FROM fiscal_profiles').get()).toEqual({ c: 1 });
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(
+      SCHEMA_VERSION
+    );
+    db.prepare(
+      `INSERT INTO fiscal_profile_changes (id, profile_id, tenant_id, location_id, source, after_json)
+       VALUES ('c1', 'p1', 't', 'l', 'till', '{}')`
+    ).run();
+    db.exec('DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (33);');
+    runMigrations(db);
+    expect(db.prepare('SELECT COUNT(*) AS c FROM fiscal_profile_changes').get()).toEqual({ c: 1 });
+    db.close();
+  });
+});
+
 describe('runMigrations v33 — fiscal resend record', () => {
   it('a v32 database gains fiscal_resends, keeps its fiscal rows, and a second run changes nothing', () => {
     const db = new Database(':memory:');
