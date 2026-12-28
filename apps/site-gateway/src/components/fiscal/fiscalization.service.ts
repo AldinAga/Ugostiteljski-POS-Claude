@@ -127,6 +127,16 @@ export interface FiscalizationServiceOptions {
   pollIntervalMs?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
+  /**
+   * How many MORE times a receipt is tried, OUTAGE_RETRY_MS apart, after `maxAttempts` failures that
+   * all say "the PFR could not be reached or answered" (a retryable error). The first attempts are a
+   * quick burst for a blip; this tail is what a restaurant with the PFR box switched off for the
+   * evening needs, so the receipt is issued when the box returns instead of being given up on after
+   * 45 s. A rejection (never retryable) is still terminal at once. Default 288 (24 h); 0 = the old
+   * behaviour, give up after `maxAttempts`. Counted in attempts, not wall time, so it does not
+   * depend on the clock.
+   */
+  outageRetries?: number;
   batchSize?: number;
   /** Override provider resolution entirely (tests). Defaults to resolving per fiscal_profiles.provider. */
   provider?: FiscalizationProvider;
@@ -155,12 +165,21 @@ export interface FiscalizationServiceOptions {
 const DEFAULT_POLL_INTERVAL_MS = 2000;
 const DEFAULT_BATCH_SIZE = 5;
 const DEFAULT_COPY_DEDUPE_SECONDS = 30;
+/** After the quick burst, an unreachable PFR is retried this often (see `outageRetries`). */
+const OUTAGE_RETRY_MS = 5 * 60 * 1000;
+const DEFAULT_OUTAGE_RETRIES = 288;
 
 /** A document retried this many times, or waiting this long, means the PFR is down, not slow. */
 const OUTAGE_AFTER_ATTEMPTS = 3;
 const OUTAGE_AFTER_MS = 5 * 60 * 1000;
 /** A document that gave up keeps the queue degraded for a day: it is a receipt nobody will send. */
 const FAILED_TERMINAL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * last_error prefix of a document whose payment was voided while an earlier attempt may already
+ * have been taken by the PFR: it is not "never issued", a person must check the PFR first.
+ */
+export const PFR_CHECK_ERROR = 'PAYMENT_VOIDED_CHECK_PFR';
 
 export interface FiscalScope {
   tenantId: string;
@@ -171,6 +190,12 @@ export interface FiscalScope {
 export interface FiscalQueueStatus {
   waiting: number;
   failedTerminal: number;
+  /**
+   * Receipts whose payment was voided after an attempt that may have reached the PFR: not counted in
+   * failedTerminal (the cloud was not told "never issued"), but the operator must check the PFR.
+   * Same 24 h window as failedTerminal, counted from the moment it was parked.
+   */
+  needsPfrCheck: number;
   oldestWaitingSince?: string;
   /** A category, never the PFR's own message. */
   lastError?: 'timeout' | 'no_connection' | 'rejected' | 'other';
@@ -213,6 +238,8 @@ export interface FiscalDocumentSummary {
   /** How the document was paid; null when unknown (the till must not assume cash). */
   payments: FiscalTender[] | null;
   refundedBy: string | null;
+  /** The PFR may have issued this receipt although the till never saw it: check the PFR, do not say "not issued". */
+  needsPfrCheck: boolean;
 }
 
 /** The verified employee (from the cloud-signed assertion) who performs a storno or a copy. */
@@ -304,6 +331,7 @@ export class FiscalizationService {
   private readonly db: Database.Database;
   private readonly logger: Logger;
   private readonly retryPolicy: RetryPolicy;
+  private readonly outageRetries: number;
   private readonly pollIntervalMs: number;
   private readonly batchSize: number;
   private readonly explicitProvider: FiscalizationProvider | undefined;
@@ -339,6 +367,7 @@ export class FiscalizationService {
       baseBackoffMs: options.baseBackoffMs ?? DEFAULT_RETRY_POLICY.baseBackoffMs,
       maxBackoffMs: options.maxBackoffMs ?? DEFAULT_RETRY_POLICY.maxBackoffMs,
     };
+    this.outageRetries = Math.max(0, options.outageRetries ?? DEFAULT_OUTAGE_RETRIES);
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
     this.explicitProvider = options.provider;
@@ -732,8 +761,15 @@ export class FiscalizationService {
       )
       .all(tenantId, locationId, ...rest, limit)
       .map((row) => {
-        const r = row as Omit<FiscalDocumentSummary, 'payments'> & { payments: string | null };
-        return { ...r, payments: parseTender(r.payments) };
+        const r = row as Omit<FiscalDocumentSummary, 'payments' | 'needsPfrCheck'> & {
+          payments: string | null;
+        };
+        return {
+          ...r,
+          payments: parseTender(r.payments),
+          needsPfrCheck:
+            r.status === 'failed_terminal' && !!r.last_error?.startsWith(PFR_CHECK_ERROR),
+        };
       });
   }
 
@@ -1095,11 +1131,13 @@ export class FiscalizationService {
 
   /**
    * True when this gateway has the order and its captured payments no longer reach the receipt's
-   * total (a payment was voided). Only a normal sale is judged: an advance has no order payments
-   * here. An order this gateway does not know cannot be judged, so it is not refused on a guess.
+   * total (a payment was voided). Only a normal SALE is judged: an advance has no order payments
+   * here, and a storno (Refund, also invoice_type Normal) is issued precisely because the money was
+   * given back, so the order's payments are expected to have changed. An order this gateway does not
+   * know cannot be judged, so it is not refused on a guess.
    */
   private paymentNoLongerCovers(doc: FiscalDocumentRow): boolean {
-    if (doc.invoice_type !== 'Normal') return false;
+    if (doc.invoice_type !== 'Normal' || doc.transaction_type !== 'Sale') return false;
     const orderId = realOrderId(doc.order_id);
     const known = this.db
       .prepare(`SELECT 1 AS x FROM local_orders WHERE id = ? AND tenant_id = ? AND location_id = ?`)
@@ -1141,6 +1179,41 @@ export class FiscalizationService {
     return sumOf('Cash') !== taken('cash') || sumOf('Card') !== taken('card');
   }
 
+  /**
+   * Did an earlier attempt of this document leave without a definite answer? A request that timed
+   * out or lost the connection (no status), an empty 204 or a 5xx may have been taken by the PFR
+   * even though this gateway never saw the receipt. A 4xx is a refusal: nothing was issued.
+   * Attempts this gateway recorded without sending anything (the markers below) do not count.
+   */
+  private earlierAttemptMayHaveReachedPfr(documentId: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 AS x FROM fiscal_attempts
+          WHERE fiscal_document_id = ?
+            AND (http_status IS NULL OR http_status >= 500 OR http_status = 204)
+            AND COALESCE(error_message, '') NOT IN
+                ('PAYMENT_VOIDED', 'FISCAL_PROFILE_NOT_CONFIGURED', 'FISCAL_REQUEST_PAYLOAD_UNAVAILABLE')
+          LIMIT 1`
+      )
+      .get(documentId);
+  }
+
+  /**
+   * Stops the worker for good on a document whose payment is gone but which the PFR may already
+   * have issued. Terminal for the worker, but no fiscal.document.failed event: the cloud must not
+   * be told "never issued" about a receipt that may exist. The status guard keeps a racing result.
+   */
+  private parkForPfrCheck(documentId: string, attemptCount: number): void {
+    this.db
+      .prepare(
+        `UPDATE fiscal_documents
+            SET status = 'failed_terminal', attempt_count = ?, next_attempt_at = NULL,
+                last_error = 'PAYMENT_VOIDED_CHECK_PFR: uplata je poništena, a raniji pokušaj je možda stigao do PFR-a. Proverite u PFR-u da li je račun izdat.'
+          WHERE id = ? AND status IN ('pending', 'failed_retryable')`
+      )
+      .run(attemptCount, documentId);
+  }
+
   getActiveProfile(tenantId: string, locationId: string): FiscalProfileRow | null {
     const row = this.db
       .prepare(
@@ -1165,18 +1238,94 @@ export class FiscalizationService {
     return this.db.transaction(() => {
       const scope = tenantId ? 'location_id = ? AND tenant_id = ?' : 'location_id = ?';
       const args = tenantId ? [locationId, tenantId] : [locationId];
-      const rows = this.db
-        .prepare(`SELECT storno_approval_threshold_minor AS v FROM fiscal_profiles WHERE ${scope}`)
-        .all(...args) as Array<{ v: number }>;
-      if (rows.length === 0) return { written: 0, previous: [] };
+      const before = this.db
+        .prepare(`SELECT * FROM fiscal_profiles WHERE ${scope}`)
+        .all(...args) as FiscalProfileRow[];
+      if (before.length === 0) return { written: 0, previous: [] };
       const result = this.db
         .prepare(
           `UPDATE fiscal_profiles SET storno_approval_threshold_minor = ?, updated_at = datetime('now')
            WHERE ${scope}`
         )
         .run(thresholdMinor, ...args);
-      return { written: result.changes, previous: [...new Set(rows.map((r) => r.v))] };
+      // One record per profile whose value actually changed, written with the change itself.
+      for (const row of before) {
+        if (row.storno_approval_threshold_minor === thresholdMinor) continue;
+        this.recordProfileChange({
+          source: 'cloud',
+          before: row,
+          after: { ...row, storno_approval_threshold_minor: thresholdMinor },
+        });
+      }
+      return {
+        written: result.changes,
+        // The column is NOT NULL DEFAULT 0; the row type marks it optional, hence the fallback.
+        previous: [...new Set(before.map((r) => r.storno_approval_threshold_minor ?? 0))],
+      };
     })();
+  }
+
+  /** The fields of a profile worth keeping in its change record: never a key, only the ref's NAME. */
+  private profileSnapshot(p: FiscalProfileRow): string {
+    return JSON.stringify({
+      provider: p.provider,
+      baseUrl: p.base_url,
+      apiKeyRef: p.api_key_ref,
+      pfrType: p.pfr_type,
+      active: p.active,
+      fiscalComplianceMode: p.fiscal_compliance_mode,
+      stornoApprovalThresholdMinor: p.storno_approval_threshold_minor,
+    });
+  }
+
+  private recordProfileChange(entry: {
+    source: 'till' | 'cloud';
+    employeeId?: string;
+    deviceId?: string;
+    before: FiscalProfileRow | null;
+    after: FiscalProfileRow;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO fiscal_profile_changes (id, profile_id, tenant_id, location_id, source, employee_id, device_id, before_json, after_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        randomUUID(),
+        entry.after.id,
+        entry.after.tenant_id,
+        entry.after.location_id,
+        entry.source,
+        entry.employeeId ?? null,
+        entry.deviceId ?? null,
+        entry.before ? this.profileSnapshot(entry.before) : null,
+        this.profileSnapshot(entry.after)
+      );
+  }
+
+  /**
+   * upsertProfile plus the record of who changed what, in one transaction: a profile never changes
+   * without its record, and a failed record rolls the change back.
+   */
+  changeProfile(
+    profile: Parameters<FiscalizationService['upsertProfile']>[0],
+    by: { employeeId: string; deviceId?: string }
+  ): { profile: FiscalProfileRow; before: FiscalProfileRow | undefined } {
+    const result = this.db.transaction(() => {
+      const before = this.listProfiles(profile.tenant_id, profile.location_id).find(
+        (p) => p.id === profile.id
+      );
+      const after = this.upsertProfile(profile);
+      this.recordProfileChange({
+        source: 'till',
+        employeeId: by.employeeId,
+        deviceId: by.deviceId,
+        before: before ?? null,
+        after,
+      });
+      return { profile: after, before };
+    })();
+    return result;
   }
 
   /**
@@ -1466,6 +1615,18 @@ export class FiscalizationService {
         )
         .get(...params, sinceIso) as { c: number }
     ).c;
+    // Parked for a PFR check (see parkForPfrCheck): no failed event, so the window runs from the
+    // PAYMENT_VOIDED attempt written in the same step.
+    const needsPfrCheck = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS c FROM fiscal_documents
+            WHERE status = 'failed_terminal' AND last_error LIKE ?${where}
+              AND id IN (SELECT fiscal_document_id FROM fiscal_attempts
+                          WHERE error_message = 'PAYMENT_VOIDED' AND completed_at >= ?)`
+        )
+        .get(`${PFR_CHECK_ERROR}%`, ...params, sinceIso) as { c: number }
+    ).c;
     const last = this.db
       .prepare(
         `SELECT last_error FROM fiscal_documents
@@ -1483,6 +1644,7 @@ export class FiscalizationService {
     return {
       waiting: waiting.c,
       failedTerminal,
+      needsPfrCheck,
       ...(waiting.oldest && !Number.isNaN(oldestMs)
         ? { oldestWaitingSince: new Date(oldestMs).toISOString() }
         : {}),
@@ -1491,7 +1653,7 @@ export class FiscalizationService {
       // never retried) is a different problem: it makes the queue `degraded` but is not an
       // outage, so a fresh waiting receipt next to it must not read as "PFR nedostupan".
       outage,
-      degraded: outage || failedTerminal > 0,
+      degraded: outage || failedTerminal > 0 || needsPfrCheck > 0,
     };
   }
 
@@ -1555,6 +1717,25 @@ export class FiscalizationService {
       );
       return;
     }
+    // A receipt now waits up to 24 h for the PFR, so the money may be gone by the time it is sent.
+    // Same test as resend(): a fiscal receipt for a voided or re-taken payment would be a false one.
+    // No request is made. Terminal; the cloud is told it will never be issued ONLY when no earlier
+    // attempt can have reached the PFR. An attempt that timed out, lost the connection or got a 5xx
+    // may have been taken and the receipt issued, so that one is parked for a person to check at
+    // the PFR first (no failed event, a distinct error), never declared "never issued".
+    if (this.paymentNoLongerCovers(doc)) {
+      this.recordAttempt(doc.id, attemptCount, doc.request_payload ?? '{}', null, 'PAYMENT_VOIDED');
+      if (this.earlierAttemptMayHaveReachedPfr(doc.id)) {
+        this.parkForPfrCheck(doc.id, attemptCount);
+      } else {
+        this.fail(doc.id, attemptCount, 'PAYMENT_VOIDED', false);
+      }
+      this.logger.error(
+        { documentId: doc.id, orderId: doc.order_id },
+        'Payment of a waiting fiscal document was voided or changed; the receipt was NOT sent to the PFR'
+      );
+      return;
+    }
     const request = buildInvoiceRequest(
       {
         requestId: doc.id,
@@ -1566,10 +1747,15 @@ export class FiscalizationService {
     );
     const requestJson = JSON.stringify(request);
 
+    // Written BEFORE the request leaves, so a process that dies mid-send still leaves an attempt with
+    // no answer (http_status NULL). earlierAttemptMayHaveReachedPfr reads that as "may have been
+    // issued", and the operator is told to check the PFR instead of "never issued".
+    let attemptId: string | null = null;
     try {
       const provider = this.resolveProvider(profile);
+      attemptId = this.beginAttempt(doc.id, attemptCount, requestJson);
       const result = await provider.issueInvoice(profile, request);
-      this.recordAttempt(doc.id, attemptCount, requestJson, 200, null);
+      this.finishAttempt(attemptId, 200, null);
       if (this.succeed(doc.id, result)) this.enqueueOutboxEvent(doc);
     } catch (error) {
       if (error instanceof FiscalModeUnconfirmedError) {
@@ -1584,9 +1770,36 @@ export class FiscalizationService {
             error instanceof Error ? error.message : 'Unknown fiscal error',
             true
           );
-      this.recordAttempt(doc.id, attemptCount, requestJson, err.httpStatus ?? null, err.message);
+      if (attemptId) this.finishAttempt(attemptId, err.httpStatus ?? null, err.message);
+      else
+        this.recordAttempt(doc.id, attemptCount, requestJson, err.httpStatus ?? null, err.message);
       this.fail(doc.id, attemptCount, err.message, err.retryable);
     }
+  }
+
+  /** The attempt row for a request about to be sent: no status, no error, not completed. */
+  private beginAttempt(documentId: string, attemptCount: number, requestPayload: string): string {
+    const id = randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO fiscal_attempts (id, fiscal_document_id, attempt_count, request_payload)
+         VALUES (?, ?, ?, ?)`
+      )
+      .run(id, documentId, attemptCount, requestPayload);
+    return id;
+  }
+
+  private finishAttempt(
+    attemptId: string,
+    httpStatus: number | null,
+    errorMessage: string | null
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE fiscal_attempts SET http_status = ?, error_message = ?, completed_at = datetime('now')
+          WHERE id = ?`
+      )
+      .run(httpStatus, errorMessage, attemptId);
   }
 
   /**
@@ -1662,7 +1875,17 @@ export class FiscalizationService {
     errorMessage: string,
     retryable: boolean
   ): void {
-    const decision = retryDecision(attemptCount, retryable, this.retryPolicy);
+    let decision = retryDecision(attemptCount, retryable, this.retryPolicy);
+    // The burst of attempts is spent, but the PFR was only unreachable (retryable): keep the receipt
+    // in the queue and try again slowly rather than lose it. A rejection (retryable=false) never
+    // gets here, it stays terminal.
+    if (
+      decision.terminal &&
+      retryable &&
+      attemptCount < this.retryPolicy.maxAttempts + this.outageRetries
+    ) {
+      decision = { terminal: false, delayMs: OUTAGE_RETRY_MS };
+    }
     if (decision.terminal) {
       // The status guard makes the UPDATE the claim: only the call that actually moves the
       // document into failed_terminal emits the event, so it is sent once per document.

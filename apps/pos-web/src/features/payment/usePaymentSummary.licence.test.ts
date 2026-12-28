@@ -59,6 +59,24 @@ describe('paymentErrorMessage under a licence lock', () => {
     expect(paymentErrorMessage(err, 'record', 'RSD').message).toBe('Resource busy');
   });
 
+  // The void answer may be the only thing lost (504, dropped connection): "nije uspelo" would
+  // send the cashier to repeat a void that is already booked, or to believe the money stands.
+  it.each([
+    ['a dropped connection', Object.assign(new Error('Network Error'), { isAxiosError: true })],
+    ['a 500', failure(500, { error: 'Internal' })],
+    ['a 504 with an html body', failure(504, '<html>Gateway Time-out</html>')],
+  ])('a void after %s does not claim it failed', (_name, err) => {
+    const message = paymentErrorMessage(err, 'void', 'RSD').message;
+    expect(message).toContain('nije sigurno da je uplata stornirana');
+    expect(message).not.toContain('nije uspelo');
+  });
+
+  it('a recording after a 5xx keeps its retry wording: its idempotency key makes a repeat safe', () => {
+    expect(paymentErrorMessage(failure(504, ''), 'record', 'RSD').message).toBe(
+      'Naplata nije uspela. Pokušajte ponovo.'
+    );
+  });
+
   it('keeps the business refusals as they were', () => {
     const over = failure(409, { error: 'x', code: 'OVERPAYMENT', remainingMinor: 500 });
     expect(paymentErrorMessage(over, 'record', 'RSD').code).toBe('OVERPAYMENT');

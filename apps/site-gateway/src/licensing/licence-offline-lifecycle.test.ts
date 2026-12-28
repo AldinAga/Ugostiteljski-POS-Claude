@@ -590,6 +590,60 @@ describe('licence lifecycle: variants that matter offline', () => {
   );
 
   it(
+    '(b2) the clock turned back to a day the licence was still valid, after it expired: locked as CLOCK_TAMPER_SUSPECTED over the till, also after a restart, with no network; set right again it is the plain expiry',
+    LONG,
+    async () => {
+      await world();
+      await advanceTo(LOSS);
+      double.offline = true;
+
+      // Hour 100: past grace_until (hour 96). Plain expiry: new orders refused, closing a bill and reads open.
+      await advanceTo(hoursAfterLoss(100));
+      expect(await probe()).toMatchObject({
+        state: 'EXPIRED',
+        reasonCode: 'ENTITLEMENT_EXPIRED',
+        plainExpiry: true,
+        write: 423,
+        pay: 200,
+        read: 200,
+      });
+
+      // The date is turned back to hour 40, a day on which this very licence was valid. If the stored
+      // watermark did not hold, orders would open again.
+      vi.setSystemTime(hoursAfterLoss(40));
+      const tampered = await probe();
+      expect(tampered).toMatchObject({
+        locked: true,
+        reasonCode: 'CLOCK_TAMPER_SUSPECTED',
+        write: 423,
+      });
+      expect(gw.licence.decide('orders')).toMatchObject({ allowed: false });
+
+      // The restart does not wash it out: the watermark is in the file, the clock is still wrong.
+      await restart();
+      attempts = [];
+      const after = await probe();
+      expect(after).toMatchObject({
+        locked: true,
+        reasonCode: 'CLOCK_TAMPER_SUSPECTED',
+        write: 423,
+      });
+      expect(gw.licence.decide('orders')).toMatchObject({ allowed: false });
+      expect(attempts).toEqual([]);
+
+      // The clock is set right: back to the plain expiry, not to a valid licence.
+      vi.setSystemTime(hoursAfterLoss(101));
+      expect(await probe()).toMatchObject({
+        state: 'EXPIRED',
+        reasonCode: 'ENTITLEMENT_EXPIRED',
+        write: 423,
+        pay: 200,
+        read: 200,
+      });
+    }
+  );
+
+  it(
     '(c) a renewal that arrives while still in grace never locks anything and clears the banner',
     LONG,
     async () => {

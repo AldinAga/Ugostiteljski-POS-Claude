@@ -24,6 +24,9 @@ vi.mock('@/components', () => ({
 }));
 vi.mock('@/components/Footer', () => ({ Footer: () => null }));
 vi.mock('@/components/MigrationBanner', () => ({ MigrationBanner: () => null }));
+vi.mock('@/components/LicenceExpiryBanner', () => ({
+  LicenceExpiryBanner: () => <div data-testid="expiry-banner" />,
+}));
 
 import { App } from './App';
 import { useAuthStore, usePairingStore } from '@/stores';
@@ -59,5 +62,17 @@ describe('App shell', () => {
       root.render(<App />);
     });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('nema potvrđen fiskalni');
+  });
+
+  it.each([
+    ['/tables', true],
+    ['/customer-display', false],
+    ['/pairing', false],
+  ])('shows the licence expiry banner on %s: %s', async (path, shown) => {
+    window.history.pushState({}, '', path);
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(host.querySelector('[data-testid="expiry-banner"]') !== null).toBe(shown);
   });
 });

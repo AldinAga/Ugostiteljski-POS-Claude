@@ -13,3 +13,4 @@ export {
   NotEntitledState,
 } from './ScreenState';
 export { LicenceLockBanner } from './LicenceLockBanner';
+export { LicenceLockLayout } from './LicenceLockLayout';

@@ -6,6 +6,7 @@ import {
   formatMinorAsRsd,
   readThresholdMinor,
   setPref,
+  loadErrorText,
   pushBlockedReason,
   type PrefDeps,
 } from './rulePrefs';
@@ -126,11 +127,58 @@ describe('setPref enabling', () => {
   });
 });
 
+describe('setPref under a licence lock (matrica akcija po stanju)', () => {
+  const refusal = (data: Record<string, unknown>) =>
+    Object.assign(new Error('Request failed with status code 402'), {
+      response: { status: 402, data: { statusCode: 402, message: 'x', ...data } },
+    });
+  const cases: Array<[string, Record<string, unknown>, string]> = [
+    [
+      'expired (read_only)',
+      { code: 'subscription_expired', reason: 'expired' },
+      'Licenca je istekla',
+    ],
+    ['suspended', { code: 'licence_blocked', reason: 'suspended' }, 'Licenca je suspendovana'],
+    ['revoked', { code: 'licence_blocked', reason: 'revoked' }, 'Licenca je opozvana'],
+    ['cancelled', { code: 'licence_blocked', reason: 'cancelled' }, 'Pretplata je otkazana'],
+    ['NONE', { code: 'no_entitlement' }, 'Licenca nije aktivna'],
+  ];
+  it.each(cases)('%s: saving says why and who to ask, no raw error', async (_n, data, title) => {
+    const d = deps({ updateRule: vi.fn().mockRejectedValue(refusal(data)) });
+    const res = await setPref(d, daily, rule(), false);
+    expect(res.ok).toBe(false);
+    const reason = (res as { reason: string }).reason;
+    expect(reason).toContain(title);
+    expect(reason).toContain('Obratite se podršci');
+    expect(reason).not.toMatch(/status code|402/);
+  });
+});
+
 describe('setPref disabling', () => {
   it('works even when push is not registered and sends only enabled:false', async () => {
     const d = deps({ pushStatus: { state: 'denied' } });
     const res = await setPref(d, void_, rule({ enabled: true }), false);
     expect(res.ok).toBe(true);
     expect(d.updateRule).toHaveBeenCalledWith('r1', { enabled: false });
+  });
+});
+
+describe('loadErrorText (GET notification-rules pod licencnom bravom)', () => {
+  const refusal = (data: Record<string, unknown>) =>
+    Object.assign(new Error('Request failed with status code 402'), {
+      response: { status: 402, data: { statusCode: 402, message: 'x', ...data } },
+    });
+  it.each([
+    ['expired', { code: 'subscription_expired', reason: 'expired' }, 'Licenca je istekla'],
+    ['suspended', { code: 'licence_blocked', reason: 'suspended' }, 'Licenca je suspendovana'],
+    ['NONE', { code: 'no_entitlement' }, 'Licenca nije aktivna'],
+  ])('%s: says why, never the raw axios text', (_n, data, title) => {
+    const text = loadErrorText(refusal(data));
+    expect(text).toContain(title);
+    expect(text).not.toMatch(/status code|402/);
+  });
+  it('keeps the server message for a real outage and a fallback for non-errors', () => {
+    expect(loadErrorText(new Error('Network Error'))).toBe('Network Error');
+    expect(loadErrorText(undefined)).toBe('Učitavanje podešavanja nije uspelo.');
   });
 });

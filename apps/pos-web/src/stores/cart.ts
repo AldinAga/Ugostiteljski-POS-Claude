@@ -116,16 +116,46 @@ function mapOrder(order: OrderResponse) {
  * which extractErrorMessage -- written for cloud-api's `{ message }` -- would turn into a bare
  * "Greška servera (409)". The codes a removal can meet get a sentence saying what to do.
  */
-function removeItemErrorMessage(err: unknown): string {
-  const data = (err as { response?: { data?: { error?: unknown; code?: unknown } } } | null)
-    ?.response?.data;
+function removeItemResponse(err: unknown) {
+  return (
+    err as { response?: { status?: number; data?: { error?: unknown; code?: unknown } } } | null
+  )?.response;
+}
+
+/** No answer, or a 5xx/504 from the gateway or a proxy in front of it: the answer may be all that was lost. */
+function isLostAnswer(err: unknown): boolean {
+  const response = removeItemResponse(err);
+  return !response || typeof response.status !== 'number' || response.status >= 500;
+}
+
+/**
+ * Failures after which the till's copy of the bill cannot be trusted, so the cart re-reads it by
+ * itself: the removal may have been booked (lost answer), or the line is already gone (the
+ * message used to say "osvežite", and this screen has no button for that).
+ */
+function needsBillReload(err: unknown): boolean {
+  return isLostAnswer(err) || removeItemResponse(err)?.data?.code === 'ITEM_NOT_FOUND';
+}
+
+function removeItemErrorMessage(err: unknown, reloaded = false): string {
+  const response = removeItemResponse(err);
+  // The removal may have been booked and only its answer lost. "Neuspešno" would be a claim we
+  // cannot make.
+  if (isLostAnswer(err)) {
+    return reloaded
+      ? 'Veza je prekinuta ili je server zakasnio. Račun je ponovo učitan: proverite da li je stavka uklonjena pre nego što pokušate ponovo.'
+      : 'Veza je prekinuta ili je server zakasnio: nije sigurno da je stavka uklonjena, a račun nije mogao da se ponovo učita. Vratite se na sto i otvorite račun ponovo.';
+  }
+  const data = response?.data;
   switch (data?.code) {
     case 'ORDER_CLOSED':
       return 'Račun je već plaćen — stavka se više ne može ukloniti.';
     case 'ITEM_VOID_BELOW_PAID':
       return 'Stavka je već plaćena — prvo stornirajte uplatu u naplati.';
     case 'ITEM_NOT_FOUND':
-      return 'Stavka nije pronađena. Osvežite narudžbu.';
+      return reloaded
+        ? 'Stavka nije pronađena; račun je ponovo učitan.'
+        : 'Stavka nije pronađena. Vratite se na sto i otvorite račun ponovo.';
   }
   if (typeof data?.error === 'string') return data.error;
   return extractErrorMessage(err, 'Neuspešno uklanjanje artikla.');
@@ -656,10 +686,29 @@ export const useCartStore = create<CartState>((set, get) => {
           isAddingItem: false,
         });
       } catch (err) {
-        setIfCurrent(generation, {
-          isAddingItem: false,
-          error: removeItemErrorMessage(err),
-        });
+        if (!needsBillReload(err)) {
+          setIfCurrent(generation, { isAddingItem: false, error: removeItemErrorMessage(err) });
+          return;
+        }
+        // Show the gateway's own copy of the bill, so the cashier sees whether the line is gone
+        // instead of being told to refresh on a screen with no refresh control.
+        try {
+          const fresh = await gatewayClient.get<OrderResponse>(`/orders/${orderId}/local`);
+          // An answer without a line list is not a bill: keep the cart as it is rather than empty it.
+          if (!Array.isArray(fresh?.items)) throw new Error('unreadable order response');
+          const mapped = mapOrder(fresh);
+          setIfCurrent(generation, {
+            revision: mapped.revision,
+            status: mapped.status,
+            items: mapped.items,
+            totalMinor: mapped.totalMinor,
+            currency: mapped.currency,
+            isAddingItem: false,
+            error: removeItemErrorMessage(err, true),
+          });
+        } catch {
+          setIfCurrent(generation, { isAddingItem: false, error: removeItemErrorMessage(err) });
+        }
       }
     },
 

@@ -126,6 +126,14 @@ export function paymentErrorMessage(
       return new PaymentRequestError('Uplata nije pronađena. Osvežite spisak uplata.', code);
   }
 
+  if (action === 'void' && (!res || res.status >= 500)) {
+    // A void has no idempotency key to retry safely, and the answer may be all that was lost
+    // (504 from a proxy, a dropped connection): "nije uspelo" would be a claim we cannot make.
+    return new PaymentRequestError(
+      'Veza je prekinuta ili je server zakasnio: nije sigurno da je uplata stornirana. Proverite spisak uplata pre nego što pokušate ponovo.',
+      null
+    );
+  }
   if (!res || res.status >= 500) {
     // Transport failures keep the existing, tested wording ("Nema veze sa serverom…").
     return new PaymentRequestError(
@@ -190,10 +198,13 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
       setSummary(next);
       setLoadError(null);
     } catch (err) {
+      const lock = licenceLockOf(err);
       setLoadError(
-        responseOf(err)
-          ? 'Uplate za ovaj račun trenutno nije moguće učitati.'
-          : extractErrorMessage(err, 'Uplate za ovaj račun trenutno nije moguće učitati.')
+        lock
+          ? `${licenceLockHeadline(lock)} Uplate za ovaj račun trenutno nije moguće učitati.`
+          : responseOf(err)
+            ? 'Uplate za ovaj račun trenutno nije moguće učitati.'
+            : extractErrorMessage(err, 'Uplate za ovaj račun trenutno nije moguće učitati.')
       );
     } finally {
       setLoading(false);
@@ -263,7 +274,8 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
       } catch (err) {
         const failure = paymentErrorMessage(err, 'void', currency);
         setError(failure.message);
-        if (failure.code) void refresh();
+        // Any failure: a refusal means the ledger moved, a lost answer means the void may be in it.
+        void refresh();
         throw failure;
       }
     },

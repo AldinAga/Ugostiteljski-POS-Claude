@@ -387,6 +387,11 @@ type ListOmitted =
 export interface FiscalDocumentListItem
   extends Omit<FiscalDocument, ListOmitted>, Partial<Pick<FiscalDocument, ListOmitted>> {
   refundedBy: string | null;
+  /**
+   * Set by the gateway on a document it gave up on after a request may have reached the PFR: the
+   * receipt may exist there, so the till must not say it was not issued. Absent on an older gateway.
+   */
+  needsPfrCheck?: boolean;
 }
 
 /** Documents of one order (or one advance key), so the till shows real state, not a guess. */
@@ -419,6 +424,8 @@ export async function listRecentFiscalDocuments(limit = 50): Promise<FiscalDocum
 export interface FiscalQueueStatus {
   waiting: number;
   failedTerminal: number;
+  /** Receipts parked because the payment changed after a request that may have reached the PFR. Absent on an older gateway. */
+  needsPfrCheck?: number;
   oldestWaitingSince?: string;
   lastError?: 'timeout' | 'no_connection' | 'rejected' | 'other';
   /** Receipts wait for the PFR and it has been long enough to call it an outage. */

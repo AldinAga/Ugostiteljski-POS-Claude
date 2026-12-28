@@ -29,8 +29,18 @@ const CONTROLS: Array<[string, string[], string[]]> = [
   ['.lang-switcher-btn', ['min-width', 'width'], ['min-height', 'height']],
   ['.guest-cart-item-note', [], ['min-height', 'height']],
   ['.option-chip', [], ['min-height', 'height']],
+  ['.allergen-filter-chip', [], ['min-height', 'height']],
   ['.guest-submit-button', [], ['min-height', 'height']],
 ];
+
+// The loading placeholder must stop animating for guests who prefer reduced motion.
+describe('menu skeleton', () => {
+  it('disables its shimmer under prefers-reduced-motion', () => {
+    expect(css).toMatch(
+      /prefers-reduced-motion: reduce\)\s*\{\s*\.product-card-skeleton\s*\{\s*animation:\s*none/
+    );
+  });
+});
 
 describe('touch targets', () => {
   it.each(CONTROLS)('%s is at least 48 px', (selector, w, h) => {

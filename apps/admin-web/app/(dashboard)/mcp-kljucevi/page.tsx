@@ -11,6 +11,7 @@ import { copyText, selectElementText } from '@/lib/clipboard';
 import {
   EXPIRY_DAYS_DEFAULT,
   EXPIRY_DAYS_MAX,
+  KEY_NEVER_COPY,
   SCOPE_COPY,
   SCOPE_LABEL,
   STATUS_LABEL,
@@ -240,6 +241,7 @@ function McpKeysContent() {
                   </span>
                 </label>
               ))}
+              <p className="text-sm text-gray-600 dark:text-gray-300">{KEY_NEVER_COPY}</p>
             </fieldset>
 
             <div className="flex flex-col">

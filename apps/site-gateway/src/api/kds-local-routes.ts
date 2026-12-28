@@ -95,7 +95,22 @@ export interface LocalKdsRouteDeps {
    * differently: the cloud's board is overlaid with the local bumps it has not heard yet.
    */
   serveLocalWhilePending?: boolean;
+  /** Hands the local board builder to the local kitchen socket once the routes are registered. */
+  onLocalBoard?: (build: LocalBoardFn) => void;
 }
+
+/**
+ * The body GET /api/backend/kds/board answers from the gateway's own data, for the local kitchen
+ * socket (/ws/kds-local) to send as board:sync. 'refused' = the cloud has refused this screen, which
+ * a refused terminal must not be shown a board past.
+ */
+export type LocalBoardResult =
+  { kind: 'board'; body: Record<string, unknown> } | { kind: 'refused' };
+export type LocalBoardFn = (
+  kds: KdsScope,
+  stationId: string | undefined,
+  licenceLock: 'expired' | null
+) => LocalBoardResult;
 
 const BUMP_TARGETS = new Set(['preparing', 'ready']);
 const DEFAULT_STALE_BOARD_MS = 15_000;
@@ -388,15 +403,13 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
     return { keys, code, stationFilter };
   };
 
-  const serveLocal = (
-    request: FastifyRequest,
-    reply: FastifyReply,
+  /** The gateway's own board as a plain body: what the route sends and the local socket pushes. */
+  const localBoardBody = (
+    request: Pick<FastifyRequest, 'log'>,
     kds: KdsScope,
     stationId: string | undefined,
     licenceLock: 'expired' | null
-  ) => {
-    const refused = replayRefusal(reply, kds);
-    if (refused) return refused;
+  ): Record<string, unknown> => {
     const { keys, code, stationFilter } = resolveStation(stationId);
     if (stationFilter === 'unresolved') {
       request.log.warn?.(
@@ -405,7 +418,7 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       );
     }
     const board = deps.service.board(kds, { stationId: keys, mirrorKey: stationId ?? '' });
-    return reply.header('x-kds-source', 'local').send({
+    return {
       station: { id: stationId ?? 'local', code: code ?? 'LOCAL', name: 'Lokalna tabla' },
       orders: board.orders.map((o) => ({
         ...o,
@@ -423,8 +436,31 @@ export function registerLocalKdsRoutes(scope: FastifyInstance, deps: LocalKdsRou
       otherStationCount: board.otherStationCount,
       stationFilter,
       licenceLock,
-    });
+    };
   };
+
+  const serveLocal = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    kds: KdsScope,
+    stationId: string | undefined,
+    licenceLock: 'expired' | null
+  ) => {
+    const refused = replayRefusal(reply, kds);
+    if (refused) return refused;
+    return reply
+      .header('x-kds-source', 'local')
+      .send(localBoardBody(request, kds, stationId, licenceLock));
+  };
+
+  deps.onLocalBoard?.((kds, stationId, licenceLock) =>
+    refusedScreens.has(screenKey(kds))
+      ? { kind: 'refused' }
+      : {
+          kind: 'board',
+          body: localBoardBody({ log: { warn: () => {} } } as never, kds, stationId, licenceLock),
+        }
+  );
 
   const sendCloudBoard = (
     reply: FastifyReply,

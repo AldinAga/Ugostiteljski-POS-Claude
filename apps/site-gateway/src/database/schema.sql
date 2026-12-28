@@ -336,6 +336,27 @@ CREATE TABLE IF NOT EXISTS fiscal_resends (
 
 CREATE INDEX IF NOT EXISTS idx_fiscal_resends_document ON fiscal_resends(fiscal_document_id);
 
+-- v34: who changed a location's fiscal profile, when, and what it was before and after. The log line
+-- the route writes is not a record (logs rotate); this is, written in the same transaction as the
+-- change. `source` is 'till' (a manager's signed assertion, employee_id set) or 'cloud' (the owner's
+-- storno threshold pulled from Centralni admin, employee_id NULL). before_json / after_json hold only
+-- provider, base_url, api_key_ref (a variable NAME, never a key), mode, active and the threshold.
+-- No FK, like fiscal_attempts: the record must outlive the profile.
+CREATE TABLE IF NOT EXISTS fiscal_profile_changes (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  source TEXT NOT NULL, -- till | cloud
+  employee_id TEXT,
+  device_id TEXT,
+  before_json TEXT, -- NULL when the profile was created
+  after_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_fiscal_profile_changes_profile ON fiscal_profile_changes(profile_id);
+
 -- Local-first order CREATE (Phase 2 offline-POS slice 1 of N; see
 -- docs/superpowers/specs/2026-08-18-offline-order-creation.md). Only order creation is
 -- local-first as of this slice -- add-item / send-to-kitchen / payment / cash-shifts remain

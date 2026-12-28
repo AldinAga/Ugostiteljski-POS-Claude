@@ -32,6 +32,8 @@ interface KDSState {
    * (WS se upravo (re)povezao).
    */
   wsConnected: boolean;
+  /** The live socket is the gateway's own (/ws/kds-local): the cloud is out of reach (T-044). */
+  wsLocal: boolean;
   /** Kada je board posljednji put sinkroniziran. */
   lastUpdatedAt: number | null;
   /** ID-jevi stavki koje su trenutno u bump-u (onemogući dvostruki tap). */
@@ -91,7 +93,7 @@ interface KDSState {
   }) => void;
   clearStation: () => void;
   setConnected: (connected: boolean) => void;
-  setWsConnected: (connected: boolean) => void;
+  setWsConnected: (connected: boolean, local?: boolean) => void;
   setError: (error: string | null) => void;
   setLicenceLocked: (lock: LicenceLock | null, fromGateway?: boolean) => void;
   /** 402 od LicenceGuard-a (ili 423 gateway-a): postavi lock i zatraži ponovno čitanje statusa. */
@@ -197,6 +199,7 @@ export const RECALL_NEEDS_CLOUD_MESSAGE = 'Vraćanje stavke radi kad se veza vra
 export const RECALL_UNKNOWN_MESSAGE =
   'Nije poznato da li je promena primljena. Osvežite tablu pa proverite stavku.';
 export const RECALL_FAILED_MESSAGE = 'Vraćanje stavke nije uspelo.';
+export const BUMP_FAILED_MESSAGE = 'Promena stanja stavke nije uspela. Pokušajte ponovo.';
 /** 409 KDS_RECALL_NOT_APPLICABLE: the cloud refused or never received this item's finish. */
 export const RECALL_NOT_APPLICABLE_MESSAGE = 'Stavka nije potvrđena u oblaku.';
 
@@ -234,6 +237,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   orders: [],
   isConnected: false,
   wsConnected: false,
+  wsLocal: false,
   lastUpdatedAt: null,
   bumpingIds: [],
   pendingBumps: {},
@@ -277,6 +281,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       orders: [],
       isConnected: false,
       wsConnected: false,
+      wsLocal: false,
       lastUpdatedAt: null,
       bumpingIds: [],
       pendingBumps: {},
@@ -287,7 +292,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   setConnected: (connected) => set({ isConnected: connected }),
 
-  setWsConnected: (connected) => set({ wsConnected: connected }),
+  setWsConnected: (connected, local = false) =>
+    set({ wsConnected: connected, wsLocal: connected && local }),
 
   setError: (error) => set({ error }),
 
@@ -495,6 +501,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
       const lock = licenceLockOf(err);
       if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
+      // A lock has its own screen; any other failure used to flip the button back in silence.
+      else set({ recallFailedNotice: { text: BUMP_FAILED_MESSAGE, at: Date.now() } });
       // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
       set((s) => {
         const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;

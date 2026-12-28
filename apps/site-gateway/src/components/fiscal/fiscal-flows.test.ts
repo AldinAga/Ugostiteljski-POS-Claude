@@ -841,6 +841,9 @@ describe('fiscal till flows (gateway)', () => {
 
     it('emits nothing for a retryable failure, and still only one event when it later gives up', async () => {
       const failing = new FiscalizationService(h.db, makeLogger(), {
+        // This test is about the terminal event, so it uses the burst-only policy; the long outage
+        // tail (the default) is covered in fiscal-pfr-long-outage.test.ts.
+        outageRetries: 0,
         provider: {
           issueInvoice: async () => {
             throw new FiscalProviderError('down', true, 'NETWORK_ERROR');

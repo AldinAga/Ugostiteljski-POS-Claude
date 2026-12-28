@@ -81,35 +81,37 @@ describe('analyticsApi endpoints', () => {
 
 describe('toBusinessDate', () => {
   it('emits the strict YYYY-MM-DD the server regex requires', () => {
-    expect(toBusinessDate(new Date(2026, 7, 5))).toBe('2026-08-05');
-    expect(toBusinessDate(new Date(2026, 11, 31))).toBe('2026-12-31');
+    expect(toBusinessDate(new Date('2026-08-05T00:00:00.000+02:00'))).toBe('2026-08-05');
+    expect(toBusinessDate(new Date('2026-12-31T00:00:00.000+01:00'))).toBe('2026-12-31');
   });
 
   it('zero-pads single-digit months and days', () => {
-    expect(toBusinessDate(new Date(2026, 0, 1))).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(toBusinessDate(new Date(2026, 0, 1))).toBe('2026-01-01');
+    expect(toBusinessDate(new Date('2026-01-01T00:00:00.000+01:00'))).toMatch(
+      /^\d{4}-\d{2}-\d{2}$/
+    );
+    expect(toBusinessDate(new Date('2026-01-01T00:00:00.000+01:00'))).toBe('2026-01-01');
   });
 
   it('uses local calendar date, not UTC — day boundaries are local (§36)', () => {
     // 2026-08-22 at 23:30 local must stay the 22nd even where UTC is already
     // the 23rd; constructing via local parts makes that explicit.
-    expect(toBusinessDate(new Date(2026, 7, 22, 23, 30))).toBe('2026-08-22');
+    expect(toBusinessDate(new Date('2026-08-22T23:30:00.000+02:00'))).toBe('2026-08-22');
   });
 });
 
 describe('presetRange', () => {
   it('produces an inclusive range ending today', () => {
-    const range = presetRange(7, new Date(2026, 7, 22));
+    const range = presetRange(7, new Date('2026-08-22T00:00:00.000+02:00'));
     expect(range).toEqual({ from: '2026-08-16', to: '2026-08-22' });
   });
 
   it('handles a single-day range', () => {
-    const range = presetRange(1, new Date(2026, 7, 22));
+    const range = presetRange(1, new Date('2026-08-22T00:00:00.000+02:00'));
     expect(range).toEqual({ from: '2026-08-22', to: '2026-08-22' });
   });
 
   it('crosses month boundaries correctly', () => {
-    const range = presetRange(30, new Date(2026, 7, 5));
+    const range = presetRange(30, new Date('2026-08-05T00:00:00.000+02:00'));
     expect(range).toEqual({ from: '2026-07-07', to: '2026-08-05' });
   });
 });

@@ -919,6 +919,104 @@ describe('fiscalization under a hard lock', () => {
   });
 });
 
+/**
+ * A RULE, decided by the owner (27.12.2026, his answer verbatim: "Da, ostaje"): a restaurant whose
+ * licence does not include the fiscalization module CAN still issue fiscal receipts. The module is
+ * answered by ModuleAccessResolver (GET /api/entitlement/module/:id), but no fiscal or print route
+ * asks it; the only thing that stops them is the hard lock, which looks at the licence STATE and not
+ * at modules. So a missing module never costs a restaurant its receipts. A change that gates a fiscal
+ * route on the module breaks this block on purpose and needs a new decision from the owner.
+ * Also covered: an installation with no entitlement at all (never activated), which is locked like
+ * any other lock (refund, copy, resend and profile write 423; issue and payment pass the door).
+ */
+describe('a licence without the fiscalization module, and no entitlement', () => {
+  async function doorAnswer(
+    g: ReturnType<typeof gateway>,
+    method: string,
+    url: string,
+    routePattern: string
+  ) {
+    let status = 0;
+    const reply = {
+      code: (n: number) => ({
+        send: () => {
+          status = n;
+        },
+      }),
+    };
+    await g.hardLock.hardLockMiddleware(
+      { method, url, headers: {}, routeOptions: { url: routePattern } },
+      reply
+    );
+    return status;
+  }
+
+  const FISCAL_AND_PRINT: Array<[string, string, string]> = [
+    ['POST', '/fiscal/invoices', '/fiscal/invoices'],
+    ['POST', '/fiscal/invoices/abc/refund', '/fiscal/invoices/:id/refund'],
+    ['POST', '/fiscal/invoices/abc/copy', '/fiscal/invoices/:id/copy'],
+    ['POST', '/fiscal/invoices/abc/resend', '/fiscal/invoices/:id/resend'],
+    ['POST', '/fiscal/profiles', '/fiscal/profiles'],
+    ['POST', '/print/jobs', '/print/jobs'],
+    ['POST', '/orders/o-1/payments', '/orders/:id/payments'],
+  ];
+
+  it('the module is reported as not licensed, and the licence itself stays VALID and unlocked', async () => {
+    const g = await activated();
+    double.reissue({ modules: ['identity', 'tenancy', 'modules', 'subscription', 'orders'] });
+    await g.licence.heartbeat();
+
+    expect(g.modules.resolve({ tenantId: 't', moduleKey: 'fiscalization' })).toMatchObject({
+      enabled: false,
+      reason: 'MODULE_DISABLED_BY_CENTRAL',
+    });
+    expect(g.licence.evaluate().state).toBe('VALID');
+    expect(await g.hardLock.getHardLockState()).toMatchObject({
+      isLocked: false,
+      reasonCode: 'OK',
+    });
+  });
+
+  it.each(FISCAL_AND_PRINT)(
+    'without the module, %s %s still passes the door (no route asks the module; only the lock gates)',
+    async (method, url, pattern) => {
+      const g = await activated();
+      double.reissue({ modules: ['identity', 'tenancy', 'modules', 'subscription', 'orders'] });
+      await g.licence.heartbeat();
+      expect(await doorAnswer(g, method, url, pattern)).toBe(0);
+    }
+  );
+
+  it('with no entitlement at all (never activated) the lock is ENTITLEMENT_MISSING', async () => {
+    const g = gateway();
+    expect(await g.hardLock.getHardLockState()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'ENTITLEMENT_MISSING',
+    });
+  });
+
+  it.each([
+    ['POST', '/fiscal/invoices/abc/refund', '/fiscal/invoices/:id/refund'],
+    ['POST', '/fiscal/invoices/abc/copy', '/fiscal/invoices/:id/copy'],
+    ['POST', '/fiscal/invoices/abc/resend', '/fiscal/invoices/:id/resend'],
+    ['POST', '/fiscal/profiles', '/fiscal/profiles'],
+  ])('with no entitlement, %s %s is 423', async (method, url, pattern) => {
+    const g = gateway();
+    expect(await doorAnswer(g, method, url, pattern)).toBe(423);
+  });
+
+  it.each([
+    ['POST', '/fiscal/invoices', '/fiscal/invoices'],
+    ['POST', '/orders/o-1/payments', '/orders/:id/payments'],
+  ])(
+    'with no entitlement, %s %s passes the door like under any other lock (the service decides who may be issued)',
+    async (method, url, pattern) => {
+      const g = gateway();
+      expect(await doorAnswer(g, method, url, pattern)).toBe(0);
+    }
+  );
+});
+
 describe('licence refresh', () => {
   it('a module switched off in a new revision is refused after the refresh', async () => {
     const g = await activated();
@@ -1618,5 +1716,86 @@ describe('a pinned set is checked the same way in both shapes', () => {
     expect(parseRootKeySet(at(0).signed!, NOW)).toBeTruthy();
     expect(() => parseRootKeySet(at(1).bare, NOW)).toThrow(/issued_at je više od 24 h/);
     expect(() => parseRootKeySet(at(1).signed!, NOW)).toThrow(/issued_at je više od 24 h/);
+  });
+});
+
+// ---- Licensing matrix B4: a revoked installation and a rotated key, restarted with no network ----
+
+describe('revoked and rotated keys across an offline restart', () => {
+  const offlineFetch = (async () => {
+    throw new TypeError('fetch failed');
+  }) as unknown as typeof fetch;
+
+  it('a revocation that arrived after a key rotation is still a lock after an offline restart, and the new key does not lift it', async () => {
+    const g = await activated();
+    nowMs += HOUR;
+    double.rotateKey();
+    double.reissue({});
+    await g.licence.refreshLicence();
+    expect(g.store.getKeySet()?.keys.map((k) => k.key_id)).toContain('key-2');
+    expect(g.licence.evaluate().state).toBe('VALID');
+
+    double.revoke(g.store.getInstallationId()!);
+    await confirmRevocation(g);
+    expect((await g.hardLock.forceRefresh()).reasonCode).toBe('INSTALLATION_REVOKED');
+
+    const restarted = gateway({ fetchImpl: offlineFetch });
+    expect(restarted.store.getKeySet()?.keys.map((k) => k.key_id)).toContain('key-2');
+    expect(restarted.licence.evaluate()).toMatchObject({
+      state: 'INVALID',
+      reason: 'installation_revoked',
+    });
+    expect(await restarted.hardLock.forceRefresh()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'INSTALLATION_REVOKED',
+    });
+    // A fresh licence signed by the new key, put in by hand or by the inbox, is not applied either.
+    expect(await restarted.licence.applyEnvelope(double.reissue({}))).toBe('invalid');
+    expect(restarted.licence.evaluate().reason).toBe('installation_revoked');
+    // Offline there is nothing that can lift it: a heartbeat that cannot reach the parent changes nothing.
+    await restarted.licence.heartbeat();
+    expect((await restarted.hardLock.forceRefresh()).reasonCode).toBe('INSTALLATION_REVOKED');
+  });
+
+  it('a licence under a key the gateway never learned locks after an offline restart, and unlocks when the parent is back and the keys are fetched', async () => {
+    const g = await activated();
+    nowMs += HOUR;
+    double.rotateKey();
+    const next = double.reissue({});
+    // The newer licence reached the database before its key did.
+    db.prepare('UPDATE installation_licence SET envelope = ?').run(JSON.stringify(next));
+
+    const restarted = gateway({ fetchImpl: offlineFetch });
+    expect(restarted.licence.evaluate()).toMatchObject({ state: 'INVALID', reason: 'unknown_key' });
+    expect(await restarted.hardLock.forceRefresh()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'ENTITLEMENT_MISSING',
+    });
+
+    const back = gateway();
+    expect(back.licence.evaluate().reason).toBe('unknown_key');
+    await back.licence.syncKeys();
+    expect(back.licence.evaluate().state).toBe('VALID');
+    expect((await back.hardLock.forceRefresh()).isLocked).toBe(false);
+    void g;
+  });
+
+  it('after an offline restart a revoked installation stays locked, and a reinstated one does not unlock without a new activation', async () => {
+    const g = await activated();
+    expect(g.licence.evaluate().state).toBe('VALID');
+    double.revoke(g.store.getInstallationId()!);
+    await confirmRevocation(g);
+
+    const restarted = gateway({ fetchImpl: offlineFetch });
+    expect(await restarted.hardLock.forceRefresh()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'INSTALLATION_REVOKED',
+    });
+    // A confirmed revocation is stored and never lifts by itself: even when the parent reinstates the
+    // installation and is reachable again, the till stays locked until the box is activated anew.
+    double.reinstate(g.store.getInstallationId()!);
+    const back = gateway();
+    await back.licence.refreshLicence();
+    expect((await back.hardLock.forceRefresh()).reasonCode).toBe('INSTALLATION_REVOKED');
   });
 });
