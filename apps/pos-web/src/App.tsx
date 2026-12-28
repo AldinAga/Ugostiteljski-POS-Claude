@@ -9,6 +9,7 @@ import { useAuthStore, useCartStore, usePairingStore } from '@/stores';
 import { useOrderReadyNotifications, useTheme } from '@/hooks';
 import { appBasePath } from '@/utils/gatewayMode';
 import { useGuestRequestsRefresh } from '@/hooks/useGuestRequestsRefresh';
+import { useReceiptModeRefresh } from '@/hooks/useReceiptModeRefresh';
 import {
   CustomerDisplayPage,
   LoginPage,
@@ -95,6 +96,7 @@ export function App() {
   useOrderReadyNotifications();
   // 15 s REST safety net for guest requests (feature #4).
   useGuestRequestsRefresh();
+  useReceiptModeRefresh();
 
   return (
     <ErrorBoundary>

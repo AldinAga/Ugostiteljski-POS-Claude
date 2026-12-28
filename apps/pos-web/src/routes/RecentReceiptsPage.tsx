@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Logo, TouchButton } from '@/components';
 import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
+import { TestModeChip } from '@/components/TestModeChip';
 import { RecentReceipts } from '@/features/fiscal/RecentReceipts';
 import { FISCAL_PERMISSIONS, hasPermission } from '@/features/fiscal/fiscalFlow';
 import { useAuthStore, useCartStore } from '@/stores';
@@ -58,6 +59,7 @@ export function RecentReceiptsPage() {
             <span className="gradient-heading">Nedavni računi</span>
           </h1>
           <DemoChip />
+          <TestModeChip />
         </div>
         <div className="pos-header-actions">
           <TouchButton variant="secondary" size="sm" onClick={() => navigate('/tables')}>

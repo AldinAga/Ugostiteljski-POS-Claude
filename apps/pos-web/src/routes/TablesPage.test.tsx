@@ -10,6 +10,7 @@ vi.mock('@/api/client', () => ({ apiClient: cloud }));
 vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 
 import { TablesPage } from './TablesPage';
+import { useReceiptModeStore } from '@/stores/receiptMode';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -221,6 +222,22 @@ describe('TablesPage — reopening an occupied table', () => {
       });
       await renderPage();
       expect(entry()).toBeUndefined();
+    });
+  });
+
+  describe('TEST REŽIM mark', () => {
+    afterEach(() => useReceiptModeStore.getState().reset());
+
+    it('is shown from the shared store while test mode is on, with no gateway read of its own', async () => {
+      useReceiptModeStore.setState({ trainingMode: true });
+      await renderPage();
+      expect(host.textContent).toContain('TEST REŽIM');
+      expect(gateway.get).not.toHaveBeenCalledWith('/fiscal/receipt-mode');
+    });
+
+    it('is absent while it is off', async () => {
+      await renderPage();
+      expect(host.textContent).not.toContain('TEST REŽIM');
     });
   });
 });
