@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { WRITE_STATES, applyLicenceState, resetLicenceState } from '@/lib/__tests__/licenceStates';
+import {
+  WRITE_STATES,
+  applyLicenceState,
+  resetLicenceState,
+  isOff,
+} from '@/lib/__tests__/licenceStates';
 
 // The mutation runs the real pre-flight of api/client.ts (assertWritable) against the lock store.
 const create = vi.fn(async () => {
@@ -36,7 +41,7 @@ describe('items: saving a product per licence state', () => {
     const open = screen.getByRole('button', { name: 'Novi artikal' });
     if (text) {
       // Locked: the button is off and the reason is on screen before any click.
-      expect(open).toBeDisabled();
+      expect(isOff(open)).toBe(true);
       expect(screen.getByTestId('write-lock-notice').textContent).toMatch(text);
       return;
     }

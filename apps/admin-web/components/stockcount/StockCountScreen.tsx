@@ -11,6 +11,8 @@ import {
   useStockLevels,
 } from '@/hooks';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { WriteLock } from '@/components/licence/WriteLock';
+import { useLicenceLocked } from '@/hooks/useLicenceLocked';
 import { isLicenceError, licenceErrorText } from '@/lib/licenceError';
 import { formatQuantity } from '@/lib/money';
 import {
@@ -96,6 +98,8 @@ export default function StockCountScreen({
   }, [levels.data, search]);
 
   const editable = canEdit && (status === 'draft' || status === 'in_progress');
+  // The reason is printed once by the page around this screen; here the controls are only switched off.
+  const locked = useLicenceLocked();
   const onHandById = useMemo(
     () => new Map((levels.data ?? []).map((i) => [i.inventoryProductId, i.onHand])),
     [levels.data]
@@ -284,7 +288,7 @@ export default function StockCountScreen({
                       <input
                         inputMode="decimal"
                         aria-label={`Izbrojano: ${item.name}`}
-                        disabled={!editable}
+                        disabled={!editable || locked}
                         value={entries[id] ?? ''}
                         onChange={(e) => setEntries((s) => ({ ...s, [id]: e.target.value }))}
                         onBlur={() => void saveLine(id)}
@@ -315,28 +319,30 @@ export default function StockCountScreen({
       )}
 
       {canEdit && (
-        <div className="flex flex-wrap gap-2">
-          {editable && (
-            <button
-              type="button"
-              className="btn-primary min-h-11"
-              disabled={savedCount === 0 || complete.isPending}
-              onClick={() => void onComplete()}
-            >
-              Završi popis
-            </button>
-          )}
-          {status === 'completed' && (
-            <button
-              type="button"
-              className="btn-primary min-h-11"
-              disabled={mismatched.length > 0 || post.isPending}
-              onClick={() => void onPost()}
-            >
-              Proknjiži razliku
-            </button>
-          )}
-        </div>
+        <WriteLock>
+          <div className="flex flex-wrap gap-2">
+            {editable && (
+              <button
+                type="button"
+                className="btn-primary min-h-11"
+                disabled={savedCount === 0 || complete.isPending}
+                onClick={() => void onComplete()}
+              >
+                Završi popis
+              </button>
+            )}
+            {status === 'completed' && (
+              <button
+                type="button"
+                className="btn-primary min-h-11"
+                disabled={mismatched.length > 0 || post.isPending}
+                onClick={() => void onPost()}
+              >
+                Proknjiži razliku
+              </button>
+            )}
+          </div>
+        </WriteLock>
       )}
       {dialog}
     </div>

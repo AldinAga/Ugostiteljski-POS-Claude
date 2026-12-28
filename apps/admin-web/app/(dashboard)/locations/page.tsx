@@ -13,6 +13,7 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import type { Location, LocationType } from '@/types';
 
 // `location_type` pgEnum in apps/cloud-api/src/database/schema/index.ts.
@@ -146,24 +147,28 @@ export default function LocationsPage() {
         title="Lokacije"
         actions={
           canManage && (
-            <button
-              type="button"
-              onClick={() => {
-                if (showForm) {
-                  setShowForm(false);
-                } else {
-                  setEditing(null);
-                  setError(null);
-                  setShowForm(true);
-                }
-              }}
-              className="btn-primary"
-            >
-              {showForm ? 'Zatvori' : 'Nova lokacija'}
-            </button>
+            <WriteLock>
+              <button
+                type="button"
+                onClick={() => {
+                  if (showForm) {
+                    setShowForm(false);
+                  } else {
+                    setEditing(null);
+                    setError(null);
+                    setShowForm(true);
+                  }
+                }}
+                className="btn-primary"
+              >
+                {showForm ? 'Zatvori' : 'Nova lokacija'}
+              </button>
+            </WriteLock>
           )
         }
       />
+
+      {canManage && <WriteLockNotice />}
 
       <div className="mb-4">
         <label className="flex min-h-11 items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
@@ -184,167 +189,169 @@ export default function LocationsPage() {
       )}
 
       {canManage && showForm && (
-        <form
-          onSubmit={onSubmit}
-          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
-          aria-label={editing ? 'Uredi lokaciju' : 'Nova lokacija'}
-        >
-          <div className="flex flex-col">
-            <label htmlFor="name" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Naziv
-            </label>
-            <input
-              id="name"
-              name="name"
-              defaultValue={editing?.name ?? ''}
-              required
-              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="code" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Kod
-            </label>
-            <input
-              id="code"
-              name="code"
-              defaultValue={editing?.code ?? ''}
-              required
-              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="type" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Tip
-            </label>
-            <select
-              id="type"
-              name="type"
-              defaultValue={editing?.type ?? 'restaurant'}
-              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
-            >
-              {LOCATION_TYPES.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {!editing && (
+        <WriteLock>
+          <form
+            onSubmit={onSubmit}
+            className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
+            aria-label={editing ? 'Uredi lokaciju' : 'Nova lokacija'}
+          >
             <div className="flex flex-col">
-              <label
-                htmlFor="legalEntityId"
-                className="mb-1 text-xs text-gray-600 dark:text-gray-400"
-              >
-                Pravni subjekt
+              <label htmlFor="name" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                Naziv
+              </label>
+              <input
+                id="name"
+                name="name"
+                defaultValue={editing?.name ?? ''}
+                required
+                className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="code" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                Kod
+              </label>
+              <input
+                id="code"
+                name="code"
+                defaultValue={editing?.code ?? ''}
+                required
+                className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="type" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                Tip
               </label>
               <select
-                id="legalEntityId"
-                name="legalEntityId"
-                required
-                defaultValue={legalEntities.find((entity) => entity.isDefault)?.id ?? ''}
+                id="type"
+                name="type"
+                defaultValue={editing?.type ?? 'restaurant'}
                 className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
               >
-                <option value="">Odaberite pravni subjekt</option>
-                {legalEntities.map((entity) => (
-                  <option key={entity.id} value={entity.id}>
-                    {entity.name}
-                    {entity.isDefault ? ' (zadani)' : ''}
+                {LOCATION_TYPES.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
                   </option>
                 ))}
               </select>
-              {legalEntitiesQuery.isError && (
-                <QueryErrorNotice error={legalEntitiesQuery.error}>
-                  <span role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
-                    Nije moguće učitati pravne subjekte.
-                  </span>
-                </QueryErrorNotice>
-              )}
-              {!legalEntitiesQuery.isLoading &&
-                !legalEntitiesQuery.isError &&
-                legalEntities.length === 0 && (
-                  <span className="mt-1 text-xs text-gray-600 dark:text-gray-400">
-                    Nema pravnih subjekata — lokaciju nije moguće kreirati bez njega.
-                  </span>
-                )}
             </div>
-          )}
 
-          <div className="flex flex-col">
-            <label htmlFor="street" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Ulica i broj
-            </label>
-            <input
-              id="street"
-              name="street"
-              defaultValue={(editing?.address?.street as string) ?? ''}
-              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="city" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Grad
-            </label>
-            <input
-              id="city"
-              name="city"
-              defaultValue={(editing?.address?.city as string) ?? ''}
-              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="postalCode" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Poštanski broj
-            </label>
-            <input
-              id="postalCode"
-              name="postalCode"
-              defaultValue={(editing?.address?.postalCode as string) ?? ''}
-              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="country" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Država
-            </label>
-            <input
-              id="country"
-              name="country"
-              defaultValue={(editing?.address?.country as string) ?? ''}
-              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="timezone" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Vremenska zona
-            </label>
-            <input
-              id="timezone"
-              name="timezone"
-              defaultValue={editing?.timezone ?? 'Europe/Belgrade'}
-              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="currency" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Valuta
-            </label>
-            <input
-              id="currency"
-              name="currency"
-              maxLength={3}
-              defaultValue={editing?.currency ?? 'RSD'}
-              className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
-            />
-          </div>
+            {!editing && (
+              <div className="flex flex-col">
+                <label
+                  htmlFor="legalEntityId"
+                  className="mb-1 text-xs text-gray-600 dark:text-gray-400"
+                >
+                  Pravni subjekt
+                </label>
+                <select
+                  id="legalEntityId"
+                  name="legalEntityId"
+                  required
+                  defaultValue={legalEntities.find((entity) => entity.isDefault)?.id ?? ''}
+                  className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+                >
+                  <option value="">Odaberite pravni subjekt</option>
+                  {legalEntities.map((entity) => (
+                    <option key={entity.id} value={entity.id}>
+                      {entity.name}
+                      {entity.isDefault ? ' (zadani)' : ''}
+                    </option>
+                  ))}
+                </select>
+                {legalEntitiesQuery.isError && (
+                  <QueryErrorNotice error={legalEntitiesQuery.error}>
+                    <span role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+                      Nije moguće učitati pravne subjekte.
+                    </span>
+                  </QueryErrorNotice>
+                )}
+                {!legalEntitiesQuery.isLoading &&
+                  !legalEntitiesQuery.isError &&
+                  legalEntities.length === 0 && (
+                    <span className="mt-1 text-xs text-gray-600 dark:text-gray-400">
+                      Nema pravnih subjekata — lokaciju nije moguće kreirati bez njega.
+                    </span>
+                  )}
+              </div>
+            )}
 
-          <div className="md:col-span-2">
-            <button type="submit" disabled={saving} className="btn-primary">
-              {saving ? 'Čuvanje…' : editing ? 'Sačuvaj izmene' : 'Kreiraj lokaciju'}
-            </button>
-          </div>
-        </form>
+            <div className="flex flex-col">
+              <label htmlFor="street" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                Ulica i broj
+              </label>
+              <input
+                id="street"
+                name="street"
+                defaultValue={(editing?.address?.street as string) ?? ''}
+                className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="city" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                Grad
+              </label>
+              <input
+                id="city"
+                name="city"
+                defaultValue={(editing?.address?.city as string) ?? ''}
+                className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="postalCode" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                Poštanski broj
+              </label>
+              <input
+                id="postalCode"
+                name="postalCode"
+                defaultValue={(editing?.address?.postalCode as string) ?? ''}
+                className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="country" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                Država
+              </label>
+              <input
+                id="country"
+                name="country"
+                defaultValue={(editing?.address?.country as string) ?? ''}
+                className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="timezone" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                Vremenska zona
+              </label>
+              <input
+                id="timezone"
+                name="timezone"
+                defaultValue={editing?.timezone ?? 'Europe/Belgrade'}
+                className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="currency" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                Valuta
+              </label>
+              <input
+                id="currency"
+                name="currency"
+                maxLength={3}
+                defaultValue={editing?.currency ?? 'RSD'}
+                className="min-h-11 rounded border px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-visible:ring-primary-500"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <button type="submit" disabled={saving} className="btn-primary">
+                {saving ? 'Čuvanje…' : editing ? 'Sačuvaj izmene' : 'Kreiraj lokaciju'}
+              </button>
+            </div>
+          </form>
+        </WriteLock>
       )}
 
       <div className="overflow-x-auto admin-card">
@@ -409,28 +416,30 @@ export default function LocationsPage() {
                   <td className="px-4 py-3">{location.isActive ? 'Aktivna' : 'Neaktivna'}</td>
                   {canManage && (
                     <td className="px-4 py-3">
-                      <div className="flex justify-end gap-3">
-                        <button
-                          type="button"
-                          aria-label={`Uredi lokaciju ${location.name}`}
-                          className="min-h-11 rounded px-1 text-primary-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-400 dark:focus-visible:ring-primary-500"
-                          onClick={() => {
-                            setEditing(location);
-                            setError(null);
-                            setShowForm(true);
-                          }}
-                        >
-                          Uredi
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`${location.isActive ? 'Deaktiviraj' : 'Aktiviraj'} lokaciju ${location.name}`}
-                          className="min-h-11 rounded px-1 text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:text-red-400"
-                          onClick={() => onToggleActive(location)}
-                        >
-                          {location.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
-                        </button>
-                      </div>
+                      <WriteLock>
+                        <div className="flex justify-end gap-3">
+                          <button
+                            type="button"
+                            aria-label={`Uredi lokaciju ${location.name}`}
+                            className="min-h-11 rounded px-1 text-primary-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:text-primary-400 dark:focus-visible:ring-primary-500"
+                            onClick={() => {
+                              setEditing(location);
+                              setError(null);
+                              setShowForm(true);
+                            }}
+                          >
+                            Uredi
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`${location.isActive ? 'Deaktiviraj' : 'Aktiviraj'} lokaciju ${location.name}`}
+                            className="min-h-11 rounded px-1 text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:text-red-400"
+                            onClick={() => onToggleActive(location)}
+                          >
+                            {location.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
+                          </button>
+                        </div>
+                      </WriteLock>
                     </td>
                   )}
                 </tr>

@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { WRITE_STATES, applyLicenceState, resetLicenceState } from '@/lib/__tests__/licenceStates';
+import {
+  WRITE_STATES,
+  applyLicenceState,
+  resetLicenceState,
+  isOff,
+} from '@/lib/__tests__/licenceStates';
 
 const setPin = vi.fn(async () => {
   const { assertWritable } = await import('@/lib/licenceLock');
@@ -59,13 +64,13 @@ describe('staff: setting a PIN per licence state', () => {
     const pinButton = within(row).getByRole('button', { name: 'Postavi PIN' });
     if (text) {
       // Locked: every change is off and the reason is on screen before any click.
-      expect(pinButton).toBeDisabled();
-      expect(within(row).getByRole('button', { name: 'Uredi' })).toBeDisabled();
-      expect(within(row).getByRole('button', { name: 'Deaktiviraj' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Novi radnik' })).toBeDisabled();
+      expect(isOff(pinButton)).toBe(true);
+      expect(isOff(within(row).getByRole('button', { name: 'Uredi' }))).toBe(true);
+      expect(isOff(within(row).getByRole('button', { name: 'Deaktiviraj' }))).toBe(true);
+      expect(isOff(screen.getByRole('button', { name: 'Novi radnik' }))).toBe(true);
       expect(screen.getByTestId('write-lock-notice').textContent).toMatch(text);
       // Reading stays usable: the filter is not part of the lock.
-      expect(screen.getByLabelText('Prikaži samo aktivne')).toBeEnabled();
+      expect(isOff(screen.getByLabelText('Prikaži samo aktivne'))).toBe(false);
       return;
     }
     fireEvent.click(pinButton);
