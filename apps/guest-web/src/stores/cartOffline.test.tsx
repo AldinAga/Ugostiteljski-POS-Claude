@@ -30,6 +30,8 @@ beforeEach(() => {
   post.mockReset();
   sessionStorage.clear();
   setLang('sr');
+  // Clears the module-level attempt too: one test's unconfirmed send must not leak into the next.
+  useCartStore.getState().reset();
   useSessionStore.setState({ session: session('A') });
   useCartStore.setState({ items: [], isSubmitting: false, error: null, lastOrderId: null });
   useCartStore.getState().addProduct(product);
