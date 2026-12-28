@@ -19,7 +19,7 @@ describe('Fiscal training closed and receipt kind (real Postgres)', () => {
   let db: Awaited<ReturnType<typeof getPostgresTestDb>>;
   beforeAll(async () => {
     db = await getPostgresTestDb();
-  });
+  }, 180_000);
   afterAll(async () => {
     await closePostgresTestDb();
   });
@@ -324,7 +324,7 @@ describe('Fiscal training closed and receipt kind (real Postgres)', () => {
     expect(await kindOf(early)).toBe('training');
   });
 
-  it('the 0070 backfill closes training for a location that already has a real fiscal document', async () => {
+  it('the 0069 backfill closes training for a location that already has a real fiscal document', async () => {
     const real = await seed();
     const mock = await seed();
     const demo = await seed();
@@ -342,7 +342,7 @@ describe('Fiscal training closed and receipt kind (real Postgres)', () => {
 
     const sql = fs
       .readFileSync(
-        path.resolve(__dirname, '../../src/database/migrations/0070_fiscal_training.sql'),
+        path.resolve(__dirname, '../../src/database/migrations/0069_fiscal_training.sql'),
         'utf8'
       )
       .split('--> statement-breakpoint')

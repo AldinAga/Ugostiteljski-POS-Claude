@@ -1,6 +1,6 @@
 # Fiskalna obuka u cloud-u: pravila
 
-Stanje: grana `feat/fiscal-training-closed`, migracija 0070 (numeracija se menja kad se ranije grane spoje).
+Migracija 0069_fiscal_training.
 
 ## Događaji koje cloud prima
 
