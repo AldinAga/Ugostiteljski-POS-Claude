@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import * as schema from '../../src/database/schema';
 import { InventoryService } from '../../src/modules/inventory/inventory.service';
+import { FiscalSettingsService } from '../../src/modules/fiscal/fiscal-settings.service';
 import { OrderService } from '../../src/modules/orders/order.service';
 import { PaymentService } from '../../src/modules/payments/payment.service';
 import { SyncService } from '../../src/modules/sync/sync.service';
@@ -354,5 +355,26 @@ describe('Fiscal training closed and receipt kind (real Postgres)', () => {
     expect((await settings(real)).fiscalTrainingFirstDocumentId).toBe('first');
     expect(await settings(mock)).toBeUndefined();
     expect(await settings(demo)).toBeUndefined();
+  });
+
+  it('a normally created tenant gets live from provider-mode with no extra switch; a demo tenant gets mock', async () => {
+    const real = await seed();
+    const demo = await seed();
+    await db
+      .update(schema.tenants)
+      .set({ isDemo: true })
+      .where(eq(schema.tenants.id, demo.tenantId));
+    const settings = new FiscalSettingsService(db, {} as any);
+    await expect(
+      settings.providerModeForGateway({ tenantId: real.tenantId, locationId: real.locationId })
+    ).resolves.toEqual({
+      locationId: real.locationId,
+      isDemo: false,
+      fiscalProvider: 'live',
+      trainingClosedAt: null,
+    });
+    await expect(
+      settings.providerModeForGateway({ tenantId: demo.tenantId, locationId: demo.locationId })
+    ).resolves.toMatchObject({ isDemo: true, fiscalProvider: 'mock' });
   });
 });
