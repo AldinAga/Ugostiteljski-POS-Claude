@@ -180,7 +180,12 @@ describe('SyncService', () => {
       transaction: jest.fn(async (fn: any) => fn(db)),
       // The order / cash session the location scope looks up: at the device's own location.
       select: jest.fn(() => ({
-        from: () => ({ where: () => ({ limit: async () => [{ locationId: defaultLocation }] }) }),
+        // unitPriceMinor: the catalog price the till price is compared with; equal here, so no price-difference row.
+        from: () => ({
+          where: () => ({
+            limit: async () => [{ locationId: defaultLocation, unitPriceMinor: 25000 }],
+          }),
+        }),
       })),
     };
     // Tests that are not about scoping call ingestEvent with three arguments; give them a bound
