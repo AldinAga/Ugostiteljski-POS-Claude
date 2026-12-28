@@ -85,4 +85,21 @@ describe('409 IDEMPOTENCY_REQUEST_IN_PROGRESS: the server is still on the same r
     expect((sendCalls().at(-1)![2] as Cfg).headers?.['Idempotency-Key']).toBe(keyBefore);
     expect(useCartStore.getState().lastOrderId).toBe('o1');
   });
+
+  it('also on POST /orders: waits and repeats the same create key, one order', async () => {
+    let busyLeft = 2;
+    post.mockImplementation(async (url: string) => {
+      if (url === '/orders' && busyLeft-- > 0) throw busy();
+      if (url === '/orders') return { id: 'o1' };
+      return {};
+    });
+    const done = useCartStore.getState().submitOrder();
+    await vi.advanceTimersByTimeAsync(40_000);
+    await done;
+    const creates = post.mock.calls.filter(([u]) => u === '/orders');
+    expect(creates).toHaveLength(3);
+    expect(new Set(creates.map(([, , c]) => (c as Cfg).headers?.['Idempotency-Key'])).size).toBe(1);
+    expect(useCartStore.getState().lastOrderId).toBe('o1');
+    expect(useCartStore.getState().error).toBeNull();
+  });
 });
