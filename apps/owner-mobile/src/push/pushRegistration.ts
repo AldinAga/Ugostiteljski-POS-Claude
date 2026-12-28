@@ -1,4 +1,4 @@
-import { classifyApiError } from '../api/apiErrors';
+import { classifyApiError, userFacingErrorText } from '../api/apiErrors';
 
 export type Permission = 'granted' | 'denied' | 'undetermined';
 
@@ -84,7 +84,7 @@ export async function registerPush(d: PushDeps, opts: { ask?: boolean } = {}): P
       default:
         return {
           state: 'error',
-          reason: err instanceof Error ? err.message : 'registracija nije uspela',
+          reason: userFacingErrorText(err, 'registracija nije uspela'),
         };
     }
   }
