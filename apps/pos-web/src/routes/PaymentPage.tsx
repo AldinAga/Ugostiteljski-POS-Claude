@@ -53,8 +53,11 @@ interface ClosingTender {
 
 const NON_FISCAL_RESULT: FiscalResultBanner = {
   variant: 'warning',
-  message: 'Račun je zatvoren kao NEFISKALNI (test režim). Fiskalni račun nije izdat.',
+  message: 'Račun je zatvoren kao NEFISKALNI. Fiskalni račun nije izdat.',
 };
+
+/** Raised instead of printing a slip whose receipt kind is unknown (see finalizeClosedBill). */
+class UnlabelledSlipError extends Error {}
 
 function errorCodeOf(error: unknown): string | null {
   const code = (error as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
@@ -82,7 +85,9 @@ export function PaymentPage() {
   const [lastChangeMinor, setLastChangeMinor] = useState<number | null>(null);
   const [closingTender, setClosingTender] = useState<ClosingTender | null>(null);
   const [fiscalResult, setFiscalResult] = useState<FiscalResultBanner | null>(null);
-  const [printStatus, setPrintStatus] = useState<'queued' | 'unavailable' | null>(null);
+  const [printStatus, setPrintStatus] = useState<'queued' | 'unavailable' | 'unlabelled' | null>(
+    null
+  );
   // True only when fiscal_compliance_mode = 'required' at this location AND fiscal issuance
   // has genuinely (terminally) failed. Payment already succeeded and stays captured — Payment
   // and Fiscalization remain separate aggregate states — but the UI must make this an
@@ -196,6 +201,8 @@ export function PaymentPage() {
   const [receiptMode, setReceiptMode] = useState<ReceiptMode>(FISCAL_ONLY);
   const [nonFiscal, setNonFiscal] = useState(false);
   const closedKindRef = useRef<ReceiptKind | null>(null);
+  // Whether the last issuance produced a real receipt; with an unknown kind that is what lets a slip print.
+  const issuedRef = useRef(false);
   const reloadReceiptMode = () =>
     getReceiptMode().then((mode) => {
       if (unmounted.current) return;
@@ -326,7 +333,14 @@ export function PaymentPage() {
           onResend: () => setFiscalRetry((r) => (r ? { ...r, cancellable: false } : r)),
         }
       );
+      // The document says what it is: a bill closed in training mode whose closing answer was lost
+      // (or closed on another terminal) is only recognised here, and its slip must say so.
+      if (document.receipt_kind === 'training') {
+        rememberClosedKind(orderId as string, 'training');
+        closedKindRef.current = 'training';
+      }
       outcome = resolveFiscalUiOutcome(mode, document);
+      issuedRef.current = outcome.kind === 'success';
     } catch (error) {
       // The gateway closed this bill as non-fiscal (an earlier visit, or another terminal): there is
       // no fiscal document to issue and nothing missing. Remember it, drop the "unfiscalized"
@@ -335,6 +349,8 @@ export function PaymentPage() {
         rememberClosedKind(orderId as string, 'non_fiscal');
         closedKindRef.current = 'non_fiscal';
         useUnfiscalizedStore.getState().dismiss(orderId as string);
+        setFiscalBlocked(false);
+        setFiscalRetry(null);
         if (!unmounted.current) setFiscalResult(NON_FISCAL_RESULT);
         return false;
       }
@@ -403,6 +419,7 @@ export function PaymentPage() {
     rememberClosedKind(orderId as string, kind);
     closedSummaryRef.current = summary;
     closedKindRef.current = kind;
+    issuedRef.current = false;
     setClosingTender(tender);
     setIsFinalizing(true);
     setPrintStatus(null);
@@ -423,7 +440,15 @@ export function PaymentPage() {
     // with fiscal issuance (handled above, also independently). The site-gateway print
     // queue owns retry/backoff asynchronously, so there's nothing to await beyond the
     // initial enqueue — a lightweight status line is enough, no blocking UI.
+    // At a location that can close a bill as training or non-fiscal, a slip whose kind nobody knows
+    // (the closing answer was lost, the bill was closed elsewhere, and no real receipt came back
+    // either) could be an unmarked copy of a test bill. It is not printed; the cashier is told.
+    const kindUnknown =
+      closedKindRef.current === null &&
+      !issuedRef.current &&
+      (receiptMode.trainingMode || receiptMode.canChooseNonFiscal);
     try {
+      if (kindUnknown) throw new UnlabelledSlipError();
       await printReceipt({
         tenantId: getActiveTenantId(),
         locationId,
@@ -447,8 +472,8 @@ export function PaymentPage() {
             : undefined,
       });
       setPrintStatus('queued');
-    } catch {
-      setPrintStatus('unavailable');
+    } catch (error) {
+      setPrintStatus(error instanceof UnlabelledSlipError ? 'unlabelled' : 'unavailable');
     }
     setIsFinalizing(false);
 
@@ -617,7 +642,10 @@ export function PaymentPage() {
             !showResult &&
             !mismatch && (
               <div className="banner banner--warning" role="group" aria-label="Vrsta računa">
-                <span>Test režim: račun koji se zatvara ovom uplatom može biti nefiskalni.</span>
+                <span>
+                  {receiptMode.trainingMode ? 'Test režim: ' : ''}
+                  račun koji se zatvara ovom uplatom može biti nefiskalni.
+                </span>
                 <TouchButton
                   variant={nonFiscal ? 'primary' : 'secondary'}
                   size="sm"
@@ -746,6 +774,12 @@ export function PaymentPage() {
               )}
               {printStatus === 'queued' && (
                 <div className="fiscal-result__detail">🖶 Račun poslat na štampu</div>
+              )}
+              {printStatus === 'unlabelled' && (
+                <div className="fiscal-result__detail">
+                  🖶 Listić nije štampan: nije poznato da li je račun fiskalni. Proverite stanje
+                  računa.
+                </div>
               )}
               {printStatus === 'unavailable' && (
                 <div className="fiscal-result__detail">

@@ -75,6 +75,8 @@ export interface FiscalDocument {
   signature: string | null;
   tax_items: string | null;
   invoice_image_base64: string | null;
+  /** What the gateway issued: a real receipt, or a training one. Absent on an older gateway. */
+  receipt_kind?: 'fiscal' | 'training' | 'non_fiscal' | 'proforma' | null;
   sdc_date_time: string | null;
   referent_document_number: string | null;
   status: FiscalDocumentStatus;

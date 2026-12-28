@@ -1628,6 +1628,8 @@ describe('PaymentPage — several payments on one bill', () => {
       await renderPage();
       expect(host.textContent).toContain('Zatvori nefiskalno');
       expect(host.textContent).not.toContain('TEST REŽIM');
+      // Not a test mode, so the note must not claim one.
+      expect(host.textContent).not.toContain('Test režim');
     });
 
     it('a reloaded non-fiscal bill is not fiscalized and its slip stays labelled', async () => {
@@ -1670,6 +1672,43 @@ describe('PaymentPage — several payments on one bill', () => {
       );
       expect(host.textContent).toContain('NEFISKALNI');
       expect(JSON.parse(localStorage.getItem('pos.unfiscalized.sales') ?? '[]')).toHaveLength(0);
+    });
+
+    it('a lost closing answer: the fiscal document itself says training, and the slip says so', async () => {
+      withMode(canChoose);
+      const base = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        const r = (await base(url, body)) as { document?: Record<string, unknown> };
+        return url === '/fiscal/invoices' && r.document
+          ? { ...r, document: { ...r.document, receipt_kind: 'training' } }
+          : r;
+      });
+      paidInFull();
+      localStorage.removeItem('pos.closedReceiptKinds'); // another terminal closed it: nothing is remembered here
+      await renderPage();
+      await click(button('Izdaj fiskalni račun'));
+
+      expect(printReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ receiptKind: 'training' })
+      );
+      expect(JSON.parse(localStorage.getItem('pos.closedReceiptKinds') ?? '{}')).toEqual({
+        [ORDER_ID]: 'training',
+      });
+    });
+
+    it('prints no slip when the kind is unknown and no real receipt came back', async () => {
+      withMode(canChoose);
+      const base = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices') throw new Error('Network Error');
+        return base(url, body);
+      });
+      paidInFull();
+      await renderPage();
+      await click(button('Izdaj fiskalni račun'));
+
+      expect(printReceipt).not.toHaveBeenCalled();
+      expect(host.textContent).toContain('nije poznato da li je račun fiskalni');
     });
 
     it('NON_FISCAL_NOT_ALLOWED: nothing recorded, choice dropped, next tap is a plain fiscal payment', async () => {
