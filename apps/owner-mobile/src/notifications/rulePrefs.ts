@@ -1,5 +1,6 @@
 import type { NotificationRule, UpdateRuleBody } from '../api/notificationsApi';
-import { currentWriteBlock, licenceRefusalText } from '../licence/licenceLock';
+import { userFacingErrorText } from '../api/apiErrors';
+import { currentWriteBlock } from '../licence/licenceLock';
 import type { Permission, PushStatus } from '../push/pushRegistration';
 
 /**
@@ -155,19 +156,11 @@ export async function setPref(
   try {
     return { ok: true, rule: await deps.updateRule(rule.id, body) };
   } catch (err) {
-    return {
-      ok: false,
-      reason:
-        licenceRefusalText(err) ??
-        (err instanceof Error && err.message ? err.message : 'Čuvanje nije uspelo.'),
-    };
+    return { ok: false, reason: userFacingErrorText(err, 'Čuvanje nije uspelo.') };
   }
 }
 
-/** Text for a failed rule load: the licence reason on 402, else the server message. */
+/** Text for a failed rule load: the licence reason on 402, else the shared owner-facing text. */
 export function loadErrorText(err: unknown): string {
-  return (
-    licenceRefusalText(err) ??
-    (err instanceof Error && err.message ? err.message : 'Učitavanje podešavanja nije uspelo.')
-  );
+  return userFacingErrorText(err, 'Učitavanje podešavanja nije uspelo.');
 }
