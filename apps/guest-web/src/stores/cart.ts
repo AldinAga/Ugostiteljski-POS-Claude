@@ -263,9 +263,11 @@ export const useCartStore = create<CartState>((set, get) => ({
       // went through), then send only what is new -- a fresh order for the old lines would cook
       // them twice.
       const prev = attempt && attempt.sig !== cartSignature(cartItems) ? attempt : null;
-      // Only once the send was tried: before that nothing is in the kitchen, so a deleted or edited
-      // line must not be revived (the half-built order is left behind, as before this change).
-      if (prev?.lines && prev.sendStarted) {
+      // Once the send was tried, or some lines were already added to the open order (an error such as
+      // 401/429/503 stopped it before the send): those lines are on the table's bill, so the started
+      // order is finished first. Before any line was added there is nothing on the server, so a
+      // refused create is simply dropped and the new cart starts clean.
+      if (prev?.lines && (prev.sendStarted || prev.added > 0)) {
         try {
           const prevOrderId = await run(prev, prev.lines);
           attempt = null;
