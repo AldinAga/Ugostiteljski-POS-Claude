@@ -15,6 +15,7 @@ import {
 } from '@/components';
 import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
+import { TestModeChip } from '@/components/TestModeChip';
 import {
   FISCAL_PERMISSIONS,
   TRAINING_PERMISSION,
@@ -219,6 +220,7 @@ export function TablesPage() {
             </span>
           </div>
           <DemoChip />
+          <TestModeChip />
         </div>
         <div className="pos-header-actions">
           <div

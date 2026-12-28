@@ -11,6 +11,7 @@ import {
 import { useLicenceLockStore } from '@/stores/licenceLock';
 import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
+import { TestModeChip } from '@/components/TestModeChip';
 import { ProductImage } from '@/components/ProductImage';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
 import { canVoidItem } from '@/utils/itemVoidPermission';
@@ -160,6 +161,7 @@ export function OrdersPage() {
             {tableLabel && <span className="pos-header-table">{tableLabel}</span>}
           </h1>
           <DemoChip />
+          <TestModeChip />
         </div>
         <div className="pos-header-actions">
           <span className="pos-employee">

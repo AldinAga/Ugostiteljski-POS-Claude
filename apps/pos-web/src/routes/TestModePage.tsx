@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Logo, TouchButton } from '@/components';
 import { DemoChip } from '@/components/DemoChip';
+import { useReceiptModeStore } from '@/stores/receiptMode';
 import {
   readReceiptMode,
   setTrainingMode,
@@ -28,7 +29,10 @@ export function TestModePage() {
   const load = useCallback(async () => {
     const read = await readReceiptMode();
     setLoadFailed(read === null);
-    if (read) setMode(read);
+    if (read) {
+      setMode(read);
+      useReceiptModeStore.getState().apply(read);
+    }
   }, []);
 
   useEffect(() => {
@@ -41,7 +45,9 @@ export function TestModePage() {
     setBusy(true);
     setError(null);
     try {
-      setMode(await setTrainingMode(enabled));
+      const next = await setTrainingMode(enabled);
+      setMode(next);
+      useReceiptModeStore.getState().apply(next);
       setConfirming(false);
     } catch (e) {
       setError(trainingModeErrorMessage(e));

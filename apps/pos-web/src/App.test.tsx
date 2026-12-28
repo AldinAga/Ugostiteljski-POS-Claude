@@ -18,6 +18,7 @@ vi.mock('@/routes', () => {
 });
 vi.mock('@/hooks', () => ({ useOrderReadyNotifications: () => {}, useTheme: () => {} }));
 vi.mock('@/hooks/useGuestRequestsRefresh', () => ({ useGuestRequestsRefresh: () => {} }));
+vi.mock('@/hooks/useReceiptModeRefresh', () => ({ useReceiptModeRefresh: () => {} }));
 vi.mock('@/components', () => ({
   ErrorBoundary: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   OrderReadyToast: () => null,
