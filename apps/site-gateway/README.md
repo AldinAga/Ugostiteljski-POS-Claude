@@ -145,6 +145,11 @@ succeeded. A staging Setup writes nothing and leaves the owner's value alone, so
 mock profile. The gateway shows the state in `/health` (`mockProfileGuard`: `on` or `off`) and warns at every
 start while it is off.
 
+**Upgrading a test restaurant that uses a mock fiscal profile.** After a production Setup the guard is on, so a
+mock profile no longer issues receipts: every bill fails with an error of its own, and the failed real-looking
+document blocks training mode (`REAL_RECEIPT_PENDING`, see the receipt-kind work). Switch training mode on
+BEFORE the first bill after the upgrade, or install the test restaurant from a staging Setup instead.
+
 A production build for `https://admin.ald1n.com` that gets no `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET` pins the
 first production root (`installer/production-root-keyset.json`, the public output of `GET /v1/keys`). A
 pin passed explicitly wins, a production build for any other address must bring its own (the build stops
