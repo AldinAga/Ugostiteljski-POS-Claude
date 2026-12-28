@@ -269,6 +269,25 @@ export const useCartStore = create<CartState>((set, get) => ({
       // refused create is simply dropped and the new cart starts clean.
       if (prev?.lines && (prev.sendStarted || prev.added > 0)) {
         try {
+          if (!prev.sendStarted) {
+            // Nothing is in the kitchen yet: lines already added stay (they are on the bill), but a
+            // line not added yet that the guest has since deleted or edited must not be revived.
+            const cart = get().items;
+            const keep = prev.lines.map(
+              (l, i) =>
+                i < prev.added ||
+                cart.some(
+                  (c) =>
+                    c.id === l.id &&
+                    c.quantity === l.quantity &&
+                    c.note === l.note &&
+                    JSON.stringify(c.modifiers) === JSON.stringify(l.modifiers)
+                )
+            );
+            prev.lines = prev.lines.filter((_, i) => keep[i]);
+            prev.itemIds = prev.itemIds.filter((_, i) => keep[i]);
+            persistAttempt();
+          }
           const prevOrderId = await run(prev, prev.lines);
           attempt = null;
           persistAttempt();
@@ -291,9 +310,13 @@ export const useCartStore = create<CartState>((set, get) => ({
             return;
           }
         } catch (err) {
-          // A definite refusal (400/404/422) means the old order never went out: drop it and go on.
+          // A definite refusal (400/404/422) means the old order never went out. If lines were
+          // already added to it they are on the open bill, so a fresh order for the whole cart would
+          // double them: keep the attempt and show the error instead. Only an order that is gone
+          // (404) or one that never got a line is dropped.
           const status = (err as { response?: { status?: number } } | null)?.response?.status;
           if (!status || ![400, 404, 422].includes(status)) throw err;
+          if (status !== 404 && (prev.added > 0 || prev.sendStarted)) throw err;
           attempt = null;
           persistAttempt();
         }

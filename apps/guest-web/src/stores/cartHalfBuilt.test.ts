@@ -80,5 +80,93 @@ describe.each([401, 429, 503])(
         vi.useRealTimers();
       }
     });
+
+    it('a drink the guest deleted after the refusal is never added, sent or charged', async () => {
+      vi.useFakeTimers();
+      try {
+        let orders = 0;
+        let drinkTries = 0;
+        post.mockImplementation(async (url: string, body: { productId?: string }) => {
+          if (url === '/orders') return { id: `o${++orders}` };
+          if (body?.productId === 'drink' && ++drinkTries === 1) throw refuse(status);
+          return {};
+        });
+        useCartStore.getState().addProduct(PIZZA as never);
+        useCartStore.getState().addProduct(DRINK as never);
+        await useCartStore.getState().submitOrder(); // pizza added, drink refused
+        await vi.advanceTimersByTimeAsync(31_000);
+        useSessionStore.setState({ session: { ...SESSION } } as never);
+        const drinkLine = useCartStore.getState().items.find((l) => l.productId === 'drink')!;
+        useCartStore.getState().changeQuantity(drinkLine.id, -1);
+        useCartStore.getState().addProduct(FRIES as never);
+        await useCartStore.getState().submitOrder();
+
+        const drinkSent = calls('/items').filter(
+          ([, b]) => (b as { productId: string }).productId === 'drink'
+        );
+        expect(drinkSent).toHaveLength(1); // only the refused first try, never again
+        expect(productsOn('o1')).toEqual(['pizza', 'drink']);
+        expect(productsOn('o2')).toEqual(['fries']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a drink the guest kept is added to o1 exactly once, with the same id in both tries', async () => {
+      vi.useFakeTimers();
+      try {
+        let drinkTries = 0;
+        post.mockImplementation(async (url: string, body: { productId?: string }) => {
+          if (url === '/orders') return { id: 'o1' };
+          if (body?.productId === 'drink' && ++drinkTries === 1) throw refuse(status);
+          return {};
+        });
+        useCartStore.getState().addProduct(PIZZA as never);
+        useCartStore.getState().addProduct(DRINK as never);
+        await useCartStore.getState().submitOrder();
+        await vi.advanceTimersByTimeAsync(31_000);
+        useSessionStore.setState({ session: { ...SESSION } } as never);
+        useCartStore.getState().addProduct(FRIES as never);
+        await useCartStore.getState().submitOrder();
+
+        const drinks = calls('/items').filter(
+          ([, b]) => (b as { productId: string }).productId === 'drink'
+        );
+        expect(drinks).toHaveLength(2); // the refused try and the retry...
+        expect((drinks[0][1] as { id: string }).id).toBe((drinks[1][1] as { id: string }).id); // ...same id
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   }
 );
+
+// A definite refusal while finishing the earlier order must not push its lines onto a second order.
+describe.each([400, 422])('finishing the half-built order is refused with %i', (status) => {
+  it('the pizza already on o1 is not sent again on o2', async () => {
+    useCartStore.getState().reset();
+    post.mockReset();
+    useCartStore.setState({ isSubmitting: false, rateLimited: false, error: null, errorKey: null });
+    useSessionStore.setState({ session: { ...SESSION } } as never);
+    let orders = 0;
+    let drinkTries = 0;
+    post.mockImplementation(async (url: string, body: { productId?: string }) => {
+      if (url === '/orders') return { id: `o${++orders}` };
+      if (body?.productId === 'drink' && ++drinkTries <= 2)
+        throw refuse(drinkTries === 1 ? 503 : status);
+      return {};
+    });
+    useCartStore.getState().addProduct(PIZZA as never);
+    useCartStore.getState().addProduct(DRINK as never);
+    await useCartStore.getState().submitOrder(); // 503
+    useCartStore.getState().addProduct(FRIES as never);
+    await useCartStore.getState().submitOrder(); // finishing o1 is refused
+
+    expect(orders).toBe(1); // no second order
+    expect(
+      calls('/items').filter(([, b]) => (b as { productId: string }).productId === 'pizza')
+    ).toHaveLength(1);
+    expect(useCartStore.getState().error).toBeTruthy(); // the guest sees it
+    expect(useCartStore.getState().lastOrderId).toBeNull();
+  });
+});
