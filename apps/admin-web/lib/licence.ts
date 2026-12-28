@@ -259,6 +259,7 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
         text: `Licenca ističe u roku od 24 sata, ${until} Obnovite je danas.`,
       };
     }
+    if (level === 'none') return null;
     return {
       tone: level === 'd7' ? 'warn' : 'info',
       level,
