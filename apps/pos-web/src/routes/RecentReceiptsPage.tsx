@@ -4,6 +4,7 @@ import { Logo, TouchButton } from '@/components';
 import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
 import { RecentReceipts } from '@/features/fiscal/RecentReceipts';
+import { UnfiscalizedBills } from '@/features/fiscal/UnfiscalizedBills';
 import { FISCAL_PERMISSIONS, hasPermission } from '@/features/fiscal/fiscalFlow';
 import { useAuthStore, useCartStore } from '@/stores';
 
@@ -69,6 +70,7 @@ export function RecentReceiptsPage() {
         <>
           {/* The page itself never scrolls (html/body are overflow: hidden), so the list gets its own. */}
           <div className="pos-scroll" ref={listRef}>
+            <UnfiscalizedBills locationId={locationId} currency={currency} employeeId={user?.id} />
             <RecentReceipts
               locationId={locationId}
               currency={currency}

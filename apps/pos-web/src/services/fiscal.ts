@@ -520,3 +520,24 @@ export async function issueAdvance(
   );
   return { document, advanceKey };
 }
+
+/** A closed real bill that never got its fiscal receipt (GET /fiscal/unfiscalized). */
+export interface UnfiscalizedBill {
+  orderId: string;
+  tableId: string | null;
+  closedAt: string;
+  totalMinor: number;
+}
+
+/**
+ * Closed real bills without a fiscal document. An older gateway has no such route and a failed call
+ * answers nothing either: both read as an empty list, which only hides an offer and claims nothing.
+ */
+export async function listUnfiscalizedBills(): Promise<UnfiscalizedBill[]> {
+  try {
+    const res = await gatewayClient.get<{ bills?: UnfiscalizedBill[] }>('/fiscal/unfiscalized');
+    return Array.isArray(res?.bills) ? res.bills : [];
+  } catch {
+    return [];
+  }
+}
