@@ -380,14 +380,15 @@ migration: the database is left as it was and the start fails with a Serbian mes
 
 Nothing puts the copy back by itself. A restore throws away everything written after the copy
 (days of orders, if the new build ran for a while), so it is a decision for a person. To go back:
-stop the service, install the previous Setup, then from the folder that holds `.env` and `data`:
+install the previous Setup (it starts the service itself, `configure.ts` ends with `start`), stop
+the service again, then from the folder that holds `.env` and `data`:
 
 ```
 <root>\current\node\node.exe <root>\current\dist\database\restore-cli.js data\pre-upgrade\<copy>.db
 ```
 
-The database that was replaced stays beside it as `site-gateway.db.<time>.bak`. Not tested on
-Windows.
+Then start the service. The database that was replaced stays beside it as
+`site-gateway.db.<time>.bak`. Not tested on Windows.
 
 The service is named `UgostiteljskiPOS-Gateway` and runs as LocalService. The
 firewall rule `UgostiteljskiPOS Gateway (TCP 13100)` allows inbound TCP 13100 on

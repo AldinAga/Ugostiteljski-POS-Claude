@@ -84,6 +84,12 @@ export function backupBeforeMigration(
     .sort()
     .reverse()
     .slice(KEEP - 1);
-  for (const n of old) fs.rmSync(path.join(paths.backupDir, n), { force: true });
+  for (const n of old) {
+    try {
+      fs.rmSync(path.join(paths.backupDir, n), { force: true });
+    } catch {
+      // An old copy another process holds (antivirus, a backup agent) must not fail the start.
+    }
+  }
   return file;
 }
