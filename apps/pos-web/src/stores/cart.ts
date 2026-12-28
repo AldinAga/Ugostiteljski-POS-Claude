@@ -117,8 +117,15 @@ function mapOrder(order: OrderResponse) {
  * "Greška servera (409)". The codes a removal can meet get a sentence saying what to do.
  */
 function removeItemErrorMessage(err: unknown): string {
-  const data = (err as { response?: { data?: { error?: unknown; code?: unknown } } } | null)
-    ?.response?.data;
+  const response = (
+    err as { response?: { status?: number; data?: { error?: unknown; code?: unknown } } } | null
+  )?.response;
+  // No answer, or a 5xx/504 from the gateway or a proxy in front of it: the removal may have
+  // been booked and only its answer lost. "Neuspešno" would be a claim we cannot make.
+  if (!response || typeof response.status !== 'number' || response.status >= 500) {
+    return 'Veza je prekinuta ili je server zakasnio: nije sigurno da je stavka uklonjena. Osvežite narudžbu pre nego što pokušate ponovo.';
+  }
+  const data = response.data;
   switch (data?.code) {
     case 'ORDER_CLOSED':
       return 'Račun je već plaćen — stavka se više ne može ukloniti.';

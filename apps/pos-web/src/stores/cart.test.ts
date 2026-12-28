@@ -687,4 +687,44 @@ describe('useCartStore', () => {
     expect(state.items.map((i) => i.id)).toEqual(['drop']);
     expect(state.error).toBe('Račun je već plaćen — stavka se više ne može ukloniti.');
   });
+
+  // A lost answer is not a refusal: the gateway may have voided the line already. The old text
+  // said "Neuspešno" (or showed a 5xx body's own `error` string) as if nothing had happened.
+  it.each([
+    ['a dropped connection', undefined],
+    ['a 500 whose body carries its own error text', { status: 500, data: { error: 'Greška' } }],
+    [
+      'a 504 from a proxy with an html body',
+      { status: 504, data: '<html>Gateway Time-out</html>' },
+    ],
+  ])('removeItem does not claim failure after %s', async (_name, response) => {
+    useCartStore.setState({
+      orderId: 'order-1',
+      revision: 2,
+      status: 'open',
+      items: [
+        {
+          id: 'drop',
+          productId: 'prod-1',
+          productName: 'drop',
+          quantity: 1,
+          unitPriceMinor: 6000,
+          lineTotalMinor: 6000,
+          status: 'pending',
+          modifiers: [],
+          note: null,
+        },
+      ],
+      totalMinor: 6000,
+    });
+    gatewayPostMock.mockRejectedValueOnce(response ? { response } : new Error('Network Error'));
+
+    await useCartStore.getState().removeItem('drop', 'emp-1');
+
+    const state = useCartStore.getState();
+    expect(state.error).toContain('nije sigurno da je stavka uklonjena');
+    expect(state.error).not.toContain('Neuspešno');
+    expect(state.error).not.toBe('Greška');
+    expect(state.isAddingItem).toBe(false);
+  });
 });
