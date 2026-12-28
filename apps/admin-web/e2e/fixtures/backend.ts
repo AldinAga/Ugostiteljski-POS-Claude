@@ -98,6 +98,12 @@ export class Backend {
     body: { message: 'no licence scenario set' },
   });
 
+  /**
+   * Screen sweeps (screens-375.spec.ts) only look at layout: with this on, an unmodelled GET answers an
+   * empty list instead of failing the test. Writes stay strict.
+   */
+  lenientReads = false;
+
   /** Non-null: GET /auth/me answers this status (e.g. 403 when the entitlement withholds a module). */
   authMeFailure: number | null = null;
 
@@ -357,6 +363,7 @@ export class Backend {
       }
     }
 
+    if (this.lenientReads && method === 'GET') return json(200, []);
     this.unhandled.push(`${method} ${path}`);
     return fail(404, `E2E backend does not model ${method} ${path}`);
   }
