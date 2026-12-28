@@ -373,8 +373,15 @@ export class LocalOrderService {
     const currency = input.currency ?? 'RSD';
     const localSequence = this.nextLocalSequence(input.locationId, businessDate);
 
+    // When the till made the order, from the trusted clock and fixed now: the outbox row's own
+    // created_at is the insert time in SQLite's local format (no zone, whole seconds), which the
+    // cloud cannot compare with when a licence block began. Rows queued before this field existed
+    // simply lack it.
+    const createdAt = this.now().toISOString();
+
     const outboxPayload = {
       clientOrderId: id,
+      createdAt,
       tenantId: input.tenantId,
       locationId: input.locationId,
       tableId: input.tableId ?? null,

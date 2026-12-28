@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { useBackToTop } from '../components/BackToTop';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
+import { LicenceLockBanner } from '../components/LicenceLockBanner';
 import { ErrorState, LoadingState } from '../components/ScreenState';
 import { useResource } from '../hooks/useResource';
 import { licenseApi } from '../api/licenseApi';
@@ -48,9 +49,17 @@ export function LicenseScreen() {
 
   const toneColor = (tone: BannerTone) => theme.colors[toneColorKey(tone)];
 
-  if (res.loading && !res.data) return <LoadingState message="Učitavanje licence..." />;
+  // This screen is exempt from the navigator layout (it has its own status banner), so it shows the lock reason itself in every state.
+  if (res.loading && !res.data) {
+    return (
+      <View style={styles.container}>
+        <LicenceLockBanner />
+        <LoadingState message="Učitavanje licence..." />
+      </View>
+    );
+  }
   if (res.error && !res.data) {
-    return <ErrorState message={res.error} onRetry={() => void res.reload()} />;
+    return <ErrorState message={res.error} onRetry={() => void res.reload()} licenceBanner />;
   }
 
   return (

@@ -26,8 +26,12 @@ export const SCOPE_LABEL: Record<McpKeyScope, string> = {
 export const SCOPE_COPY: Record<McpKeyScope, string> = {
   read: 'Može da pregleda podatke restorana, bez ikakve izmene.',
   write:
-    'Može i da menja: meni, cene, stolove, magacin, raspored i popuste. Može da deaktivira zaposlene koji nisu vlasnik (briše im PIN, a ključ ga ne može vratiti) i da gasi sporedne module, na primer porudžbine i plaćanja. Biraj samo ako je zaista potrebno.',
+    'Može i da menja: meni, cene, stolove, magacin i raspored, i da šalje porudžbine u kuhinju. Može da deaktivira zaposlene koji nisu vlasnik (briše im PIN, a ključ ga ne može vratiti) i da gasi sporedne module. Biraj samo ako je zaista potrebno.',
 };
+
+/** Holds for both scopes (owner decision, enforced by the API since #583): a key never touches money. */
+export const KEY_NEVER_COPY =
+  'Nijedan ključ ne sme da daje popust, dodaje stavke na otvoren račun, zatvara račun ni da gasi module novca (meni i cene, porudžbine, plaćanja, kasa, računi, pretplata, fiskalizacija i evidencija). To radi samo osoba.';
 
 export const EXPIRY_DAYS_DEFAULT = 90;
 export const EXPIRY_DAYS_MAX = 365;

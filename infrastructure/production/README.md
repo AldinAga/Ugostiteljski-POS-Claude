@@ -55,7 +55,7 @@ docker build -f infrastructure/docker/Dockerfile.cloud-worker -t pos-worker-prod
 docker build -f infrastructure/docker/Dockerfile.admin-web    --build-arg CLOUD_API_INTERNAL_URL=http://api-gw:8080 -t pos-admin-prod:$SHA .
 docker build -f infrastructure/docker/Dockerfile.kds-web      --build-arg VITE_API_BASE_URL=/api/backend --build-arg VITE_WS_URL=wss://kuhinja.ald1n.com/ws/kds -t pos-kds-prod:$SHA .
 docker build -f infrastructure/docker/Dockerfile.guest-web    -t pos-guest-prod:$SHA .
-docker build -f infrastructure/docker/Dockerfile.owner-mobile-web -t pos-owner-prod:$SHA .
+docker build -f infrastructure/docker/Dockerfile.owner-mobile-web --build-arg APP_ENV=production -t pos-owner-prod:$SHA .
 ```
 
 Prenos na NAS (SSH port i korisnik su tvoji; korisnik mora moci da zove `docker` bez upita za lozinku, jer stdin nosi podatke; nije provereno na DSM-u). Iz Git Bash-a, Linux-a ili macOS-a, ne iz Windows PowerShell-a (kvari binarni tok):
@@ -200,6 +200,6 @@ infra-production:
 4. **Redis**: `noeviction` uz `--maxmemory 512mb`. BullMQ sam upozorava na drugu politiku (`bullmq@5.81.3`, `dist/cjs/classes/redis-connection.js:501-502`: "It should be noeviction"). Granica 512mb je procena. Lozinka ide u konfiguraciju na tmpfs, ne u argv.
 5. **Hardening**: `cap_drop: [ALL]`, `read_only` i tmpfs na servisima (nginx: samo `CHOWN, SETGID, SETUID, NET_BIND_SERVICE`) nisu probani; ako nginx ili Next traze jos nesto, start pada glasno. admin-web i postgres nisu `read_only`. Resursni limiti su procena. CPU je ogranicen preko `cpu_shares` (relativna tezina), ne preko `cpus:`, koji na Synology DSM-u ne radi (proba na NAS-u: `compose up` pada); `mem_limit` ostaje prava gornja granica. Da `cpu_shares` prolazi na DSM-u nije probano ovde.
 6. **Nije izvrseno**: `docker compose config -q` (docker nije bio dostupan), gradnja slika, pokretanje kontejnera, fiksne IP adrese, `postgres-init`, `sh` provera na alpine (testirano u Git Bash), `backup-prod.sh` sa pravim age, rclone, DSM i Postgres-om, `shellcheck`.
-7. **guest-web i owner-mobile-web** koriste `nginx-spa.conf` direktno kao `default.conf` posle `sed` uklanjanja `${PROXY_IDENTITY}`; pravilnost renderovanja nije proveravana.
+7. **guest-web** koristi `nginx-spa.conf`, a **owner-mobile-web** `nginx-spa-owner.conf` (strozi CSP), direktno kao `default.conf` posle `sed` uklanjanja `${PROXY_IDENTITY}`; pravilnost renderovanja nije proveravana.
 8. `DELIVERY_SECRET_ENCRYPTION_KEY` je obavezan: `DeliverySecretEncryptionService` baca gresku kad je prazan uz `APP_ENV=production` (provereno u kodu, i probom na NAS-u: bez njega cloud-api se vrti u petlji). Compose i `check-env.sh` ga sada traze; oblik (64 hex znaka) proverava `check-env.sh`.
 9. `docker-compose.yml` nije validiran pravim parserom; `compose-check.js` ima sopstveni mini parser koji zna samo ovaj fajl.

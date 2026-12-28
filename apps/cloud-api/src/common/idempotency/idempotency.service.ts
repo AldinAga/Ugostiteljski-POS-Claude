@@ -1,7 +1,14 @@
 import { ConflictException, Injectable, Inject } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import * as schema from '../../database/schema';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
+
+/**
+ * A reservation that never got a response (the process died mid-request) is taken over after this
+ * long. Shorter would let a slow but alive first request be executed twice; longer would keep a
+ * client waiting after a crash. A request that fails with an error releases its reservation at once.
+ */
+export const IN_FLIGHT_STALE_MS = 2 * 60 * 1000;
 
 export interface IdempotencyCheckResult {
   cached: { status: number; body: unknown } | null;
@@ -85,15 +92,47 @@ export class IdempotencyService {
     return this.resolveExisting(winner, requestHash);
   }
 
-  private resolveExisting(row: any, requestHash: string): IdempotencyCheckResult {
+  private async resolveExisting(row: any, requestHash: string): Promise<IdempotencyCheckResult> {
     if (row.requestHash !== requestHash) {
       throw new ConflictException('IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD');
     }
     if (row.responseStatus !== null && row.responseStatus !== undefined) {
       return { cached: { status: row.responseStatus, body: row.responseBody } };
     }
-    // Reserved but not yet completed (e.g. concurrent in-flight request) — treat as not-yet-cached.
+    // Reserved but not completed: the first request is still running. Running the handler a second
+    // time is what created a surplus order, so the duplicate is told to wait and retry.
+    const reservedAt = row.createdAt ? new Date(row.createdAt).getTime() : Date.now();
+    if (Date.now() - reservedAt < IN_FLIGHT_STALE_MS) {
+      throw new ConflictException('IDEMPOTENCY_REQUEST_IN_PROGRESS');
+    }
+    // Abandoned (crash): take it over with a compare-and-set on the reservation time, so two
+    // retries arriving together can not both win it.
+    const claimed = await this.db
+      .update(schema.idempotencyKeys)
+      .set({ createdAt: new Date() })
+      .where(
+        and(
+          eq(schema.idempotencyKeys.id, row.id),
+          isNull(schema.idempotencyKeys.responseStatus),
+          eq(schema.idempotencyKeys.createdAt, row.createdAt)
+        )
+      )
+      .returning();
+    if (claimed.length === 0) throw new ConflictException('IDEMPOTENCY_REQUEST_IN_PROGRESS');
     return { cached: null };
+  }
+
+  /** The handler failed: free the key so the client's retry runs instead of waiting for the stale timeout. */
+  async release(tenantId: string, idempotencyKey: string): Promise<void> {
+    await this.db
+      .delete(schema.idempotencyKeys)
+      .where(
+        and(
+          eq(schema.idempotencyKeys.tenantId, tenantId),
+          eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey),
+          isNull(schema.idempotencyKeys.responseStatus)
+        )
+      );
   }
 
   async storeResponse(

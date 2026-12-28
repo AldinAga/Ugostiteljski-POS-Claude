@@ -90,6 +90,21 @@ describe('HttpParentLinkClient', () => {
     expect((init.headers as Record<string, string>).authorization).toBe('Bearer sekret-token');
   });
 
+  it('a verdict carrying expiry_mode is read without it: the cloud does not act on that field', async () => {
+    const f = jest.fn(async () =>
+      json(200, {
+        status: 'expired',
+        subscriptionStatus: 'active',
+        expiry_mode: 'hard_lock',
+        modules: [],
+        limits: {},
+      })
+    );
+    const verdict = await clientWith(f).checkLicence('c1');
+    expect(verdict.status).toBe('expired');
+    expect(JSON.stringify(verdict)).not.toContain('hard_lock');
+  });
+
   it('maps a licence verdict and refuses to treat the parent\'s own "error" as an answer', async () => {
     const ok = jest.fn(async () =>
       json(200, {

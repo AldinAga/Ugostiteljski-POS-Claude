@@ -20,7 +20,7 @@ import {
   resolveFiscalUiOutcomeForError,
   resolveFiscalUiOutcomeForLicenceLock,
 } from '@/services/fiscalComplianceUi';
-import { licenceLockOf } from '@/utils/licenceLock';
+import { licenceLockHeadline, licenceLockOf } from '@/utils/licenceLock';
 import { printReceipt } from '@/services/print';
 import { AddPaymentPanel, type AddPaymentSubmission } from '@/features/payment/AddPaymentPanel';
 import { PaymentLedger } from '@/features/payment/PaymentLedger';
@@ -756,7 +756,7 @@ export function PaymentPage() {
                     {cashSession.status === 'unknown'
                       ? cashSession.reason
                       : licenceLock
-                        ? 'Licenca je zaključana: gotovina radi samo ako je smena već otvorena, kartica radi.'
+                        ? `${licenceLockHeadline(licenceLock)} Gotovina radi samo ako je smena već otvorena, kartica radi.`
                         : 'Nema otvorene smene — otvorite kasu'}
                   </span>
                   <div className="cash-blocked__actions">

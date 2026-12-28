@@ -98,14 +98,14 @@ describe('LicenceLockBanner', () => {
   });
 });
 
-describe('DataFreshnessBar carries the banner (Reports and Cogs rely on it above their ErrorState)', () => {
+describe('DataFreshnessBar carries the banner only when asked (LicenseScreen); the navigator layout owns it elsewhere', () => {
   const bar = (licenceBanner?: boolean) =>
     DataFreshnessBar({ lastUpdatedAt: null, offline: false, now: 1000, licenceBanner }) as El;
   const kids = (el: El) =>
     (el.props.children as Array<El | null>).filter((c): c is El => c !== null);
 
-  it('renders LicenceLockBanner as its first child by default, and not when told not to', () => {
-    expect(kids(bar())[0].type).toBe(LicenceLockBanner);
+  it('renders LicenceLockBanner as its first child only when licenceBanner is true', () => {
+    expect(kids(bar()).some((c) => c.type === LicenceLockBanner)).toBe(false);
     expect(kids(bar(true))[0].type).toBe(LicenceLockBanner);
     expect(kids(bar(false)).some((c) => c.type === LicenceLockBanner)).toBe(false);
   });

@@ -206,6 +206,70 @@ function buildReceiptLines(input: EnqueueReceiptPrintInput): ReceiptLine[] {
   return lines;
 }
 
+export interface EnqueuePreBillPrintInput {
+  tenantId?: string;
+  locationId?: string;
+  orderId: string;
+  /** The live lines of the open bill (voided ones are the caller's to leave out). */
+  items: PrintReceiptItem[];
+  /** The bill's total as the gateway holds it. */
+  totalMinor: number;
+  /** Captured payments so far, from the gateway's ledger (0 when nothing was paid). */
+  paidMinor: number;
+  /** What is still owed, from the gateway's ledger: the figure printed as ZA NAPLATU. */
+  remainingMinor: number;
+  currency: string;
+  tableLabel?: string | null;
+  requestedBy?: string;
+}
+
+/**
+ * The pre-bill: what the guest owes so far. It is NOT a fiscal document and says so in its first
+ * lines and again at the foot, so it cannot be mistaken for the receipt that follows payment. It
+ * carries no tender, no change and no fiscal numbers, and printing it neither pays nor closes the bill.
+ */
+function buildPreBillLines(input: EnqueuePreBillPrintInput): ReceiptLine[] {
+  const lines: ReceiptLine[] = [
+    { text: 'PREDRAČUN', bold: true, align: 'center' },
+    { text: 'NIJE FISKALNI RAČUN', bold: true, align: 'center' },
+  ];
+  if (input.tableLabel) lines.push({ text: input.tableLabel, align: 'center' });
+
+  for (const item of input.items) {
+    lines.push({ text: `${item.quantity} x ${item.name}` });
+    lines.push({
+      text: `  ${formatMinor(item.unitPriceMinor, input.currency)}  =  ${formatMinor(item.lineTotalMinor, input.currency)}`,
+      align: 'right',
+    });
+  }
+
+  // A part-paid bill must not ask for the whole amount again: show what was paid and only the rest
+  // as owed. Both figures come from the gateway's ledger, never from the cart.
+  if (input.paidMinor > 0) {
+    lines.push({
+      text: `UKUPNO: ${formatMinor(input.totalMinor, input.currency)}`,
+      align: 'right',
+    });
+    lines.push({
+      text: `Plaćeno: ${formatMinor(input.paidMinor, input.currency)}`,
+      align: 'right',
+    });
+  }
+  lines.push({
+    text: `ZA NAPLATU: ${formatMinor(input.remainingMinor, input.currency)}`,
+    bold: true,
+    align: 'right',
+  });
+  lines.push({ text: 'Pregled zaduženja. Fiskalni račun sledi uz naplatu.', align: 'center' });
+  lines.push({ text: new Date().toLocaleString('sr-RS'), align: 'center' });
+  return lines;
+}
+
+/** Build the base64-encoded ESC/POS payload for a pre-bill. Exported for testing. */
+export function buildPreBillPayloadBase64(input: EnqueuePreBillPrintInput): string {
+  return base64FromBytes(buildReceiptBytes(buildPreBillLines(input)));
+}
+
 /** Build the base64-encoded ESC/POS payload for a customer receipt. Exported for testing. */
 export function buildReceiptPayloadBase64(input: EnqueueReceiptPrintInput): string {
   return base64FromBytes(buildReceiptBytes(buildReceiptLines(input)));
@@ -303,6 +367,32 @@ export async function printReceipt(input: EnqueueReceiptPrintInput): Promise<Pri
     documentId: input.orderId,
     printerId,
     payload,
+    requestedBy: input.requestedBy,
+  });
+  return response.job;
+}
+
+/**
+ * Enqueues the non-fiscal pre-bill. Unlike printReceipt it never touches the payment or the
+ * bill, and a failure is the caller's to show: a waiter who asked for a pre-bill must be told
+ * when none came out. Each press is its own document: the gateway answers a repeated
+ * (type, document) pair with the FIRST job, so a fixed id would print the old total again after
+ * items were added.
+ */
+export async function printPreBill(input: EnqueuePreBillPrintInput): Promise<PrintJob> {
+  const printerId = await getDefaultPrinterId(input.locationId ?? '');
+  if (!printerId) {
+    throw new Error('Nema podrazumevanog štampača za ovu lokaciju.');
+  }
+
+  const response = await gatewayClient.post<EnqueuePrintJobResponse>('/print/jobs', {
+    tenantId: input.tenantId,
+    locationId: input.locationId,
+    documentType: 'prebill',
+    // The route caps documentId at 64 characters: a uuid, ":pb:" and a base-36 time fit.
+    documentId: `${input.orderId}:pb:${Date.now().toString(36)}`,
+    printerId,
+    payload: buildPreBillPayloadBase64(input),
     requestedBy: input.requestedBy,
   });
   return response.job;

@@ -16,8 +16,13 @@ import { RestaurantListItem } from '../types';
 import { formatCurrency } from '../utils';
 import { useResource } from '../hooks/useResource';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
-import { MIN_TOUCH_TARGET } from '../utils/contrast';
-import { LoadingState, NotEntitledState } from '../components/ScreenState';
+import {
+  EmptyState,
+  ErrorState,
+  InlineErrorBanner,
+  LoadingState,
+  NotEntitledState,
+} from '../components/ScreenState';
 
 export function RestaurantsScreen() {
   const { theme } = useTheme();
@@ -75,6 +80,11 @@ export function RestaurantsScreen() {
     return <NotEntitledState feature="Pregled restorana" plan="Starter" />;
   }
 
+  // A failed first load is an error, never the "no restaurants" empty state.
+  if (error && restaurants.length === 0 && !submitted) {
+    return <ErrorState message={error} onRetry={() => void res.reload()} />;
+  }
+
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.searchRow}>
@@ -107,27 +117,7 @@ export function RestaurantsScreen() {
 
       <DataFreshnessBar lastUpdatedAt={res.lastUpdatedAt} offline={res.offline} />
 
-      {error ? (
-        <View style={styles.errorBanner}>
-          <Text
-            accessibilityRole="alert"
-            accessibilityLiveRegion="polite"
-            style={[styles.errorText, { color: theme.colors.error }]}
-          >
-            {error}
-          </Text>
-          <TouchableOpacity
-            style={styles.retryTarget}
-            onPress={() => void res.reload()}
-            accessibilityRole="button"
-            accessibilityLabel="Pokušaj ponovo"
-          >
-            <Text style={[styles.retryText, { color: theme.colors.accentText }]}>
-              Pokušaj ponovo
-            </Text>
-          </TouchableOpacity>
-        </View>
-      ) : null}
+      {error ? <InlineErrorBanner message={error} onRetry={() => void res.reload()} /> : null}
 
       <FlatList
         {...scrollProps}
@@ -193,15 +183,17 @@ export function RestaurantsScreen() {
         )}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
         ListEmptyComponent={
-          <View style={styles.emptyState}>
-            <Ionicons name="restaurant-outline" size={64} color={theme.colors.textSecondary} />
-            <Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>
-              Nema dodatih restorana
-            </Text>
-            <Text style={[styles.emptySubtext, { color: theme.colors.textSecondary }]}>
-              Dodajte prvi restoran iz podešavanja
-            </Text>
-          </View>
+          error ? null : (
+            <EmptyState
+              icon="restaurant-outline"
+              title={submitted ? 'Nema rezultata pretrage' : 'Nema dodatih restorana'}
+              description={
+                submitted
+                  ? 'Nijedan restoran ne odgovara upitu. Probajte drugi naziv.'
+                  : 'Dodajte prvi restoran iz podešavanja.'
+              }
+            />
+          )
         }
       />
       {button}
@@ -237,21 +229,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  retryTarget: { minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' },
-  errorBanner: {
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-    gap: 4,
-    alignItems: 'center',
-  },
-  errorText: {
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  retryText: {
-    fontSize: 13,
-    fontWeight: '600',
   },
   listContent: {
     padding: 16,
@@ -316,20 +293,5 @@ const styles = StyleSheet.create({
   },
   separator: {
     height: 4,
-  },
-  emptyState: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 32,
-    gap: 16,
-  },
-  emptyText: {
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  emptySubtext: {
-    fontSize: 13,
-    textAlign: 'center',
   },
 });

@@ -11,7 +11,6 @@ describe('touch target guard', () => {
     ['components/FilterChips.tsx', /minHeight: MIN_TOUCH_TARGET/],
     ['components/ScreenState.tsx', /bannerRetryTarget: \{\s*minHeight: MIN_TOUCH_TARGET/],
     ['screens/LoginScreen.tsx', /linkButton: \{[^}]*minHeight: MIN_TOUCH_TARGET/s],
-    ['screens/RestaurantsScreen.tsx', /retryTarget: \{ minHeight: MIN_TOUCH_TARGET/],
   ])('%s', (file, pattern) => {
     expect(read(file)).toMatch(pattern);
   });
@@ -31,7 +30,8 @@ describe('live region and freshness guard', () => {
   it('CashSessionDetail announces loading/error and shows freshness for both resources', () => {
     const src = read('screens/CashSessionDetailScreen.tsx');
     expect(src).not.toMatch(/>Učitavanje\.\.\.<\/Text>/);
-    expect(src.match(/accessibilityLiveRegion="polite"/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(src.match(/accessibilityLiveRegion="polite"/g)?.length).toBeGreaterThanOrEqual(2); // errors now render via InlineErrorBanner (live region inside ScreenState)
+    expect(src.match(/<InlineErrorBanner/g)?.length).toBe(2);
     expect(src).toMatch(/<DataFreshnessBar\s+lastUpdatedAt=\{summary\.lastUpdatedAt\}/);
     expect(src).toMatch(/<DataFreshnessBar\s+lastUpdatedAt=\{movements\.lastUpdatedAt\}/);
   });

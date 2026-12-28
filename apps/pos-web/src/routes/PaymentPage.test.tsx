@@ -545,6 +545,39 @@ describe('PaymentPage — several payments on one bill', () => {
     expect(host.textContent).toContain(`Preostalo${formatMinor(10000, 'RSD')}`);
   });
 
+  it('a void whose answer is lost (504) re-reads the ledger and does not claim it failed', async () => {
+    ledger.payments.push({
+      id: 'p-void',
+      orderId: ORDER_ID,
+      methodType: 'cash',
+      status: 'captured',
+      amountMinor: 3334,
+      reference: null,
+      cashSessionId: SESSION_ID,
+    });
+    // The gateway books the void and only its answer is lost, as a proxy timeout does.
+    const booked = gateway.post.getMockImplementation()!;
+    gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+      const result = await booked(url, body);
+      if (url.endsWith('/void')) {
+        throw Object.assign(new Error('504'), {
+          isAxiosError: true,
+          response: { status: 504, data: '<html>Gateway Time-out</html>' },
+        });
+      }
+      return result;
+    });
+    await renderPage();
+
+    await click(button('Storniraj'));
+    await click(button('Potvrdi storno'));
+
+    expect(host.textContent).toContain('nije sigurno da je uplata stornirana');
+    expect(host.textContent).not.toContain('Storniranje nije uspelo');
+    // The ledger shows what the gateway holds now: the payment is gone, the full amount is open.
+    expect(host.textContent).toContain(`Preostalo${formatMinor(10000, 'RSD')}`);
+  });
+
   it('Storniraj disabled once closed', async () => {
     ledger.payments.push({
       id: 'p-all',
@@ -643,7 +676,7 @@ describe('PaymentPage — several payments on one bill', () => {
         expect(
           [...host.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Otvori smenu')
         ).toBe(false);
-        expect(host.textContent).toContain('gotovina radi samo ako je smena već otvorena');
+        expect(host.textContent).toContain('Gotovina radi samo ako je smena već otvorena');
         expect(host.textContent).toContain('kartica radi');
       } finally {
         useLicenceLockStore.getState().clear();
@@ -659,7 +692,7 @@ describe('PaymentPage — several payments on one bill', () => {
         await renderPage();
 
         expect(button('Otvori smenu')).toBeTruthy();
-        expect(host.textContent).not.toContain('gotovina radi samo ako je smena već otvorena');
+        expect(host.textContent).not.toContain('Gotovina radi samo ako je smena već otvorena');
       } finally {
         useLicenceLockStore.getState().clear();
       }

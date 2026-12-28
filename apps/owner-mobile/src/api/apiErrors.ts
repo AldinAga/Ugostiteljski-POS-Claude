@@ -1,5 +1,5 @@
 import { isOfflineError } from '../utils/freshness';
-import { licenceLockCode } from '../licence/licenceLock';
+import { licenceLockCode, licenceRefusalText } from '../licence/licenceLock';
 
 export type ApiErrorKind =
   | 'licence_locked'
@@ -45,4 +45,31 @@ export function classifyApiError(err: unknown): ApiErrorKind {
   if (status === 429) return 'rate_limited';
   if (status >= 500) return 'server';
   return 'unknown';
+}
+
+/** Raw transport wording that must never reach the owner. */
+const RAW_TRANSPORT_TEXT = /status code \d{3}|request failed|axioserror/i;
+
+/**
+ * The one place a failed request becomes owner-facing text. Never returns axios's own
+ * "Request failed with status code NNN"; anything unclassified without a clean message
+ * falls back to `fallback`. Server 5xx/401/429 bodies are not echoed (may carry internals).
+ */
+export function userFacingErrorText(err: unknown, fallback: string): string {
+  const licence = licenceRefusalText(err);
+  if (licence) return licence;
+  switch (classifyApiError(err)) {
+    case 'not_entitled':
+      return 'Nije u vašem paketu.';
+    case 'forbidden':
+      return 'Nemate dozvolu za ovu radnju.';
+    case 'offline':
+      return 'Nema internet konekcije.';
+    case 'unknown': {
+      const msg = err instanceof Error ? err.message : '';
+      return msg && !RAW_TRANSPORT_TEXT.test(msg) ? msg : fallback;
+    }
+    default:
+      return fallback;
+  }
 }

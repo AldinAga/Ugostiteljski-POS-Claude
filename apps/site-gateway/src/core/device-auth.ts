@@ -424,7 +424,12 @@ export interface DeviceAuthHookOptions {
 
 /** The kitchen socket's route keys (the proxy mounts the bare path and a wildcard under it). */
 function isKdsSocketKey(key: string): boolean {
-  return key === 'GET /ws/kds' || key.startsWith('GET /ws/kds/');
+  return (
+    key === 'GET /ws/kds' ||
+    key.startsWith('GET /ws/kds/') ||
+    // The kitchen socket served by the gateway itself, without the cloud (api/kds-local-socket.ts).
+    key === 'GET /ws/kds-local'
+  );
 }
 
 const UNAUTHORIZED_BODY = {

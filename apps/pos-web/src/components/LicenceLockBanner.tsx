@@ -50,7 +50,7 @@ export function LicenceLockBanner() {
 
   return (
     <div className="banner banner--error" role="alert" data-testid="licence-lock-banner">
-      {licenceLockMessage(lock)}
+      <span id="licence-lock-message">{licenceLockMessage(lock)}</span>
       <TouchButton variant="secondary" size="sm" disabled={checking} onClick={() => void recheck()}>
         {checking ? 'Provera…' : 'Proveri ponovo'}
       </TouchButton>
