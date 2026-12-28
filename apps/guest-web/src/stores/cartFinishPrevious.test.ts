@@ -208,7 +208,9 @@ describe('the answer to a send is lost, then the guest adds a drink and sends ag
     expect(orders).toBe(1);
     expect(calls('/send-to-kitchen')[1][0]).toBe('/orders/o1/send-to-kitchen');
     expect(useCartStore.getState().items).toHaveLength(0);
-    expect(useCartStore.getState().lastOrderId).toBe('o1');
+    // The reduction cannot reach a sent order: the guest is told, not sent to the status page.
+    expect(useCartStore.getState().errorKey).toBe('order.earlierSent');
+    expect(useCartStore.getState().lastOrderId).toBeNull();
   });
 
   it('the guest DELETES the pizza and adds a drink: pizza order finishes, only the drink is new', async () => {
@@ -225,9 +227,17 @@ describe('the answer to a send is lost, then the guest adds a drink and sends ag
     useCartStore.getState().addProduct(DRINK as never);
     await useCartStore.getState().submitOrder();
     expect(calls('/send-to-kitchen')[1][0]).toBe('/orders/o1/send-to-kitchen');
+    // Deleting a sent pizza is a change too: stop with the notice, the drink waits in the cart.
+    expect(orders).toBe(1);
+    expect(useCartStore.getState().errorKey).toBe('order.earlierSent');
+    expect(useCartStore.getState().items.map((i) => i.productId)).toEqual(['drink']);
+    expect(useCartStore.getState().lastOrderId).toBeNull();
+    // The next tap sends only the drink, as its own order.
+    await useCartStore.getState().submitOrder();
     const o2Items = calls('/items').filter(([u]) => String(u).startsWith('/orders/o2/'));
     expect(o2Items).toHaveLength(1);
     expect((o2Items[0][1] as { productId: string }).productId).toBe('drink');
     expect(orders).toBe(2);
+    expect(useCartStore.getState().lastOrderId).toBe('o2');
   });
 });
