@@ -118,8 +118,12 @@ async function failRequest(response: Response, what: string): Promise<never> {
   }
   if (isDeviceRejectionBody(body)) handleDeviceRejection(body);
   // Not dead, only not linked yet: keep the credential and say what is going on.
-  if (isDevicePendingBody(body)) throw new Error(DEVICE_PENDING_MESSAGE);
-  throw new Error(`${what} failed (${response.status})`);
+  // The error carries the response like an axios error does, so isConnectionOutage can tell a
+  // proxy 502/503/504 from a refusal (401/403/423/429): without it every failure looked like a lost link.
+  const withResponse = (message: string) =>
+    Object.assign(new Error(message), { response: { status: response.status, data: body } });
+  if (isDevicePendingBody(body)) throw withResponse(DEVICE_PENDING_MESSAGE);
+  throw withResponse(`${what} failed (${response.status})`);
 }
 
 /** The one page-load session probe shared by all concurrent callers. */

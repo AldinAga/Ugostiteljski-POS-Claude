@@ -89,6 +89,10 @@ export function useWebSocket(options: UseWebSocketOptions) {
           wsRef.current = null;
           local.onopen = local.onmessage = local.onerror = local.onclose = null;
           local.close();
+          // The handlers are gone, so onclose will not clear the live flags: do it here, or the
+          // header keeps saying "Povezano (lokalno)" for a socket that no longer exists.
+          setConnected(false);
+          setWsConnected(false);
           void connect();
         })();
       }, LOCAL_CLOUD_RETRY_MS);

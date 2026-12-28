@@ -132,6 +132,9 @@ describe('useWebSocket on the gateway local socket (T-044)', () => {
     // Second probe worked: the cloud socket is opened.
     expect(FakeWebSocket.instances).toHaveLength(2);
     expect(FakeWebSocket.instances[1]!.url).toBe('ws://app/ws/kds');
+    // The local socket is gone: the header must not keep claiming it is live.
+    expect(useKDSStore.getState().wsLocal).toBe(false);
+    expect(useKDSStore.getState().wsConnected).toBe(false);
   });
 });
 
