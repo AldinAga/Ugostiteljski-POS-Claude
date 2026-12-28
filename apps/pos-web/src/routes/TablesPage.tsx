@@ -256,6 +256,15 @@ export function TablesPage() {
             </TouchButton>
           )}
           {canAddDevice(user?.permissions) && (
+            <TouchButton
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate('/fiscal/test-mode')}
+            >
+              Test režim
+            </TouchButton>
+          )}
+          {canAddDevice(user?.permissions) && (
             <TouchButton variant="secondary" size="sm" onClick={() => setAddDeviceOpen(true)}>
               Uređaji koji čekaju
             </TouchButton>

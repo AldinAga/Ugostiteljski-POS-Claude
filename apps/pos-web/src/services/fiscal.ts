@@ -535,6 +535,8 @@ export interface ReceiptMode {
    * are closed (and sent to the PFR) as real ones. Absent on an older gateway.
    */
   trainingSuspended: boolean;
+  /** Test mode could still be switched on (no real fiscal receipt was issued here). Absent = unknown. */
+  trainingAvailable?: boolean;
 }
 
 /** What the till assumes while it has no answer: real fiscal receipts only, no choice offered. */
@@ -544,23 +546,64 @@ export const FISCAL_ONLY: ReceiptMode = {
   trainingSuspended: false,
 };
 
+function parseReceiptMode(r: Partial<ReceiptMode> | undefined): ReceiptMode {
+  // The gateway decides (training mode OR an optional-fiscal location); the till trusts
+  // canChooseNonFiscal alone rather than re-deriving it.
+  return {
+    trainingMode: r?.trainingMode === true,
+    canChooseNonFiscal: r?.canChooseNonFiscal === true,
+    // Strictly true, and never together with an active test mode.
+    trainingSuspended: r?.trainingSuspended === true && r?.trainingMode !== true,
+    ...(typeof r?.trainingAvailable === 'boolean'
+      ? { trainingAvailable: r.trainingAvailable }
+      : {}),
+  };
+}
+
 /**
  * The location's receipt mode (GET /fiscal/receipt-mode). Fails closed: any failure or malformed
  * answer is FISCAL_ONLY, so a broken lookup can never open a way to close a bill without a
  * fiscal receipt.
  */
 export async function getReceiptMode(): Promise<ReceiptMode> {
+  return (await readReceiptMode()) ?? FISCAL_ONLY;
+}
+
+/** The same read, but null when it failed: the test-mode screen must not call an unknown state "off". */
+export async function readReceiptMode(): Promise<ReceiptMode | null> {
   try {
-    const r = await gatewayClient.get<Partial<ReceiptMode>>('/fiscal/receipt-mode');
-    // The gateway decides (training mode OR an optional-fiscal location); the till trusts
-    // canChooseNonFiscal alone rather than re-deriving it.
-    return {
-      trainingMode: r?.trainingMode === true,
-      canChooseNonFiscal: r?.canChooseNonFiscal === true,
-      // Strictly true, and never together with an active test mode.
-      trainingSuspended: r?.trainingSuspended === true && r?.trainingMode !== true,
-    };
+    return parseReceiptMode(await gatewayClient.get<Partial<ReceiptMode>>('/fiscal/receipt-mode'));
   } catch {
-    return FISCAL_ONLY;
+    return null;
   }
+}
+
+/**
+ * Switches the location's test mode (PUT /fiscal/training-mode). The gateway wants the employee's
+ * signed assertion for it (gatewayClient attaches it) and answers with the new mode. A refusal is
+ * thrown; `trainingModeErrorMessage` turns it into the sentence the owner reads.
+ */
+export async function setTrainingMode(enabled: boolean): Promise<ReceiptMode> {
+  const r = await gatewayClient.put<Partial<ReceiptMode>>('/fiscal/training-mode', { enabled });
+  return parseReceiptMode(r);
+}
+
+const TRAINING_ERRORS: Record<string, string> = {
+  TRAINING_CLOSED:
+    'Test režim više nije moguć: ovaj objekat je izdao pravi fiskalni račun. To se ne može vratiti.',
+  REAL_RECEIPT_PENDING:
+    'Test režim se ne može uključiti dok pravi fiskalni račun čeka slanje ili nije izdat. Sačekajte da se pošalje, pa pokušajte ponovo.',
+};
+
+export function trainingModeErrorMessage(error: unknown): string {
+  const response = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)
+    ?.response;
+  const code = response?.data?.code;
+  if (typeof code === 'string' && Object.hasOwn(TRAINING_ERRORS, code))
+    return TRAINING_ERRORS[code]!;
+  if (response?.status === 403 || response?.status === 401) {
+    return 'Test režim može da uključi samo vlasnik, posle prijave PIN-om.';
+  }
+  if (!response) return 'Nema veze sa gatewayom. Test režim nije promenjen.';
+  return 'Test režim nije promenjen. Pokušajte ponovo.';
 }
