@@ -676,15 +676,51 @@ function run(command, args, options = {}) {
   if (result.status !== 0) throw new Error(`${line} exited with ${result.status}`);
 }
 
-// Runs in the bundled node.exe: opens a file-backed database the way main.ts does (createDatabase
-// applies schema.sql and the migrations) and proves the tables exist before closing it.
+// Runs in the bundled node.exe, against the dist that ships. Two things main.ts does at startup:
+//  1. a NEW database: createDatabase applies schema.sql and the migrations, and the version it
+//     reaches must be the SCHEMA_VERSION of that same dist (a table count alone passes a
+//     migration that stopped halfway);
+//  2. an UPGRADE: a database an older gateway left behind (argv[4], the schema of v30 in
+//     installer/fixtures, with one row of data) is opened by this dist. It must reach the same
+//     version, keep its data and pass integrity_check; fresh databases never run the ALTER steps.
 export const STARTUP_SMOKE = `
-const { createDatabase } = await import(process.argv[1]);
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+const connection = process.argv[1];
+const { createDatabase } = await import(connection);
+const { SCHEMA_VERSION } = await import(new URL('./migrate.js', connection).href);
+const reached = (db) => db.prepare('select max(version) as v from schema_version').get().v;
+
 const db = createDatabase({ filename: process.argv[2], wal: true });
 const tables = db.prepare("select count(*) as n from sqlite_master where type = 'table'").get().n;
+const freshVersion = reached(db);
 db.close();
 if (tables === 0) throw new Error('migrations created no tables');
-console.log('  startup smoke ok: ' + tables + ' tables');
+if (freshVersion !== SCHEMA_VERSION)
+  throw new Error('a new database reached schema ' + freshVersion + ', the code says ' + SCHEMA_VERSION);
+console.log('  startup smoke ok: ' + tables + ' tables, schema ' + freshVersion);
+
+if (process.argv[3] && process.argv[4]) {
+  const Database = createRequire(connection)('better-sqlite3');
+  const old = new Database(process.argv[3]);
+  old.exec(readFileSync(process.argv[4], 'utf8'));
+  old.prepare('insert into schema_version (version) values (30)').run();
+  old.prepare("insert into local_config (key, value) values ('upgrade_smoke', 'kept')").run();
+  old.close();
+
+  const upgraded = createDatabase({ filename: process.argv[3], wal: true });
+  const version = reached(upgraded);
+  const kept = upgraded.prepare("select value from local_config where key = 'upgrade_smoke'").get();
+  const integrity = upgraded.pragma('integrity_check', { simple: true });
+  const rows = upgraded.prepare('select count(*) as n from schema_version').get().n;
+  upgraded.close();
+  if (version !== SCHEMA_VERSION)
+    throw new Error('upgrading a v30 database reached schema ' + version + ', the code says ' + SCHEMA_VERSION);
+  if (!kept || kept.value !== 'kept') throw new Error('upgrading a v30 database lost its data');
+  if (integrity !== 'ok') throw new Error('upgraded database failed integrity_check: ' + integrity);
+  if (rows !== 1) throw new Error('upgraded database has ' + rows + ' schema_version rows, not 1');
+  console.log('  upgrade smoke ok: v30 -> v' + version + ', data kept');
+}
 `;
 
 /** ISCC prints its engine version only while compiling, so probe it with a script that fails fast. */
@@ -969,6 +1005,8 @@ function main() {
         STARTUP_SMOKE,
         pathToFileURL(join(appDir, 'dist', 'database', 'connection.js')).href,
         join(scratch, 'gateway.db'),
+        join(scratch, 'upgrade.db'),
+        join(installerDir, 'fixtures', 'schema-v30.sql'),
       ]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });

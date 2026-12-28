@@ -9,6 +9,7 @@ vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 
 import { RecentReceipts } from './RecentReceipts';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 import { parseAmountMinor } from './AdvanceDialog';
 import { __resetComplianceModeCacheForTests } from '@/services/fiscal';
 import type { FiscalDocumentListItem } from '@/services/fiscal';
@@ -239,6 +240,73 @@ describe('refund eligibility', () => {
     await mount(ALL);
     expect(host.textContent).toContain('Ne znamo stanje računa');
     expect(host.textContent).not.toContain('Nema fiskalnih računa.');
+  });
+
+  it.each([
+    [
+      'a gateway 423',
+      423,
+      { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' },
+      'pretplata je suspendovana',
+    ],
+    ['a cloud 402', 402, { code: 'subscription_expired' }, 'Licenca je istekla'],
+  ])('%s is told as the licence, not as a lost connection', async (_n, status, data, text) => {
+    gateway.get.mockImplementation(async (url: string) => {
+      if (url === '/fiscal/profiles') return { profiles: [], effectiveComplianceMode: 'optional' };
+      throw Object.assign(new Error(String(status)), {
+        isAxiosError: true,
+        response: { status, data },
+      });
+    });
+    await mount(ALL);
+    expect(host.textContent).toContain(text);
+    expect(host.textContent).toContain('Spisak računa trenutno nije dostupan');
+    expect(host.textContent).not.toContain('veza sa fiskalnim servisom');
+  });
+});
+
+/**
+ * Owner's decision: a restaurant whose licence expired or was suspended may still storno a wrong
+ * fiscal receipt. The lock closes new sales and new items, not the correction of one already
+ * issued, so the storno button must not follow the lock.
+ */
+describe('storno under a licence lock', () => {
+  const failure = (status: number, data: unknown) =>
+    Object.assign(new Error(String(status)), { isAxiosError: true, response: { status, data } });
+  const GATEWAY_LOCK = failure(423, { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' });
+  const CLOUD_LOCK = failure(402, { code: 'subscription_expired' });
+
+  afterEach(() => useLicenceLockStore.getState().clear());
+
+  it.each([
+    ['a gateway lock (423)', GATEWAY_LOCK, 'gateway'],
+    ['a cloud lock (402)', CLOUD_LOCK, 'cloud'],
+  ])('keeps the Storno button with %s', async (_n, error, source) => {
+    useLicenceLockStore.getState().report(error);
+    expect(useLicenceLockStore.getState()[source as 'gateway' | 'cloud']).not.toBeNull();
+    await mount(ALL);
+    expect(button('Storno')).toBeDefined();
+  });
+
+  it('still sends the storno while the gateway lock is on', async () => {
+    useLicenceLockStore.getState().report(GATEWAY_LOCK);
+    gateway.post.mockResolvedValue({ document: doc({ id: 'r1', invoice_number: 'ST-1' }) });
+    await mount(ALL);
+    await click('Storno');
+    await click('Storniraj');
+    expect(gateway.post).toHaveBeenCalledWith('/fiscal/invoices/doc-1/refund', {
+      employeeId: 'emp-1',
+    });
+    expect(host.querySelector('[data-outcome="success"]')?.textContent).toContain('ST-1');
+  });
+
+  it('a storno the gateway still refuses under the lock says the licence reason, not the label', async () => {
+    gateway.post.mockRejectedValue(GATEWAY_LOCK);
+    await mount(ALL);
+    await click('Storno');
+    await click('Storniraj');
+    expect(host.textContent).toContain('pretplata je suspendovana');
+    expect(host.textContent).not.toContain('Locked');
   });
 });
 

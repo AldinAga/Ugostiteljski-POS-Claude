@@ -1563,4 +1563,282 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(host.textContent).toContain(`Plaćeno${formatMinor(3000, 'RSD')}`);
     });
   });
+
+  describe('receipt kind (test mode)', () => {
+    // Layer the receipt-mode answer over the stock gateway fake.
+    const withMode = (mode: Record<string, unknown> | Error) => {
+      const base = gateway.get.getMockImplementation()!;
+      gateway.get.mockImplementation(async (url: string) => {
+        if (url === '/fiscal/receipt-mode') {
+          if (mode instanceof Error) throw mode;
+          return mode;
+        }
+        return base(url);
+      });
+    };
+    const canChoose = { trainingMode: true, canChooseNonFiscal: true };
+    const payByCard = async () => {
+      await click(button('Kartica'));
+      await click(button('Plaćeno na terminalu'));
+    };
+
+    it('offers no non-fiscal choice and sends no receiptKind when the lookup fails (fail closed)', async () => {
+      withMode(new Error('Network Error'));
+      await renderPage();
+      expect(host.textContent).not.toContain('TEST REŽIM');
+      expect(host.textContent).not.toContain('Zatvori nefiskalno');
+      await payByCard();
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).not.toHaveProperty('receiptKind');
+      expect(posts('/fiscal/invoices')).toHaveLength(1);
+    });
+
+    it('shows no choice in test mode when the server does not allow it', async () => {
+      withMode({ trainingMode: true, canChooseNonFiscal: false });
+      await renderPage();
+      expect(host.textContent).toContain('TEST REŽIM');
+      expect(host.textContent).not.toContain('Zatvori nefiskalno');
+    });
+
+    it('closes non-fiscal: sends receiptKind, issues no fiscal document, prints the non-fiscal slip', async () => {
+      withMode(canChoose);
+      await renderPage();
+      expect(host.textContent).toContain('TEST REŽIM');
+      await click(button('Zatvori nefiskalno'));
+      await payByCard();
+
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).toMatchObject({ receiptKind: 'non_fiscal' });
+      expect(posts('/fiscal/invoices')).toHaveLength(0);
+      expect(printReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ receiptKind: 'non_fiscal' })
+      );
+      expect(host.textContent).toContain('NEFISKALNI');
+    });
+
+    it('does not send non_fiscal on a payment that leaves the bill open', async () => {
+      withMode(canChoose);
+      await renderPage();
+      await click(button('Zatvori nefiskalno'));
+      await click(button('Kartica'));
+      await click(button('Podeli na 3'));
+      await click(button('Plaćeno na terminalu'));
+
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).not.toHaveProperty('receiptKind');
+    });
+
+    it('prints a training receipt when the gateway answers training for a fiscal request', async () => {
+      withMode({ trainingMode: true, canChooseNonFiscal: true });
+      const base = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        const r = (await base(url, body)) as Record<string, unknown>;
+        return url === `/orders/${ORDER_ID}/payments` ? { ...r, receiptKind: 'training' } : r;
+      });
+      await renderPage();
+      await payByCard(); // choice left off: the till asked for a fiscal receipt
+
+      expect(posts(`/orders/${ORDER_ID}/payments`)[0]).not.toHaveProperty('receiptKind');
+      expect(posts('/fiscal/invoices')).toHaveLength(1);
+      expect(printReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ receiptKind: 'training' })
+      );
+    });
+
+    // The kind a bill was closed with lives on this device; keep it from leaking between tests.
+    afterEach(() => localStorage.removeItem('pos.closedReceiptKinds'));
+
+    const paidInFull = () =>
+      ledger.payments.push({
+        id: 'p-all',
+        orderId: ORDER_ID,
+        methodType: 'card',
+        status: 'captured',
+        amountMinor: 10000,
+        reference: null,
+        cashSessionId: null,
+      });
+
+    it('trusts canChooseNonFiscal on its own, without training mode', async () => {
+      withMode({ trainingMode: false, canChooseNonFiscal: true });
+      await renderPage();
+      expect(host.textContent).toContain('Zatvori nefiskalno');
+      expect(host.textContent).not.toContain('TEST REŽIM');
+      // Not a test mode, so the note must not claim one.
+      expect(host.textContent).not.toContain('Test režim');
+    });
+
+    it('a reloaded non-fiscal bill is not fiscalized and its slip stays labelled', async () => {
+      withMode(canChoose);
+      await renderPage();
+      await click(button('Zatvori nefiskalno'));
+      await payByCard();
+      expect(printReceipt).toHaveBeenCalledTimes(1);
+
+      // Terminal reloaded: the closing answer is gone, the bill is open on the screen as paid.
+      vi.clearAllMocks();
+      printReceipt.mockResolvedValue(undefined);
+      act(() => root.unmount());
+      root = createRoot(host);
+      await renderPage();
+      await click(button('Izdaj fiskalni račun'));
+
+      expect(posts('/fiscal/invoices')).toHaveLength(0);
+      expect(printReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ receiptKind: 'non_fiscal' })
+      );
+      expect(host.textContent).toContain('NEFISKALNI');
+    });
+
+    it('a 409 ORDER_CLOSED_NON_FISCAL from the gateway prints the labelled slip, not a bare one', async () => {
+      withMode({ trainingMode: false, canChooseNonFiscal: false });
+      const base = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices') {
+          throw conflict({ error: 'x', code: 'ORDER_CLOSED_NON_FISCAL' });
+        }
+        return base(url, body);
+      });
+      paidInFull();
+      await renderPage(); // nothing remembered: another terminal closed it
+      await click(button('Izdaj fiskalni račun'));
+
+      expect(printReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ receiptKind: 'non_fiscal' })
+      );
+      expect(host.textContent).toContain('NEFISKALNI');
+      expect(JSON.parse(localStorage.getItem('pos.unfiscalized.sales') ?? '[]')).toHaveLength(0);
+    });
+
+    it('a lost closing answer: the fiscal document itself says training, and the slip says so', async () => {
+      withMode(canChoose);
+      const base = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        const r = (await base(url, body)) as { document?: Record<string, unknown> };
+        return url === '/fiscal/invoices' && r.document
+          ? { ...r, document: { ...r.document, receipt_kind: 'training' } }
+          : r;
+      });
+      paidInFull();
+      localStorage.removeItem('pos.closedReceiptKinds'); // another terminal closed it: nothing is remembered here
+      await renderPage();
+      await click(button('Izdaj fiskalni račun'));
+
+      expect(printReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ receiptKind: 'training' })
+      );
+      expect(JSON.parse(localStorage.getItem('pos.closedReceiptKinds') ?? '{}')).toEqual({
+        [ORDER_ID]: 'training',
+      });
+    });
+
+    it('prints no slip when the kind is unknown and no real receipt came back', async () => {
+      withMode(canChoose);
+      const base = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices') throw new Error('Network Error');
+        return base(url, body);
+      });
+      paidInFull();
+      await renderPage();
+      await click(button('Izdaj fiskalni račun'));
+
+      expect(printReceipt).not.toHaveBeenCalled();
+      expect(host.textContent).toContain('nije poznato da li je račun fiskalni');
+    });
+
+    it('says clearly that a switched-on test mode is paused, and shows no test-mode chip', async () => {
+      withMode({ trainingMode: false, canChooseNonFiscal: false, trainingSuspended: true });
+      await renderPage();
+      const note = host.querySelector('[data-testid="training-suspended"]');
+      expect(note?.textContent).toContain('Test režim je uključen, ali je pauziran');
+      expect(note?.textContent).toContain('PRAVI fiskalni');
+      expect(host.textContent).not.toContain('TEST REŽIM');
+      // button() throws when the button is missing: that is the absence this asserts.
+      expect(() => button('Zatvori nefiskalno')).toThrow('No button');
+    });
+
+    it('does not claim new receipts are real where non-fiscal is still on offer', async () => {
+      withMode({ trainingMode: false, canChooseNonFiscal: true, trainingSuspended: true });
+      await renderPage();
+      const note = host.querySelector('[data-testid="training-suspended"]');
+      expect(note?.textContent).toContain('Test režim je uključen, ali je pauziran');
+      expect(note?.textContent).not.toContain('PRAVI fiskalni');
+      expect(button('Zatvori nefiskalno')).toBeTruthy();
+    });
+
+    it('prints no unmarked slip while test mode is paused and the kind is unknown', async () => {
+      withMode({ trainingMode: false, canChooseNonFiscal: false, trainingSuspended: true });
+      const base = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices') throw new Error('Network Error');
+        return base(url, body);
+      });
+      paidInFull();
+      await renderPage();
+      await click(button('Izdaj fiskalni račun'));
+      expect(printReceipt).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an older gateway that sends no field', { trainingMode: true, canChooseNonFiscal: true }],
+      ['a normal fiscal location', { trainingMode: false, canChooseNonFiscal: false }],
+      [
+        'a contradictory answer',
+        { trainingMode: true, canChooseNonFiscal: true, trainingSuspended: true },
+      ],
+    ])('shows no paused-test-mode note for %s', async (_name, mode) => {
+      withMode(mode);
+      await renderPage();
+      expect(host.querySelector('[data-testid="training-suspended"]')).toBeNull();
+    });
+
+    it('prints the slip after a retry that finally produces the receipt', async () => {
+      withMode(canChoose);
+      // 'required' is what holds the screen and offers the retry button.
+      const original = gateway.get.getMockImplementation()!;
+      gateway.get.mockImplementation(async (url: string) =>
+        url === '/fiscal/profiles'
+          ? { profiles: [], effectiveComplianceMode: 'required' }
+          : original(url)
+      );
+      const base = gateway.post.getMockImplementation()!;
+      let down = true;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices' && down) throw new Error('Network Error');
+        return base(url, body);
+      });
+      paidInFull();
+      await renderPage();
+      await click(button('Izdaj fiskalni račun'));
+      expect(printReceipt).not.toHaveBeenCalled();
+
+      down = false;
+      await click(button('Pokušaj ponovo (fiskalizacija)'));
+
+      expect(printReceipt).toHaveBeenCalledTimes(1);
+      expect(host.textContent).not.toContain('nije poznato da li je račun fiskalni');
+    });
+
+    it('NON_FISCAL_NOT_ALLOWED: nothing recorded, choice dropped, next tap is a plain fiscal payment', async () => {
+      withMode(canChoose);
+      const base = gateway.post.getMockImplementation()!;
+      let refused = false;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === `/orders/${ORDER_ID}/payments` && body.receiptKind && !refused) {
+          refused = true;
+          withMode({ trainingMode: false, canChooseNonFiscal: false }); // owner switched it off
+          throw conflict({ error: 'x', code: 'NON_FISCAL_NOT_ALLOWED' });
+        }
+        return base(url, body);
+      });
+      await renderPage();
+      await click(button('Zatvori nefiskalno'));
+      await payByCard();
+
+      expect(host.textContent).toContain('naplatite fiskalno');
+      expect(host.textContent).not.toContain('Zatvori nefiskalno');
+      expect(ledger.payments).toHaveLength(0);
+      await click(button('Plaćeno na terminalu'));
+      expect(posts(`/orders/${ORDER_ID}/payments`)[1]).not.toHaveProperty('receiptKind');
+      expect(posts('/fiscal/invoices')).toHaveLength(1);
+    });
+  });
 });

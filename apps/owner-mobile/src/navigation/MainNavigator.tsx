@@ -1,6 +1,7 @@
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { HeaderBackButton } from '../components/HeaderBackButton';
+import { LicenceLockLayout } from '../components/LicenceLockLayout';
 import { MainTabNavigator } from './MainTabNavigator';
 import { InventoryScreen } from '../screens/InventoryScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
@@ -31,6 +32,14 @@ export function MainNavigator() {
   return (
     <LocationScopeProvider>
       <Stack.Navigator
+        // One licence banner for every pushed screen. Tabs mounts its own layout; License shows its own.
+        screenLayout={({ route, children }) =>
+          route.name === 'Tabs' || route.name === 'License' ? (
+            <>{children}</>
+          ) : (
+            <LicenceLockLayout>{children}</LicenceLockLayout>
+          )
+        }
         screenOptions={{
           headerStyle: { backgroundColor: theme.colors.surface },
           headerTintColor: theme.colors.text,

@@ -28,8 +28,10 @@ const DEV_TOKENS = new Set([
 ]);
 
 /** @param {string | undefined} raw @returns {string | null} */
-function apiUrlProblem(raw) {
+function apiUrlProblem(raw, webSameOrigin = false) {
   if (!raw) return 'nije podešen';
+  // Web export behind the same nginx: the only relative address allowed (nginx rewrites it to /api/v1).
+  if (webSameOrigin && raw.replace(/\/+$/, '') === '/api/backend') return null;
   let u;
   try {
     u = new URL(raw);
@@ -72,10 +74,13 @@ function assertProductionConfig(env, apiUrl = env.EXPO_PUBLIC_API_URL) {
   if (!isProductionBuild(env)) return;
   /** @type {string[]} */
   const problems = [];
-  const api = apiUrlProblem(apiUrl);
+  // EXPO_PUBLIC_WEB_BUILD=1 postavlja samo Dockerfile.owner-mobile-web; nativni EAS profili ga nemaju.
+  const web = env.EXPO_PUBLIC_WEB_BUILD === '1';
+  const api = apiUrlProblem(apiUrl, web);
   if (api) problems.push(`EXPO_PUBLIC_API_URL ${api}`);
   const pid = env.EXPO_PUBLIC_EAS_PROJECT_ID?.trim();
-  if (!pid || !UUID.test(pid) || NIL_UUID.test(pid)) {
+  // Web nema push, pa ni EAS project id.
+  if (!web && (!pid || !UUID.test(pid) || NIL_UUID.test(pid))) {
     problems.push('EXPO_PUBLIC_EAS_PROJECT_ID nedostaje ili nije ispravan');
   }
   if (problems.length) {

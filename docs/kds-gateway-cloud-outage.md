@@ -21,10 +21,22 @@ Provereno uživo na test gateway-u 23.12.2026 (staging `43b82820`, oblak prekinu
 - Naslov postaje "Lokalna tabla", a zaglavlje "Nije uživo od HH:MM" (crveno). Dok je izvor lokalan, nikad "Uživo".
 - Narudžbe iz kopije ostaju na tabli sa svim stavkama (tri narudžbe, pet stavki ostalo je na ekranu).
 - Bump stavke iz oblaka vraća gore navedeni 503; kds-web pokazuje poruku gateway-a umesto opšte greške, a stavka ostaje u starom stanju (ova obrada ušla je u #409).
-- `POST /auth/ws-ticket` vraća 500 dok nema oblaka. kds-web to prima tiho: bez greške na ekranu, ponovni pokušaji idu sa backoff-om (3 s do 30 s), a polling table (3 s) nastavlja.
+- `POST /auth/ws-ticket` (oblakov tiket za `/ws/kds`) vraća 500 dok nema oblaka. kds-web to prima tiho: bez greške na ekranu, ponovni pokušaji idu sa backoff-om (3 s do 30 s), a polling table (3 s) nastavlja. Gateway ima i svoj soket za taj slučaj, `/ws/kds-local` (odeljak ispod); koristi ga samo klijent koji ga zna, a ostali ekrani ostaju na pollingu.
 - Kad oblak ponovo odgovori, zaglavlje se vraća na "Uživo" i tabla se osveži bez ručnog reload-a.
 
 Iz koda i testova (nije viđeno uživo): ekran restartovan u prekidu prikazuje poslednji sačuvan snimak iz localStorage ("Poslednje stanje HH:MM ... Nije uživo", keš 12 h); prazna lokalna kopija sa `mirrorEmpty: true` piše "Lokalna kopija još nije popunjena. Sačekaj vezu sa oblakom."; dugme za označavanje je onemogućeno na stavci sa `mirrored: true` dok je izvor lokalan.
+
+## Soket bez oblaka: `/ws/kds-local`
+
+Bez oblaka kuhinjski ekran nije imao soket, pa je tablu čitao pollingom na 3 s. Gateway sada ima svoj soket iz sopstvenih podataka (`apps/site-gateway/src/api/kds-local-socket.ts`). Oblak se za njega nikad ne zove.
+
+- **Prijava.** Ekran traži gateway tiket (`POST /api/ws-ticket`, jednokratan, 30 s) i otvara `/ws/kds-local?ticket=`. Tenant i lokacija se uzimaju iz uređaja kome je tiket izdat, nikad iz okvira. Okvir `auth` se prima i ignoriše.
+- **Okviri.** Klijent šalje `board:subscribe` sa `{locationId, stationId}` i `board:snapshot:request`. Server šalje `board:sync` (isto telo kao `GET /api/backend/kds/board`, uključujući `source: 'local'`, `lastSyncedAt`, `mirrorEmpty`, `licenceLock`) i `order:updated` samo sa `orderId` kad se red u kuhinji promeni; ekran tada ponovo čita tablu. Ako se u jednom krugu promeni više od 20 narudžbi, stiže jedna nova tabla.
+- **Šta se proverava, kao na REST rutama.** Origin (4403), uređaj sa lokacijom, da gateway nije opozvan i da uređaj nije "na čekanju" ili nepovezan (4403, razlog je REST kod: `TERMINAL_NOT_LINKED` / `TERMINAL_PENDING`), licenca (4423), da oblak nije odbio taj ekran (4403), najviše 8 soketa po uređaju (4429), okvir do 4 KB (1009), neispravan okvir (4400). Uređaj se pri svakom slanju i pingu čita iz baze iznova, pa ekran odjavljen preko `DELETE /api/pairing/devices/:id` dobija 4403 umesto nove table. Soket bez odgovora na ping (25 s) se prekida, pa mrtvi ekrani ne pune limit.
+- **Licenca.** Običan istek pretplate ostavlja tablu čitljivom (`licenceLock: 'expired'`), a tiket se i tada izdaje: `POST /api/ws-ticket` ide kroz isti kuhinjski gate kao ostala čitanja. Blokirana licenca (suspendovana, opozvana, otkazana) dobija 423, a neaktivirana 402.
+- **Promene.** Gateway ih hvata ispitivanjem lokalne tabele na 500 ms, i to samo dok je neki ekran povezan. Ograničenje: kasnije se može zameniti događajem iz mesta gde se red upisuje.
+
+Nije provereno uživo: testovi vode pravi gateway sa pravim `ws` klijentima nad SQLite-om, ali nijedan pravi kuhinjski ekran ni Windows servis. Klijentska strana (kds-web) je posebna promena.
 
 ## Poznata ograničenja
 

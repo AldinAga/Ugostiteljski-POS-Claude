@@ -16,6 +16,8 @@ export interface LicenceStatus {
   state: LicenceState;
   /** Only with state EXPIRED, and only from a server that sends it; any value but 'expired' is a block. */
   reason?: LicenceReason | string | null;
+  /** Trial licence (cloud-api #668); absent on older servers. */
+  trial?: boolean;
   currentPeriodEnd: string | null;
   graceUntil: string | null;
   modules: string[];

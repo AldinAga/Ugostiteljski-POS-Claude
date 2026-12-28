@@ -37,6 +37,7 @@ const sr = {
   'menu.loading': 'Učitavanje menija…',
   'menu.loadFailed': 'Neuspešno učitavanje menija.',
   'menu.empty': 'Nema artikala u ovoj kategoriji.',
+  'menu.retry': 'Pokušaj ponovo',
   'menu.ok': 'U redu',
   'menu.add': 'Dodaj {name}',
   'menu.increase': 'Uvećaj {name}',
@@ -58,6 +59,8 @@ const sr = {
   'offline.banner': 'Nema internet veze. Meni možete da pregledate, a korpa ostaje sačuvana.',
   'order.retry.network':
     'Nema veze sa serverom. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
+  'order.pending': 'Ranija porudžbina je možda već stigla u kuhinju, ali nismo dobili potvrdu.',
+  'order.pending.check': 'Proveri porudžbinu',
   'order.earlierSent':
     'Prethodna porudžbina je već poslata u kuhinju. Izmena na njoj nije primenjena; ako je potrebna, pozovite konobara.',
   'order.retry.server':
@@ -162,6 +165,7 @@ const en: Record<MessageKey, string> = {
   'menu.loading': 'Loading menu…',
   'menu.loadFailed': 'Could not load the menu.',
   'menu.empty': 'No items in this category.',
+  'menu.retry': 'Try again',
   'menu.ok': 'OK',
   'menu.add': 'Add {name}',
   'menu.increase': 'Increase {name}',
@@ -184,6 +188,9 @@ const en: Record<MessageKey, string> = {
     'No internet connection. You can keep browsing the menu and your cart stays saved.',
   'order.retry.network':
     'Could not reach the server. Your cart is saved. Try again; the order will not be duplicated.',
+  'order.pending':
+    'Your earlier order may already be in the kitchen, but we did not get a confirmation.',
+  'order.pending.check': 'Check my order',
   'order.earlierSent':
     'Your previous order was already sent to the kitchen. The change was not applied to it; if you need it, please call the waiter.',
   'order.retry.server':
@@ -290,6 +297,7 @@ const de: Record<MessageKey, string> = {
   'menu.loading': 'Speisekarte wird geladen…',
   'menu.loadFailed': 'Die Speisekarte konnte nicht geladen werden.',
   'menu.empty': 'Keine Artikel in dieser Kategorie.',
+  'menu.retry': 'Erneut versuchen',
   'menu.ok': 'OK',
   'menu.add': '{name} hinzufügen',
   'menu.increase': '{name} erhöhen',
@@ -312,6 +320,9 @@ const de: Record<MessageKey, string> = {
     'Keine Internetverbindung. Sie können die Speisekarte weiter ansehen, der Warenkorb bleibt gespeichert.',
   'order.retry.network':
     'Server nicht erreichbar. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
+  'order.pending':
+    'Ihre frühere Bestellung ist möglicherweise schon in der Küche, aber wir haben keine Bestätigung erhalten.',
+  'order.pending.check': 'Bestellung prüfen',
   'order.earlierSent':
     'Ihre vorherige Bestellung wurde bereits an die Küche gesendet. Die Änderung wurde dort nicht übernommen; falls nötig, rufen Sie bitte den Kellner.',
   'order.retry.server':
