@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { generateKeyPairSync } from 'node:crypto';
 import {
   existsSync,
@@ -712,37 +713,123 @@ describe('findUnresolvedImports', () => {
 });
 
 describe('startup smoke script', () => {
-  function run(connectionSource) {
+  // A stand-in for the shipped dist: createDatabase opens a real SQLite file and "migrates" it with
+  // the behaviour each test asks for, so the script is judged on what it catches, not on a mock
+  // that answers whatever it is asked. better-sqlite3 is shimmed from this repo's copy.
+  function run({ migrate, upgrade = true, schemaVersion = 34 }) {
     const dir = tempDir();
-    writeFileSync(join(dir, 'connection.mjs'), connectionSource);
+    mkdirSync(join(dir, 'node_modules', 'better-sqlite3'), { recursive: true });
+    const real = createRequire(import.meta.url).resolve('better-sqlite3');
+    writeFileSync(
+      join(dir, 'node_modules', 'better-sqlite3', 'index.js'),
+      `module.exports = require(${JSON.stringify(real)});`
+    );
+    writeFileSync(
+      join(dir, 'node_modules', 'better-sqlite3', 'package.json'),
+      '{"main":"index.js"}'
+    );
+    // The shipped dist is ES modules; the folder says so for the stand-in too.
+    writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+    writeFileSync(join(dir, 'migrate.js'), `export const SCHEMA_VERSION = ${schemaVersion};`);
+    writeFileSync(
+      join(dir, 'connection.js'),
+      `import { createRequire } from 'node:module';
+       const Database = createRequire(import.meta.url)('better-sqlite3');
+       export const createDatabase = (config) => {
+         const db = new Database(config.filename);
+         const known = db.prepare("select count(*) as n from sqlite_master where name = 'schema_version'").get().n;
+         if (!known) db.exec(${JSON.stringify(TABLES)});
+         const current = db.prepare('select max(version) as v from schema_version').get().v ?? 0;
+         ${migrate}
+         return db;
+       };`
+    );
+    // The v30 stand-in: what the fixture creates, minus the version row the script inserts.
+    writeFileSync(join(dir, 'old.sql'), TABLES);
     return spawnSync(
       process.execPath,
       [
         '--input-type=module',
         '-e',
         STARTUP_SMOKE,
-        pathToFileURL(join(dir, 'connection.mjs')).href,
+        pathToFileURL(join(dir, 'connection.js')).href,
         join(dir, 'gateway.db'),
+        ...(upgrade ? [join(dir, 'upgrade.db'), join(dir, 'old.sql')] : []),
       ],
       { encoding: 'utf8' }
     );
   }
-  const fakeDb = (tables) =>
-    `export const createDatabase = (config) => {
-       if (!config.filename.endsWith('gateway.db')) throw new Error('wrong filename');
-       return { prepare: () => ({ get: () => ({ n: ${tables} }) }), close: () => {} };
-     };`;
+  const TABLES =
+    'create table if not exists schema_version (version integer primary key); create table if not exists local_config (key text primary key, value text);';
+  const GOOD =
+    "if (current < 34) { db.prepare('delete from schema_version').run(); db.prepare('insert into schema_version (version) values (34)').run(); }";
 
-  it('opens the database through createDatabase and passes when tables exist', () => {
-    const result = run(fakeDb(3));
+  it("passes when a new and an upgraded database both reach the code's version and keep their data", () => {
+    const result = run({ migrate: GOOD });
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
-    expect(result.stdout).toMatch(/3 tables/);
+    expect(result.stdout).toMatch(/startup smoke ok: 2 tables, schema 34/);
+    expect(result.stdout).toMatch(/upgrade smoke ok: v30 -> v34, data kept/);
   });
 
-  it('fails when the migrations created nothing or the module cannot load', () => {
-    expect(run(fakeDb(0)).status).not.toBe(0);
-    expect(run("import 'nowhere-at-all';").status).not.toBe(0);
+  it('fails when a new database stops short of the version the code claims', () => {
+    const result = run({ migrate: GOOD, schemaVersion: 36 });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/new database reached schema 34, the code says 36/);
+  });
+
+  it('fails when nothing was created, or the module cannot load', () => {
+    const empty = run({
+      migrate: "db.exec('drop table schema_version; drop table local_config;');",
+    });
+    expect(empty.status).not.toBe(0);
+    const dir = tempDir();
+    writeFileSync(join(dir, 'connection.js'), "import 'nowhere-at-all';");
+    const missing = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        STARTUP_SMOKE,
+        pathToFileURL(join(dir, 'connection.js')).href,
+        join(dir, 'g.db'),
+      ],
+      { encoding: 'utf8' }
+    );
+    expect(missing.status).not.toBe(0);
+  });
+
+  it('fails when an upgrade leaves the old database behind (only a new one is migrated)', () => {
+    // A migration that only knows the empty case: a database that already has a version is skipped.
+    const result = run({
+      migrate:
+        "if (current === 0) db.prepare('insert into schema_version (version) values (34)').run();",
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/upgrading a v30 database reached schema 30, the code says 34/);
+  });
+
+  it('fails when an upgrade loses the data in the old database', () => {
+    const result = run({
+      migrate: `${GOOD} if (current === 30) db.prepare('delete from local_config').run();`,
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/lost its data/);
+  });
+
+  it('fails when an upgrade leaves two version rows', () => {
+    const result = run({
+      migrate:
+        "if (current < 34) db.prepare('insert into schema_version (version) values (34)').run();",
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/schema_version rows, not 1/);
+  });
+
+  it('still checks a new database when no upgrade fixture is given', () => {
+    const result = run({ migrate: GOOD, upgrade: false });
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toMatch(/upgrade smoke/);
   });
 });
 
