@@ -84,4 +84,48 @@ describe('the answer to a send is lost, then the guest adds a drink and sends ag
     expect(calls('/orders').filter(([u]) => u === '/orders')).toHaveLength(1);
     expect(useCartStore.getState().lastOrderId).toBe('o1');
   });
+
+  it('the guest REDUCES the pizza after the lost answer: the old order still finishes, nothing extra is sent', async () => {
+    let orders = 0;
+    let sends = 0;
+    post.mockImplementation(async (url: string) => {
+      if (url === '/orders') return { id: `o${++orders}` };
+      if (url.endsWith('/send-to-kitchen') && ++sends === 1) throw lost();
+      return {};
+    });
+    useCartStore.getState().addProduct(PIZZA as never);
+    useCartStore.getState().addProduct(PIZZA as never); // 2 pizzas
+    await useCartStore.getState().submitOrder();
+    const lineId = useCartStore.getState().items[0].id;
+    useCartStore.getState().changeQuantity(lineId, -1); // now 1
+    await useCartStore.getState().submitOrder();
+
+    expect(orders).toBe(1);
+    expect(calls('/send-to-kitchen')[1][0]).toBe('/orders/o1/send-to-kitchen');
+    expect(useCartStore.getState().items).toHaveLength(0);
+    expect(useCartStore.getState().lastOrderId).toBe('o1');
+  });
+
+  it('the guest DELETES the pizza and adds a drink: pizza order finishes, only the drink is new', async () => {
+    let orders = 0;
+    let sends = 0;
+    post.mockImplementation(async (url: string) => {
+      if (url === '/orders') return { id: `o${++orders}` };
+      if (url.endsWith('/send-to-kitchen') && ++sends === 1) throw lost();
+      return {};
+    });
+    useCartStore.getState().addProduct(PIZZA as never);
+    await useCartStore.getState().submitOrder();
+    const lineId = useCartStore.getState().items[0].id;
+    useCartStore.getState().changeQuantity(lineId, -1); // line gone
+    expect(useCartStore.getState().items).toHaveLength(0);
+    useCartStore.getState().addProduct(DRINK as never);
+    await useCartStore.getState().submitOrder();
+
+    expect(calls('/send-to-kitchen')[1][0]).toBe('/orders/o1/send-to-kitchen');
+    const o2Items = calls('/items').filter(([u]) => String(u).startsWith('/orders/o2/'));
+    expect(o2Items).toHaveLength(1);
+    expect((o2Items[0][1] as { productId: string }).productId).toBe('drink');
+    expect(orders).toBe(2);
+  });
 });

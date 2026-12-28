@@ -82,6 +82,33 @@ let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
 const cartSignature = (items: GuestCartItem[]) =>
   JSON.stringify(items.map((i) => [i.id, i.productId, i.quantity, i.note, i.modifiers]));
 
+const isConflict = (err: unknown) =>
+  (err as { response?: { status?: number } } | null)?.response?.status === 409;
+
+/** The server is still working on a request with this idempotency key (not a dead order). */
+const isInProgress = (err: unknown) => {
+  const d = (err as { response?: { data?: { message?: unknown; code?: unknown } } } | null)
+    ?.response?.data;
+  return (
+    isConflict(err) &&
+    (d?.message === 'IDEMPOTENCY_REQUEST_IN_PROGRESS' ||
+      d?.code === 'IDEMPOTENCY_REQUEST_IN_PROGRESS')
+  );
+};
+
+const IN_PROGRESS_TRIES = 4;
+/** Waits and repeats the SAME request (same key) while the server says it is still processing it. */
+async function whileInProgress<T>(send: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await send();
+    } catch (err) {
+      if (!isInProgress(err) || i >= IN_PROGRESS_TRIES) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 1000 * (i + 1)));
+    }
+  }
+}
+
 /** The cart minus lines an earlier order already took: same line id, quantity compared. */
 function subtractLines(cart: GuestCartItem[], sent: GuestCartItem[]): GuestCartItem[] {
   const sentQty = new Map(sent.map((l) => [l.id, l.quantity]));
@@ -189,15 +216,17 @@ export const useCartStore = create<CartState>((set, get) => ({
     // attempt's own keys, so running it again after a lost answer cannot make a second order.
     const run = async (a: Attempt, lines: GuestCartItem[]): Promise<string> => {
       if (!a.orderId) {
-        const order = await apiClient.post<OrderCreateResponse>(
-          '/orders',
-          {
-            locationId: session.locationId,
-            tableId: session.tableId,
-            type: 'dine_in',
-            employeeId: session.employeeId,
-          },
-          { headers: { 'Idempotency-Key': a.createKey } }
+        const order = await whileInProgress(() =>
+          apiClient.post<OrderCreateResponse>(
+            '/orders',
+            {
+              locationId: session.locationId,
+              tableId: session.tableId,
+              type: 'dine_in',
+              employeeId: session.employeeId,
+            },
+            { headers: { 'Idempotency-Key': a.createKey } }
+          )
         );
         a.orderId = order.id;
         persistAttempt();
@@ -220,10 +249,12 @@ export const useCartStore = create<CartState>((set, get) => ({
         persistAttempt();
       }
 
-      await apiClient.post(
-        `/orders/${orderId}/send-to-kitchen`,
-        { employeeId: session.employeeId },
-        { headers: { 'Idempotency-Key': a.sendKey } }
+      await whileInProgress(() =>
+        apiClient.post(
+          `/orders/${orderId}/send-to-kitchen`,
+          { employeeId: session.employeeId },
+          { headers: { 'Idempotency-Key': a.sendKey } }
+        )
       );
       return orderId;
     };
@@ -309,7 +340,7 @@ export const useCartStore = create<CartState>((set, get) => ({
       // 409: the order itself is dead (bill already paid, taken over by a till, ...). Resuming it
       // after a reload would keep the guest on it with an unchanged cart, so the next tap starts
       // a fresh order; the cart stays.
-      if ((err as { response?: { status?: number } } | null)?.response?.status === 409) {
+      if (isConflict(err) && !isInProgress(err)) {
         attempt = null;
         persistAttempt();
       }
@@ -317,12 +348,15 @@ export const useCartStore = create<CartState>((set, get) => ({
       // Only a 4xx carries a sentence meant for the guest. A 5xx body is Nest's English default
       // ("Internal server error") or a proxy page, so it never reaches the screen.
       const fromServer =
-        useLangStore.getState().lang === 'sr' && !(httpStatus && httpStatus >= 500)
+        useLangStore.getState().lang === 'sr' &&
+        !(httpStatus && httpStatus >= 500) &&
+        !isInProgress(err)
           ? serverMessage(err)
           : undefined;
       // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
       // and say a retry is safe. Same keys go out next time.
-      const noResponse = !(err as { response?: unknown } | null)?.response;
+      // A request still running on the server (same key) is an unknown outcome too: retry is safe.
+      const noResponse = !(err as { response?: unknown } | null)?.response || isInProgress(err);
       const errorKey: MessageKey = noResponse
         ? 'order.retry.network'
         : httpStatus && httpStatus >= 500
