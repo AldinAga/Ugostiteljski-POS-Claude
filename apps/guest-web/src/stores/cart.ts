@@ -74,6 +74,8 @@ interface Attempt {
   added: number;
   /** The lines this attempt covers, so a later cart edit can finish it before sending anything new. */
   lines?: GuestCartItem[];
+  /** Set right before send-to-kitchen is first tried: from then on the kitchen may already have it. */
+  sendStarted?: boolean;
 }
 let attempt: Attempt | null = null;
 let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
@@ -82,12 +84,30 @@ let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
 const cartSignature = (items: GuestCartItem[]) =>
   JSON.stringify(items.map((i) => [i.id, i.productId, i.quantity, i.note, i.modifiers]));
 
-/** The cart minus lines an earlier order already took: same line id, quantity compared. */
-function subtractLines(cart: GuestCartItem[], sent: GuestCartItem[]): GuestCartItem[] {
-  const sentQty = new Map(sent.map((l) => [l.id, l.quantity]));
-  return cart
-    .map((l) => ({ ...l, quantity: l.quantity - (sentQty.get(l.id) ?? 0) }))
-    .filter((l) => l.quantity > 0);
+/**
+ * The cart minus what an earlier, already-sent order took. A line whose note or modifiers were
+ * edited after the send cannot change what is cooking: it is not sent again and `changed` tells
+ * the guest. Extra quantity on such a line still goes out as new units.
+ */
+function subtractLines(
+  cart: GuestCartItem[],
+  sent: GuestCartItem[]
+): { rest: GuestCartItem[]; changed: boolean } {
+  const byId = new Map(sent.map((l) => [l.id, l]));
+  const rest: GuestCartItem[] = [];
+  let changed = false;
+  for (const line of cart) {
+    const was = byId.get(line.id);
+    if (!was) {
+      rest.push(line);
+      continue;
+    }
+    if (line.note !== was.note || JSON.stringify(line.modifiers) !== JSON.stringify(was.modifiers))
+      changed = true;
+    const extra = line.quantity - was.quantity;
+    if (extra > 0) rest.push({ ...line, quantity: extra });
+  }
+  return { rest, changed };
 }
 
 // Every change to the attempt is mirrored to sessionStorage, so a reload cannot lose its keys.
@@ -220,6 +240,8 @@ export const useCartStore = create<CartState>((set, get) => ({
         persistAttempt();
       }
 
+      a.sendStarted = true;
+      persistAttempt();
       await apiClient.post(
         `/orders/${orderId}/send-to-kitchen`,
         { employeeId: session.employeeId },
@@ -236,15 +258,26 @@ export const useCartStore = create<CartState>((set, get) => ({
       // went through), then send only what is new -- a fresh order for the old lines would cook
       // them twice.
       const prev = attempt && attempt.sig !== cartSignature(cartItems) ? attempt : null;
-      if (prev?.lines) {
+      // Only once the send was tried: before that nothing is in the kitchen, so a deleted or edited
+      // line must not be revived (the half-built order is left behind, as before this change).
+      if (prev?.lines && prev.sendStarted) {
         try {
           const prevOrderId = await run(prev, prev.lines);
           attempt = null;
           persistAttempt();
           const source = cartSource(session);
           if (source) saveLastOrder(prevOrderId, source);
-          set({ items: subtractLines(get().items, prev.lines), lastOrderId: prevOrderId });
-          if (get().items.length === 0) {
+          const { rest, changed } = subtractLines(get().items, prev.lines);
+          set({ items: rest, lastOrderId: prevOrderId });
+          if (changed) {
+            set({
+              isSubmitting: false,
+              error: t('order.earlierSent'),
+              errorKey: 'order.earlierSent',
+            });
+            return;
+          }
+          if (rest.length === 0) {
             set({ isSubmitting: false });
             return;
           }

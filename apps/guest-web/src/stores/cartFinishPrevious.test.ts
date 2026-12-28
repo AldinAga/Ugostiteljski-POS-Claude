@@ -6,7 +6,7 @@ vi.mock('@/api/client', () => ({ apiClient: { post: (...a: unknown[]) => post(..
 
 const { useCartStore } = await import('./cart');
 const { useSessionStore } = await import('./session');
-const { setLang } = await import('@/i18n');
+const { setLang, MESSAGES } = await import('@/i18n');
 
 const lost = () => Object.assign(new Error('Network Error'), { isAxiosError: true });
 const PIZZA = { id: 'pizza', name: 'Pizza', basePriceMinor: 120000 };
@@ -83,5 +83,112 @@ describe('the answer to a send is lost, then the guest adds a drink and sends ag
     await useCartStore.getState().submitOrder();
     expect(calls('/orders').filter(([u]) => u === '/orders')).toHaveLength(1);
     expect(useCartStore.getState().lastOrderId).toBe('o1');
+  });
+
+  describe('the first send was never tried (create refused): old lines are NOT revived', () => {
+    const refuse = (status: number) =>
+      Object.assign(new Error('refused'), {
+        isAxiosError: true,
+        response: { status, data: {}, headers: { 'retry-after': '1' } },
+      });
+
+    it.each([429, 503])(
+      '%i on create, pizza deleted, drink added: only the drink is ordered',
+      async (status) => {
+        vi.useFakeTimers();
+        try {
+          let orders = 0;
+          post.mockImplementation(async (url: string) => {
+            if (url === '/orders') {
+              orders += 1;
+              if (orders === 1) throw refuse(status);
+              return { id: 'o2' };
+            }
+            return {};
+          });
+          useCartStore.getState().addProduct(PIZZA as never);
+          await useCartStore.getState().submitOrder();
+          await vi.advanceTimersByTimeAsync(31_000); // lets a 429 cooldown end
+          const lineId = useCartStore.getState().items[0].id;
+          useCartStore.getState().changeQuantity(lineId, -1);
+          useCartStore.getState().addProduct(DRINK as never);
+          await useCartStore.getState().submitOrder();
+
+          const items = calls('/items');
+          expect(items).toHaveLength(1);
+          expect((items[0][1] as { productId: string }).productId).toBe('drink');
+          expect(calls('/send-to-kitchen')).toHaveLength(1);
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+    );
+
+    it('pizza reduced 2 to 1 after a refused create: the order has ONE pizza, not two', async () => {
+      let orders = 0;
+      post.mockImplementation(async (url: string) => {
+        if (url === '/orders') {
+          orders += 1;
+          if (orders === 1) throw refuse(503);
+          return { id: 'o2' };
+        }
+        return {};
+      });
+      useCartStore.getState().addProduct(PIZZA as never);
+      useCartStore.getState().addProduct(PIZZA as never);
+      await useCartStore.getState().submitOrder();
+      useCartStore.getState().changeQuantity(useCartStore.getState().items[0].id, -1);
+      await useCartStore.getState().submitOrder();
+      const items = calls('/items');
+      expect(items).toHaveLength(1);
+      expect((items[0][1] as { quantity: number }).quantity).toBe(1);
+    });
+  });
+
+  it('a note added AFTER the pizza was sent is not silently lost and not cooked twice', async () => {
+    let sends = 0;
+    post.mockImplementation(async (url: string) => {
+      if (url === '/orders') return { id: 'o1' };
+      if (url.endsWith('/send-to-kitchen') && ++sends === 1) throw lost();
+      return {};
+    });
+    useCartStore.getState().addProduct(PIZZA as never);
+    await useCartStore.getState().submitOrder();
+    useCartStore.getState().setNote(useCartStore.getState().items[0].id, 'bez luka');
+    await useCartStore.getState().submitOrder();
+
+    expect(calls('/items')).toHaveLength(1); // no second pizza
+    expect(calls('/orders').filter(([u]) => u === '/orders')).toHaveLength(1);
+    expect(useCartStore.getState().errorKey).toBe('order.earlierSent');
+    expect(useCartStore.getState().error).toBe(MESSAGES.sr['order.earlierSent']);
+    expect(useCartStore.getState().lastOrderId).toBe('o1');
+    expect(useCartStore.getState().items).toHaveLength(0);
+  });
+
+  it('after a page reload the unconfirmed order is still finished first', async () => {
+    let sends = 0;
+    post.mockImplementation(async (url: string) => {
+      if (url === '/orders') return { id: 'o1' };
+      if (url.endsWith('/send-to-kitchen') && ++sends === 1) throw lost();
+      return {};
+    });
+    useCartStore.getState().addProduct(PIZZA as never);
+    await useCartStore.getState().submitOrder();
+    const savedItems = useCartStore.getState().items;
+
+    vi.resetModules(); // a reload: fresh module state, sessionStorage kept
+    const fresh = await import('./cart');
+    const freshSession = await import('./session');
+    freshSession.useSessionStore.setState({
+      session: useSessionStore.getState().session,
+    } as never);
+    fresh.useCartStore.setState({ items: savedItems });
+    fresh.useCartStore.getState().addProduct(DRINK as never);
+    await fresh.useCartStore.getState().submitOrder();
+
+    expect(calls('/send-to-kitchen')[1][0]).toBe('/orders/o1/send-to-kitchen');
+    expect(
+      calls('/items').filter(([, b]) => (b as { productId: string }).productId === 'pizza')
+    ).toHaveLength(1);
   });
 });
