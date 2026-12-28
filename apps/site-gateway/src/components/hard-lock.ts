@@ -279,10 +279,11 @@ const EXEMPT_ROUTES: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: 'POST', path: /^\/api\/cloud-link$/ },
   { method: 'POST', path: /^\/api\/pairing\/adopt$/ },
   { method: 'POST', path: /^\/api\/pairing\/requests$/ },
-  { method: 'POST', path: /^\/api\/pairing\/requests\/[^/]+\/approve-local$/ },
-  // approve-local needs a manager's employee assertion, which the till gets from cloud-api here.
-  // The route grants nothing by itself: cloud-api signs it only for an employee who has just
-  // logged in, and the voids that also read it stay locked at the gateway.
+  // POST /api/pairing/requests/:id/approve-local is NOT here: it mints a new terminal credential,
+  // and a licence that has expired, is suspended or was revoked does not get new devices (owner
+  // asked 2026-12-28 after review of #673). Paired terminals keep working, and a new device may
+  // still ask (POST /api/pairing/requests) so it is waiting once the licence is back.
+  // The assertion route below stays open: the storno door needs a manager's assertion from it.
   { method: 'POST', path: /^\/api\/backend\/auth\/gateway-assertion$/ },
   // A QR bill that already exists in the cloud (opened before the licence ran out; the cloud
   // refuses new ones afterwards) must still be taken over so it can be paid. Creating a new

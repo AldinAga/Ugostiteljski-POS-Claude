@@ -48,7 +48,6 @@ const ROUTES: Record<string, Kind> = {
   'POST /api/cloud-link': 'exempt',
   'POST /api/pairing/adopt': 'exempt',
   'POST /api/pairing/requests': 'exempt',
-  'POST /api/pairing/requests/:id/approve-local': 'exempt',
   // An order already open in the cloud must still be taken over so it can be paid.
   'POST /orders/:localOrderId/adopt': 'exempt',
 
@@ -74,6 +73,8 @@ const ROUTES: Record<string, Kind> = {
   'POST /fiscal/invoices/:id/refund': 'locked',
   'POST /fiscal/invoices/:id/copy': 'locked',
   'POST /fiscal/profiles': 'locked',
+  // Mints a terminal credential: a lapsed, suspended or revoked licence gets no new devices.
+  'POST /api/pairing/requests/:id/approve-local': 'locked',
   'PATCH /api/backend/kds/items/:itemId/recall': 'locked',
   'POST /api/backup/run': 'locked',
   'POST /api/device': 'locked',

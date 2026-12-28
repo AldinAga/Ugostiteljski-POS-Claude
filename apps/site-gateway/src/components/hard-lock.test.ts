@@ -336,7 +336,7 @@ describe('hard lock: bypass attempts', () => {
     expect(reached).toEqual([name]);
   });
 
-  it('the manager assertion approve-local needs can be fetched while locked', async () => {
+  it('the manager assertion (storno door) can be fetched while locked', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/backend/auth/gateway-assertion' });
     expect(res.statusCode).toBe(200);
     expect(reached).toEqual(['backend']);
@@ -435,6 +435,15 @@ describe('hard lock: bypass attempts', () => {
     expect(reply.code).toHaveBeenCalledWith(423);
   });
 
+  it('approve-local mints a terminal, so it is refused while locked', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/pairing/requests/r-1/approve-local',
+    });
+    expect(res.statusCode).toBe(423);
+    expect(reached).toEqual([]);
+  });
+
   it('substring lookalikes of exempt routes stay locked', async () => {
     for (const url of ['/fiscal/pairing', '/fiscal/hard-lock/x', '/api/cloud-linkage']) {
       const res = await app.inject({ method: 'POST', url });
@@ -445,7 +454,6 @@ describe('hard lock: bypass attempts', () => {
   it.each([
     ['/api/pairing/adopt', 'adopt'],
     ['/api/pairing/requests', 'pairing'],
-    ['/api/pairing/requests/r-1/approve-local', 'approve-local'],
     ['/api/hard-lock/refresh', 'hard-lock'],
     ['/hard-lock/refresh', 'hard-lock-bare'],
     ['/api/entitlement/refresh', 'entitlement'],
