@@ -617,6 +617,13 @@ export function PaymentPage() {
           on this screen until the next reload. */}
       <LicenceLockBanner />
 
+      {receiptMode.trainingSuspended && (
+        <div className="banner banner--error" role="alert" data-testid="training-suspended">
+          Test režim je uključen, ali je pauziran: pravi fiskalni račun čeka slanje ili nije izdat.
+          Novi računi se izdaju kao PRAVI fiskalni i idu na PFR.
+        </div>
+      )}
+
       {ledger.error && (
         <div className="banner banner--error" role="alert">
           {ledger.error}

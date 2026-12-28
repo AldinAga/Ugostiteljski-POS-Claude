@@ -1711,6 +1711,29 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(host.textContent).toContain('nije poznato da li je račun fiskalni');
     });
 
+    it('says clearly that a switched-on test mode is paused, and shows no test-mode chip', async () => {
+      withMode({ trainingMode: false, canChooseNonFiscal: false, trainingSuspended: true });
+      await renderPage();
+      const note = host.querySelector('[data-testid="training-suspended"]');
+      expect(note?.textContent).toContain('Test režim je uključen, ali je pauziran');
+      expect(note?.textContent).toContain('PRAVI fiskalni');
+      expect(host.textContent).not.toContain('TEST REŽIM');
+      expect(button('Zatvori nefiskalno')).toBeUndefined();
+    });
+
+    it.each([
+      ['an older gateway that sends no field', { trainingMode: true, canChooseNonFiscal: true }],
+      ['a normal fiscal location', { trainingMode: false, canChooseNonFiscal: false }],
+      [
+        'a contradictory answer',
+        { trainingMode: true, canChooseNonFiscal: true, trainingSuspended: true },
+      ],
+    ])('shows no paused-test-mode note for %s', async (_name, mode) => {
+      withMode(mode);
+      await renderPage();
+      expect(host.querySelector('[data-testid="training-suspended"]')).toBeNull();
+    });
+
     it('prints the slip after a retry that finally produces the receipt', async () => {
       withMode(canChoose);
       // 'required' is what holds the screen and offers the retry button.

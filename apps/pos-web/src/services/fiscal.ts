@@ -530,10 +530,19 @@ export interface ReceiptMode {
   trainingMode: boolean;
   /** The server's verdict: training mode on, compliance 'optional', bill still open. The till has no rule of its own. */
   canChooseNonFiscal: boolean;
+  /**
+   * Test mode is switched on but paused: a real receipt waits for the PFR or gave up, so new bills
+   * are closed (and sent to the PFR) as real ones. Absent on an older gateway.
+   */
+  trainingSuspended: boolean;
 }
 
 /** What the till assumes while it has no answer: real fiscal receipts only, no choice offered. */
-export const FISCAL_ONLY: ReceiptMode = { trainingMode: false, canChooseNonFiscal: false };
+export const FISCAL_ONLY: ReceiptMode = {
+  trainingMode: false,
+  canChooseNonFiscal: false,
+  trainingSuspended: false,
+};
 
 /**
  * The location's receipt mode (GET /fiscal/receipt-mode). Fails closed: any failure or malformed
@@ -548,6 +557,8 @@ export async function getReceiptMode(): Promise<ReceiptMode> {
     return {
       trainingMode: r?.trainingMode === true,
       canChooseNonFiscal: r?.canChooseNonFiscal === true,
+      // Strictly true, and never together with an active test mode.
+      trainingSuspended: r?.trainingSuspended === true && r?.trainingMode !== true,
     };
   } catch {
     return FISCAL_ONLY;
