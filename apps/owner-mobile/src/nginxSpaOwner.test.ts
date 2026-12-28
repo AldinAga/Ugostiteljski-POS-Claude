@@ -16,7 +16,7 @@ const body = (s: string) =>
       (l) =>
         l &&
         !l.startsWith('#') &&
-        !/^(add_header (Content-Security-Policy|Referrer-Policy|Permissions-Policy)|proxy_hide_header|set \$csp_connect_src|include \/etc\/nginx\/csp\.d)/.test(
+        !/^(add_header (Content-Security-Policy|Referrer-Policy|Permissions-Policy)|add_type application\/manifest|~\^\/\(icon-192|proxy_hide_header|set \$csp_connect_src|include \/etc\/nginx\/csp\.d)/.test(
           l
         )
     );
@@ -64,6 +64,16 @@ describe('nginx-spa-owner.conf', () => {
     expect(img).toContain('http://192.168.1.199:13000');
     expect(img.split(' ')).not.toContain('*');
     expect(img.split(' ')).not.toContain('https:');
+  });
+  it('manifest ima application/manifest+json i no-cache, ikone kratak cache, bez gubitka zaglavlja', () => {
+    expect(owner).toContain('add_type application/manifest+json webmanifest;');
+    expect(owner).toMatch(/~\^\/manifest\\\.webmanifest\$\s+"no-cache";/);
+    expect(owner).toMatch(/apple-touch-icon\)\\\.png\$\s+"public, max-age=\d+";/);
+    // manifest-src falls back to default-src 'self', which covers /manifest.webmanifest.
+    expect(owner).not.toContain('manifest-src');
+    expect(owner).not.toMatch(/script-src[^;"]*unsafe-/);
+    const loc = owner.slice(owner.indexOf('location = /manifest.webmanifest'));
+    expect(loc.slice(0, loc.indexOf('}'))).not.toContain('add_header');
   });
   it('osim zaglavlja je identična zajedničkoj (ruta, proxy, blokade)', () => {
     expect(body(owner)).toEqual(body(shared));
