@@ -299,7 +299,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // the print body on preHandler. One function, shared with the tests.
   installHardLock(gateway, hardLockManager);
 
-  // After the hard lock, so a locked gateway also stops handing out kitchen-socket tickets.
+  // After the hard lock, which decides per licence state whether a ticket is handed out: a plain
+  // expiry still gets one (the board stays readable), a blocked or unactivated licence gets the
+  // kitchen gate's 402/423 (components/hard-lock.ts, hard-lock-route-inventory.test.ts).
   registerWsTicketRoute(gateway, wsTickets);
   registerDeviceSelfRoute(gateway);
 

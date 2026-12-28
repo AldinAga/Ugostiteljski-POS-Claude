@@ -130,38 +130,63 @@ function discoverMutatingRoutes(): string[] {
   };
   walk(root);
 
-  const call =
-    /\b(?:gateway|scope|fastify|app|server)\s*\.\s*(post|put|patch|delete|all|route)\s*(?:<[^>]*>)?\(/g;
-  const parsed =
-    /\b(?:gateway|scope|fastify|app|server)\s*\.\s*(post|put|patch|delete)\s*(?:<[^>]*>)?\(\s*(['"`])([^'"`]+)\2/g;
   const found = new Set<string>();
-  let calls = 0;
+  const unreadable: string[] = [];
   for (const file of files) {
     const source = fs.readFileSync(file, 'utf8');
-    calls += (source.match(call) ?? []).length;
-    for (const m of source.matchAll(parsed)) {
-      const method = m[1]!.toUpperCase();
-      const url = m[3]!;
-      // fiscal-routes.ts registers refund and copy from one loop over a template.
-      if (url.includes('${action}')) {
-        for (const action of ['refund', 'copy']) {
-          found.add(`${method} ${url.replace('${action}', action)}`);
+    // Any receiver but `this` (gateway, scope, instance, fastify, ...): a route declared on a name
+    // the scan did not know would otherwise be invisible.
+    for (const m of source.matchAll(/(?<!\bthis)\.\s*(post|put|patch|delete|all|route)\b/g)) {
+      const method = m[1]!;
+      let at = m.index! + m[0].length;
+      const skipSpace = () => {
+        while (/\s/.test(source[at] ?? '')) at++;
+      };
+      skipSpace();
+      // gateway.post<{ Body: Array<X> }>('/x', ...): skip the type arguments, nested brackets too.
+      if (source[at] === '<') {
+        let depth = 0;
+        do {
+          if (source[at] === '<') depth++;
+          else if (source[at] === '>' && source[at - 1] !== '=') depth--;
+          at++;
+        } while (depth > 0 && at < source.length);
+        skipSpace();
+      }
+      if (source[at] !== '(') continue; // a property that happens to be named post
+      at++;
+      skipSpace();
+      const first = source[at] ?? '';
+      const where = `${path.relative(root, file)}: .${method}(${source.slice(at, at + 30).replace(/\s+/g, ' ')}`;
+      if (first === "'" || first === '"' || first === '`') {
+        const url = source.slice(at + 1, source.indexOf(first, at + 1));
+        // A string that is not a path belongs to some other call (url.searchParams.delete('ticket')).
+        if (!url.startsWith('/')) continue;
+        if (method === 'all' || method === 'route') {
+          unreadable.push(where);
+          continue;
         }
-      } else {
-        found.add(`${method} ${url}`);
+        const verb = method.toUpperCase();
+        // fiscal-routes.ts registers refund and copy from one loop over a template.
+        if (url.includes('${action}')) {
+          for (const action of ['refund', 'copy']) {
+            found.add(`${verb} ${url.replace('${action}', action)}`);
+          }
+        } else {
+          found.add(`${verb} ${url}`);
+        }
+      } else if (method === 'route') {
+        unreadable.push(where); // route({ method, url }) is not read
+      } else if (method === 'post' || method === 'put' || method === 'patch') {
+        // A variable or an options object as the path. (A Map's delete(key) is not a route.)
+        if (/[{\w$]/.test(first)) unreadable.push(where);
       }
     }
   }
-  // Every registration call must have been read: a route declared as app.route({...}), through a
-  // variable, or on another receiver would otherwise be invisible and this test a false comfort.
-  const readCalls = files.reduce(
-    (n, file) => n + (fs.readFileSync(file, 'utf8').match(parsed) ?? []).length,
-    0
-  );
   expect(
-    calls,
+    unreadable,
     'a route registration this test cannot read (route(), a computed path): teach discoverMutatingRoutes about it'
-  ).toBe(readCalls);
+  ).toEqual([]);
   return [...found].sort();
 }
 
