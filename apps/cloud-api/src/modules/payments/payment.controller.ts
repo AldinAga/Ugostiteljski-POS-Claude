@@ -63,7 +63,7 @@ export class PaymentController {
   @AllowLapsedLicence()
   @AllowBlockedLicence()
   @RequirePermission('payments.create')
-  @Idempotent('payment.capture')
+  @Idempotent('payment.capture', { replaySafe: true })
   @ApiOperation({ summary: 'Evidentiraj plaćanje (capture)' })
   @ApiResponse({ status: 201, description: 'Plaćanje je evidentirano' })
   async capturePayment(@Body() data: CapturePaymentDto, @Req() request: any) {
@@ -165,7 +165,7 @@ export class PaymentController {
   @AllowLapsedLicence()
   @AllowBlockedLicence()
   @RequirePermission('cash_shifts.close')
-  @Idempotent('cash_shift.close')
+  @Idempotent('cash_shift.close', { replaySafe: true })
   @ApiOperation({ summary: 'Zatvori kasu' })
   @ApiResponse({ status: 200, description: 'Kasa je zatvorena' })
   @ApiResponse({

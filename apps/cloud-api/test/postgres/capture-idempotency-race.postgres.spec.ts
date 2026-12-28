@@ -89,7 +89,8 @@ describe('Payment capture idempotency under concurrency (Postgres)', () => {
       s.tenantId,
       key,
       'payment.capture',
-      idem.hashRequestBody(body)
+      idem.hashRequestBody(body),
+      { replaySafe: true }
     );
     if (reserved.cached) return reserved.cached.body as any;
     // Keeps every caller "in flight" (reserved, no response yet) at once: the window the race needs.

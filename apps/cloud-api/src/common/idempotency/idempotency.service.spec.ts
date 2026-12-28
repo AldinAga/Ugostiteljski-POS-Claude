@@ -212,18 +212,28 @@ describe('IdempotencyService', () => {
         where: () => ({ returning: async () => (claims++ === 0 ? [{ id: 'ik-1' }] : []) }),
       }),
     }));
+    const safe = { replaySafe: true };
     const outcomes = await Promise.allSettled([
-      service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a'),
-      service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a'),
+      service.checkAndReserve('t1', 'key-1', 'payment.capture', 'hash-a', safe),
+      service.checkAndReserve('t1', 'key-1', 'payment.capture', 'hash-a', safe),
     ]);
     expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
     expect(outcomes.filter((o) => o.status === 'rejected')).toHaveLength(1);
   });
 
+  it('an abandoned reservation of a command that is not replay-safe is NOT run again', async () => {
+    const old = new Date(Date.now() - IN_FLIGHT_STALE_MS - 1000);
+    db.select.mockReturnValue(makeSelectLimit([reserved(old)]));
+    await expect(service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a')).rejects.toThrow(
+      'IDEMPOTENCY_OUTCOME_UNKNOWN'
+    );
+    expect(db.update).not.toHaveBeenCalled();
+  });
+
   it('release frees only a reservation that has no response yet', async () => {
     const where = jest.fn(() => Promise.resolve([]));
     db.delete = jest.fn(() => ({ where }));
-    await service.release('t1', 'key-1');
+    await service.release('t1', 'key-1', new Date());
     expect(db.delete).toHaveBeenCalled();
     expect(where).toHaveBeenCalledTimes(1);
   });

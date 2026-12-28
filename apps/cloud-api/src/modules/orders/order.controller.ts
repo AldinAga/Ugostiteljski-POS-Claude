@@ -165,7 +165,7 @@ export class OrderController {
   // guest-web cart submit (3/3). The other orders.send routes (status, close...)
   // stay closed to the guest even though its role carries the permission.
   @GuestAllowed()
-  @Idempotent('order.send')
+  @Idempotent('order.send', { replaySafe: true })
   @ApiOperation({ summary: 'Pošalji stavke u kuhinju' })
   @ApiResponse({ status: 200, description: 'Stavke su poslate u kuhinju' })
   async sendToKitchen(

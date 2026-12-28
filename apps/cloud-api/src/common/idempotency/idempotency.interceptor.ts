@@ -11,7 +11,11 @@ import { Observable, from, of } from 'rxjs';
 import { catchError, switchMap } from 'rxjs/operators';
 import { throwError } from 'rxjs';
 import { IdempotencyService } from './idempotency.service';
-import { IDEMPOTENT_KEY, IDEMPOTENT_COMMAND_TYPE_KEY } from './idempotency.decorator';
+import {
+  IDEMPOTENT_KEY,
+  IDEMPOTENT_COMMAND_TYPE_KEY,
+  IDEMPOTENT_REPLAY_SAFE_KEY,
+} from './idempotency.decorator';
 import { MetricsService } from '../../modules/metrics/metrics.service';
 
 @Injectable()
@@ -40,7 +44,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const requestHash = this.idempotencyService.hashRequestBody(request.body);
 
     return from(
-      this.idempotencyService.checkAndReserve(tenantId, idempotencyKey, commandType, requestHash)
+      this.idempotencyService.checkAndReserve(tenantId, idempotencyKey, commandType, requestHash, {
+        replaySafe: this.reflector.get<boolean>(IDEMPOTENT_REPLAY_SAFE_KEY, context.getHandler()),
+      })
     ).pipe(
       switchMap((result) => {
         if (result.cached) {
@@ -55,7 +61,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
           // be told "in progress" until the stale timeout.
           catchError((error) =>
             from(
-              this.idempotencyService.release(tenantId, idempotencyKey).catch(() => undefined)
+              this.idempotencyService
+                .release(tenantId, idempotencyKey, result.reservedAt as Date)
+                .catch(() => undefined)
             ).pipe(switchMap(() => throwError(() => error)))
           ),
           // Must await the DB write before letting the response go out — a

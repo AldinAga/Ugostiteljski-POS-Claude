@@ -12,6 +12,12 @@ export const IN_FLIGHT_STALE_MS = 2 * 60 * 1000;
 
 export interface IdempotencyCheckResult {
   cached: { status: number; body: unknown } | null;
+  /** Identifies THIS request's reservation; only it may release the key if the handler fails. */
+  reservedAt?: Date;
+}
+
+export interface ReserveOptions {
+  replaySafe?: boolean;
 }
 
 @Injectable()
@@ -29,7 +35,8 @@ export class IdempotencyService {
     tenantId: string,
     idempotencyKey: string,
     commandType: string,
-    requestHash: string
+    requestHash: string,
+    options: ReserveOptions = {}
   ): Promise<IdempotencyCheckResult> {
     const [existing] = await this.db
       .select()
@@ -43,7 +50,7 @@ export class IdempotencyService {
       .limit(1);
 
     if (existing) {
-      return this.resolveExisting(existing, requestHash);
+      return this.resolveExisting(existing, requestHash, options);
     }
 
     // The SELECT above is only a fast path. Two concurrent requests carrying
@@ -52,6 +59,7 @@ export class IdempotencyService {
     // unique index (idempotency_keys_tenant_key_idx) the arbiter instead of
     // letting the loser blow up with a raw constraint-violation 500 — which
     // would defeat the very double-click protection this service provides.
+    const reservedAt = new Date();
     const [inserted] = await this.db
       .insert(schema.idempotencyKeys)
       .values({
@@ -60,7 +68,7 @@ export class IdempotencyService {
         idempotencyKey,
         commandType,
         requestHash,
-        createdAt: new Date(),
+        createdAt: reservedAt,
       })
       .onConflictDoNothing({
         target: [schema.idempotencyKeys.tenantId, schema.idempotencyKeys.idempotencyKey],
@@ -68,7 +76,7 @@ export class IdempotencyService {
       .returning();
 
     if (inserted) {
-      return { cached: null };
+      return { cached: null, reservedAt };
     }
 
     // Lost the reservation race — the concurrent duplicate is semantically
@@ -89,10 +97,14 @@ export class IdempotencyService {
     // insert and this read) — proceed rather than fabricate a conflict.
     if (!winner) return { cached: null };
 
-    return this.resolveExisting(winner, requestHash);
+    return this.resolveExisting(winner, requestHash, options);
   }
 
-  private async resolveExisting(row: any, requestHash: string): Promise<IdempotencyCheckResult> {
+  private async resolveExisting(
+    row: any,
+    requestHash: string,
+    options: ReserveOptions
+  ): Promise<IdempotencyCheckResult> {
     if (row.requestHash !== requestHash) {
       throw new ConflictException('IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD');
     }
@@ -105,13 +117,19 @@ export class IdempotencyService {
     if (Date.now() - reservedAt < IN_FLIGHT_STALE_MS) {
       throw new ConflictException('IDEMPOTENCY_REQUEST_IN_PROGRESS');
     }
-    // Abandoned (crash): take it over with a compare-and-set on the reservation time, so two
-    // retries arriving together can not both win it.
+    // Abandoned (the first request may or may not have committed). Only a replay-safe command is
+    // run again; any other one could duplicate what the first run already did (a second order), so
+    // the client is told the outcome is unknown and has to look at the state itself.
+    if (!options.replaySafe) throw new ConflictException('IDEMPOTENCY_OUTCOME_UNKNOWN');
+    // Take it over with a compare-and-set on the reservation time, so two retries arriving
+    // together can not both win it.
+    const reservedAtNew = new Date();
     const claimed = await this.db
       .update(schema.idempotencyKeys)
-      .set({ createdAt: new Date() })
+      .set({ createdAt: reservedAtNew })
       .where(
         and(
+          eq(schema.idempotencyKeys.tenantId, row.tenantId),
           eq(schema.idempotencyKeys.id, row.id),
           isNull(schema.idempotencyKeys.responseStatus),
           eq(schema.idempotencyKeys.createdAt, row.createdAt)
@@ -119,20 +137,21 @@ export class IdempotencyService {
       )
       .returning();
     if (claimed.length === 0) throw new ConflictException('IDEMPOTENCY_REQUEST_IN_PROGRESS');
-    return { cached: null };
+    return { cached: null, reservedAt: reservedAtNew };
   }
 
   /** The handler failed: free the key so the client's retry runs instead of waiting for the stale timeout. */
-  async release(tenantId: string, idempotencyKey: string): Promise<void> {
-    await this.db
-      .delete(schema.idempotencyKeys)
-      .where(
-        and(
-          eq(schema.idempotencyKeys.tenantId, tenantId),
-          eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey),
-          isNull(schema.idempotencyKeys.responseStatus)
-        )
-      );
+  async release(tenantId: string, idempotencyKey: string, reservedAt: Date): Promise<void> {
+    await this.db.delete(schema.idempotencyKeys).where(
+      and(
+        eq(schema.idempotencyKeys.tenantId, tenantId),
+        eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey),
+        // Only the reservation this request made: a slow first request that fails after a retry
+        // took the key over must not delete the retry's reservation.
+        eq(schema.idempotencyKeys.createdAt, reservedAt),
+        isNull(schema.idempotencyKeys.responseStatus)
+      )
+    );
   }
 
   async storeResponse(
