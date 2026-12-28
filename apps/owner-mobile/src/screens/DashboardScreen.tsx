@@ -312,11 +312,7 @@ export function DashboardScreen() {
             </Text>
           ) : (
             <>
-              <DataFreshnessBar
-                lastUpdatedAt={live.lastUpdatedAt}
-                offline={live.offline}
-                licenceBanner={false}
-              />
+              <DataFreshnessBar lastUpdatedAt={live.lastUpdatedAt} offline={live.offline} />
               <View style={styles.kpiRow}>
                 {tables ? null : (
                   <StatCard
@@ -394,11 +390,7 @@ export function DashboardScreen() {
             </Text>
           ) : (
             <>
-              <DataFreshnessBar
-                lastUpdatedAt={top.lastUpdatedAt}
-                offline={top.offline}
-                licenceBanner={false}
-              />
+              <DataFreshnessBar lastUpdatedAt={top.lastUpdatedAt} offline={top.offline} />
               <Card>
                 {top.data.map((item, i) => (
                   <View key={item.key} style={styles.rankRow}>
