@@ -122,8 +122,10 @@ function subtractLines(
   sent: GuestCartItem[]
 ): { rest: GuestCartItem[]; changed: boolean } {
   const byId = new Map(sent.map((l) => [l.id, l]));
+  const inCart = new Set(cart.map((l) => l.id));
   const rest: GuestCartItem[] = [];
-  let changed = false;
+  // A sent line the guest has since deleted is also a change the old order cannot follow.
+  let changed = sent.some((l) => !inCart.has(l.id));
   for (const line of cart) {
     const was = byId.get(line.id);
     if (!was) {
@@ -133,6 +135,7 @@ function subtractLines(
     if (line.note !== was.note || JSON.stringify(line.modifiers) !== JSON.stringify(was.modifiers))
       changed = true;
     const extra = line.quantity - was.quantity;
+    if (extra < 0) changed = true; // reduced after the send
     if (extra > 0) rest.push({ ...line, quantity: extra });
   }
   return { rest, changed };
@@ -300,7 +303,9 @@ export const useCartStore = create<CartState>((set, get) => ({
           const source = cartSource(session);
           if (source) saveLastOrder(prevOrderId, source);
           const { rest, changed } = subtractLines(get().items, prev.lines);
-          set({ items: rest, lastOrderId: prevOrderId });
+          // lastOrderId is set only when nothing else is left to do: it sends the guest to the
+          // status page, which would hide the notice below and strand any unsent lines.
+          set({ items: rest });
           if (changed) {
             set({
               isSubmitting: false,
@@ -310,7 +315,7 @@ export const useCartStore = create<CartState>((set, get) => ({
             return;
           }
           if (rest.length === 0) {
-            set({ isSubmitting: false });
+            set({ isSubmitting: false, lastOrderId: prevOrderId });
             return;
           }
         } catch (err) {

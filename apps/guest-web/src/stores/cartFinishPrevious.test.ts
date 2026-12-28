@@ -161,7 +161,7 @@ describe('the answer to a send is lost, then the guest adds a drink and sends ag
     expect(calls('/orders').filter(([u]) => u === '/orders')).toHaveLength(1);
     expect(useCartStore.getState().errorKey).toBe('order.earlierSent');
     expect(useCartStore.getState().error).toBe(MESSAGES.sr['order.earlierSent']);
-    expect(useCartStore.getState().lastOrderId).toBe('o1');
+    expect(useCartStore.getState().lastOrderId).toBeNull(); // no jump to the status page: the notice stays visible
     expect(useCartStore.getState().items).toHaveLength(0);
   });
 
