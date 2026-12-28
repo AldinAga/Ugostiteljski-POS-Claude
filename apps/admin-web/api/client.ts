@@ -13,6 +13,7 @@ import {
   notifyUnauthorized,
   PROXIED_API_BASE,
 } from '@/utils/sessionAuth';
+import { httpErrorText } from '@/lib/httpErrorText';
 
 /** Error for a non-ok response. Any 402 from the server means the licence is locked: lock and refetch status. */
 function httpError(
@@ -30,7 +31,7 @@ function httpError(
   // its own wording instead of the raw message.
   return Object.assign(
     new Error(
-      licenceErrorMessage(status, error.code, error.reason) || error.message || `HTTP ${status}`
+      licenceErrorMessage(status, error.code, error.reason) || httpErrorText(status, error.message)
     ),
     {
       code: typeof error.code === 'string' ? error.code : undefined,
