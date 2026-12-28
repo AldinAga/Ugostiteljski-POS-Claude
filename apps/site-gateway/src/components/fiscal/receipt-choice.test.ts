@@ -169,6 +169,7 @@ describe('receipt choice and training mode', () => {
     it('starts off and available; an owner switches it on and the switch is recorded', async () => {
       expect(await mode()).toEqual({
         trainingMode: false,
+        trainingSuspended: false,
         trainingAvailable: true,
         complianceMode: 'optional',
         canChooseNonFiscal: true, // a non-obligor may always choose it
