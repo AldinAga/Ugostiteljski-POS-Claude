@@ -178,7 +178,7 @@ describe('test mode screen', () => {
 
   it('an unreadable state is not shown as "off"', async () => {
     await mount(new Error('Network Error'));
-    expect(host.textContent).toContain('ne može pročitati');
+    expect(host.textContent).toContain('ne može se pročitati');
     expect(button('Uključi test režim')).toBeUndefined();
     expect(host.textContent).not.toContain('Test režim je isključen');
   });
