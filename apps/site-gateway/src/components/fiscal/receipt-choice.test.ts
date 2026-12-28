@@ -505,6 +505,57 @@ describe('receipt choice and training mode', () => {
     });
   });
 
+  describe('the Training invoice type belongs to training bills only', () => {
+    const trainingInvoice = (orderId: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/fiscal/invoices',
+        headers: device,
+        payload: {
+          orderId,
+          invoiceType: 'Training',
+          totalAmountMinor: 480,
+          items: [
+            {
+              name: 'Kafa',
+              taxLabel: 'Đ',
+              totalAmountMinor: 480,
+              unitPriceMinor: 480,
+              quantity: 1,
+            },
+          ],
+          payments: [{ amountMinor: 480, paymentType: 'Cash' }],
+        },
+      });
+
+    it('a real bill asked for as a Training invoice is refused and leaves no document', async () => {
+      const id = newOrder();
+      await pay(id, 480);
+      expect((await mode()).trainingMode).toBe(false);
+      const res = await trainingInvoice(id);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('TRAINING_TYPE_REFUSED');
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_documents')).toBe(0);
+      expect(realPfrCalls).toBe(0);
+    });
+
+    it('an open bill while training is off is refused the same way', async () => {
+      const res = await trainingInvoice(newOrder());
+      expect(res.statusCode).toBe(409);
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_documents')).toBe(0);
+    });
+
+    it('a bill closed in training may still be issued as a Training invoice, as a training document', async () => {
+      await training(true);
+      const id = newOrder();
+      await pay(id, 480);
+      const res = await trainingInvoice(id);
+      expect(res.statusCode).toBeLessThan(300);
+      expect(res.json().document.receipt_kind).toBe('training');
+      expect(realPfrCalls).toBe(0);
+    });
+  });
+
   describe('the kind follows the bill, not the mode the location is in now', () => {
     it('a bill closed in training is still a training receipt after training is switched off: mock, never the real PFR', async () => {
       await training(true);

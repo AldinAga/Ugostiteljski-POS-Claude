@@ -232,6 +232,19 @@ export function registerFiscalRoutes(
         });
       }
 
+      // The invoice type is the caller's to send, the receipt kind is the gateway's to decide, and a
+      // 'Training' type for a bill that is not a training one would cut a real sale as a training
+      // slip. This door takes it only for a bill the gateway itself holds as training.
+      if (
+        body.invoiceType === 'Training' &&
+        !fiscalService.isTrainingBill(scope.tenantId, scope.locationId, body.orderId)
+      ) {
+        return reply.status(409).send({
+          error: 'Probni račun se ne izdaje za račun koji nije probni.',
+          code: 'TRAINING_TYPE_REFUSED',
+        });
+      }
+
       // A bill closed as non-fiscal is not fiscalised afterwards through another door.
       try {
         options.receiptMode?.assertNotClosedNonFiscal(scope, body.orderId);

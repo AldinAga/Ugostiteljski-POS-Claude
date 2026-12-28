@@ -1087,6 +1087,10 @@ export class FiscalizationService {
    * this gateway does not hold) follows the current mode; a bill closed before the receipt choice
    * existed is a real one.
    */
+  isTrainingBill(tenantId: string, locationId: string, orderId: string): boolean {
+    return this.receiptKindFor(tenantId, locationId, orderId) === 'training';
+  }
+
   private receiptKindFor(
     tenantId: string,
     locationId: string,
