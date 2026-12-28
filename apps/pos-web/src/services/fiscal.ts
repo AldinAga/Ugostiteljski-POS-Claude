@@ -387,6 +387,11 @@ type ListOmitted =
 export interface FiscalDocumentListItem
   extends Omit<FiscalDocument, ListOmitted>, Partial<Pick<FiscalDocument, ListOmitted>> {
   refundedBy: string | null;
+  /**
+   * Set by the gateway on a document it gave up on after a request may have reached the PFR: the
+   * receipt may exist there, so the till must not say it was not issued. Absent on an older gateway.
+   */
+  needsPfrCheck?: boolean;
 }
 
 /** Documents of one order (or one advance key), so the till shows real state, not a guess. */
