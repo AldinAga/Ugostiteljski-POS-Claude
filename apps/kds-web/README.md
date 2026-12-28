@@ -34,23 +34,23 @@ src/
 ## Getting Started
 
 ```bash
-# Install dependencies
-npm install
+# Install dependencies (pnpm workspace: run it once at the repository root, not in this folder)
+pnpm install
 
 # Copy environment variables
 cp .env.example .env.local
 
 # Start dev server (http://localhost:3003)
-npm run dev
+pnpm run dev
 
 # Build for production
-npm run build
+pnpm run build
 
 # Preview production build
-npm run preview
+pnpm run preview
 
 # Type check
-npm run typecheck
+pnpm run typecheck
 ```
 
 ## Environment Variables
@@ -81,10 +81,10 @@ See `.env.example` for all available variables. Key ones:
 
 ## Scripts
 
-| Script              | Description                   |
-| ------------------- | ----------------------------- |
-| `npm run dev`       | Start development server      |
-| `npm run build`     | Type check + production build |
-| `npm run preview`   | Preview production build      |
-| `npm run typecheck` | Run TypeScript type check     |
-| `npm run lint`      | Run ESLint                    |
+| Script               | Description                   |
+| -------------------- | ----------------------------- |
+| `pnpm run dev`       | Start development server      |
+| `pnpm run build`     | Type check + production build |
+| `pnpm run preview`   | Preview production build      |
+| `pnpm run typecheck` | Run TypeScript type check     |
+| `pnpm run lint`      | Run ESLint                    |
