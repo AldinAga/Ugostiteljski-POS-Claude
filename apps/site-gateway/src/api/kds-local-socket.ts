@@ -5,7 +5,7 @@ import { judgeKdsLicence } from '../components/kds/kds-licence-gate.js';
 import type { KdsChangeWatcher } from '../components/kds/kds-change-watcher.js';
 import type { KdsScope } from '../components/kds/local-kds.service.js';
 import type { Logger } from '../core/logger.js';
-import { judgeOrigin } from './cloud-proxy.js';
+import { judgeOrigin, type TerminalLinkRefusal } from './cloud-proxy.js';
 import type { LocalBoardFn } from './kds-local-routes.js';
 
 /**
@@ -24,7 +24,8 @@ import type { LocalBoardFn } from './kds-local-routes.js';
  *   server -> {type:'board:sync', payload}     the body GET /api/backend/kds/board would answer
  *   server -> {type:'order:updated', payload:{orderId}}   a local change; the screen re-reads
  * Closes: 4400 malformed, 4403 a foreign Origin, the screen's location is not the frame's (or the
- * cloud refused this screen), 4423 the licence refuses the kitchen, 4429 too many sockets for the device, 1009 a
+ * cloud refused this screen, or the REST routes would refuse the terminal: gateway revoked,
+ * terminal pending or never linked; the reason is the REST code), 4423 the licence refuses the kitchen, 4429 too many sockets for the device, 1009 a
  * frame over 4 KB, 1013 the local kitchen routes are not up (an unpaired gateway).
  */
 
@@ -36,6 +37,12 @@ export interface KdsLocalSocketDeps {
   watcher: KdsChangeWatcher;
   /** The gateway's extra accepted hostnames (GATEWAY_HOSTNAMES), as for the proxied routes. */
   allowedHostnames?: string[];
+  /**
+   * The REST routes' verdict on this terminal (api/cloud-proxy.ts judgeTerminalLink): a revoked
+   * gateway, a pending or never-linked terminal get no socket, and one that turns so while open
+   * is closed. Required, so a caller cannot forget it.
+   */
+  checkTerminalLink: (device: FastifyRequest['device']) => TerminalLinkRefusal | null;
   maxPerDevice?: number;
   pingMs?: number;
 }
@@ -52,24 +59,32 @@ function localScope(request: FastifyRequest): KdsScope | null {
 }
 
 export function registerKdsLocalSocket(fastify: FastifyInstance, deps: KdsLocalSocketDeps): void {
-  const maxPerDevice = deps.maxPerDevice ?? 8;
-  const pingMs = deps.pingMs ?? 25_000;
   const open = new Map<string, number>();
 
   fastify.get(
     '/ws/kds-local',
     { websocket: true },
     (socket: WebSocket, request: FastifyRequest) => {
+      const maxPerDevice = deps.maxPerDevice ?? 8;
+      const pingMs = deps.pingMs ?? 25_000;
+      // Trimmed and lower-cased as the proxy does: a list written "a.lan, b.lan" must still match.
+      const allowedHostnames = (deps.allowedHostnames ?? []).map((h) => h.trim().toLowerCase());
       // A page on another origin must not drive a kitchen socket: same rule as the proxied routes.
       if (
         judgeOrigin(
           request.method,
           request.headers.host,
           request.headers.origin,
-          deps.allowedHostnames ?? []
+          allowedHostnames
         ) !== 'ok'
       ) {
         socket.close(4403, 'origin');
+        return;
+      }
+      const linkRefusal = deps.checkTerminalLink(request.device);
+      if (linkRefusal) {
+        // 4403 as every refusal of this screen; the reason carries the REST code the screen knows.
+        socket.close(4403, linkRefusal.code);
         return;
       }
       const kds = localScope(request);
@@ -87,6 +102,7 @@ export function registerKdsLocalSocket(fastify: FastifyInstance, deps: KdsLocalS
       let subscribed = false;
       let stopWatching: (() => void) | null = null;
       let closed = false;
+      let alive = true;
 
       const send = (frame: unknown) => {
         if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame));
@@ -97,6 +113,12 @@ export function registerKdsLocalSocket(fastify: FastifyInstance, deps: KdsLocalS
 
       /** The licence verdict for a kitchen read; false after closing the socket on a refusal. */
       const licenceAllows = async (): Promise<'expired' | null | false> => {
+        // The REST routes refuse a revoked or unlinked terminal on every call; so does the socket.
+        const refusal = deps.checkTerminalLink(request.device);
+        if (refusal) {
+          closeWith(4403, refusal.code);
+          return false;
+        }
         const verdict = judgeKdsLicence(await deps.getLicenceState(), { kind: 'read' });
         if (!verdict.allow) {
           closeWith(4423, 'licence');
@@ -135,7 +157,11 @@ export function registerKdsLocalSocket(fastify: FastifyInstance, deps: KdsLocalS
         })().catch((error) => deps.logger.error({ err: error }, 'Local KDS socket push failed'));
       };
 
+      socket.on('pong', () => {
+        alive = true;
+      });
       socket.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
+        alive = true;
         const size = Array.isArray(data)
           ? data.reduce((sum, b) => sum + b.length, 0)
           : (data as Buffer).byteLength;
@@ -188,6 +214,13 @@ export function registerKdsLocalSocket(fastify: FastifyInstance, deps: KdsLocalS
       });
 
       const ping = setInterval(() => {
+        // No pong (or any frame) since the last ping: the peer is gone. Without this a dead
+        // screen kept its slot, and eight of them locked the device out with 4429.
+        if (!alive) {
+          socket.terminate();
+          return;
+        }
+        alive = false;
         if (socket.readyState === socket.OPEN) socket.ping();
         // A lock that began while the socket was idle closes it too, not only the next change.
         void licenceAllows().catch(() => undefined);

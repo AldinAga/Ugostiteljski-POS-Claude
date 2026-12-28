@@ -357,7 +357,7 @@ const BLOCKED_READ_ROUTES: ReadonlyArray<{
 
 /** The kitchen's cloud routes (board, expo, stations, items) and its socket. */
 function isKdsPath(path: string | null): boolean {
-  return path !== null && /^\/(api\/backend|ws)\/kds(\/|$)/.test(path);
+  return path !== null && /^\/(api\/backend|ws)\/kds(-local)?(\/|$)/.test(path);
 }
 
 /** True when a BLOCKED gateway may still answer this GET/HEAD url (path and, where listed, query). */
@@ -895,6 +895,18 @@ export class HardLockManager {
 
     const state = await this.getHardLockState();
     if (!state.isLocked) {
+      return;
+    }
+
+    // The kitchen socket's ticket (core/ws-ticket.ts) is a read in everything but its verb: the
+    // socket it opens only pushes the board. Under a plain expiry the REST board stays readable
+    // (licenceLock 'expired'), so the ticket must too, or the screen falls back to polling for
+    // the whole expiry. The kitchen gate decides, as for every other KDS read: a blocked licence
+    // answers its own 423 body, and the socket re-checks the licence on every push.
+    if (method === 'POST' && path === '/api/ws-ticket') {
+      const verdict = judgeKdsLicence(state, { kind: 'read' });
+      if (verdict.allow) return;
+      reply.code(verdict.status).send(verdict.body);
       return;
     }
 

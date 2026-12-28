@@ -24,7 +24,11 @@ import {
 import { registerMetricsRoutes } from './api/metrics-routes.js';
 import { gatewayHelmetOptions, registerAppHosting } from './api/app-hosting.js';
 import { gatewayCorsOptions } from './api/cors-options.js';
-import { registerCloudProxy } from './api/cloud-proxy.js';
+import {
+  GATEWAY_UNLINKED_MESSAGE,
+  judgeTerminalLink,
+  registerCloudProxy,
+} from './api/cloud-proxy.js';
 import { registerLocalWebSocket } from './api/websocket.js';
 import type { LocalBoardFn } from './api/kds-local-routes.js';
 import { KdsChangeWatcher } from './components/kds/kds-change-watcher.js';
@@ -313,11 +317,30 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // The kitchen screen's socket for when the cloud is gone (/ws/kds-local, T-044): the board it
   // pushes comes from the local kitchen routes, which hand their builder over once registered.
   const kdsLocalBoard: { build: LocalBoardFn | null } = { build: null };
+  // The same verdict the REST routes give a terminal (revoked gateway, pending or unlinked
+  // terminal). Read per call: heartbeatWorker is created further down, before any socket opens.
+  const terminalLinkChecks = {
+    linkRevoked: () => getLinkState(config.dataDir, db) === 'revoked',
+    offlineLinkPossible: () =>
+      heartbeatWorker !== null && getLinkState(config.dataDir, db) !== 'revoked',
+    offlineLinkMisses: (deviceId: string) => offlineLinkMisses(db, deviceId),
+  };
   await registerLocalWebSocket(gateway, logger, {
     boardSource: kdsLocalBoard,
     getLicenceState: () => hardLockManager.getHardLockState(),
     watcher: new KdsChangeWatcher(db),
-    allowedHostnames: (config.GATEWAY_HOSTNAMES ?? '').split(',').filter((h) => h.trim()),
+    allowedHostnames: (config.GATEWAY_HOSTNAMES ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+    checkTerminalLink: (device) => {
+      try {
+        return judgeTerminalLink(device, terminalLinkChecks);
+      } catch {
+        // Unknown state: refusing is the safe side, as the proxy does.
+        return { status: 503, code: 'TERMINAL_NOT_LINKED', message: GATEWAY_UNLINKED_MESSAGE };
+      }
+    },
   });
 
   // snapshotWorker is created further down; its status is only read per request, after listen().

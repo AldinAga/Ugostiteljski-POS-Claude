@@ -2,7 +2,9 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Config } from '../config/index.js';
+import { HardLockManager, installHardLock } from '../components/hard-lock.js';
 import { WebSocket } from 'ws';
 import { runMigrations } from '../database/migrate.js';
 import {
@@ -14,7 +16,7 @@ import {
 import { WsTicketStore, registerWsTicketRoute } from '../core/ws-ticket.js';
 import { LocalKdsService } from '../components/kds/local-kds.service.js';
 import { KdsChangeWatcher } from '../components/kds/kds-change-watcher.js';
-import { registerCloudProxy } from './cloud-proxy.js';
+import { judgeTerminalLink, registerCloudProxy } from './cloud-proxy.js';
 import { registerLocalWebSocket } from './websocket.js';
 import type { LocalBoardFn } from './kds-local-routes.js';
 
@@ -44,6 +46,12 @@ describe('local kitchen WebSocket (/ws/kds-local)', () => {
   let sockets: WebSocket[];
   let serverSockets: Set<import('node:net').Socket>;
   const board: { build: LocalBoardFn | null } = { build: null };
+  // What the gateway knows about its link to the cloud, as main.ts reads it per call.
+  let link: { revoked: boolean; offlinePossible: boolean; misses: number };
+  // Off by default: most tests look at the socket's own licence check. The ones that turn it on
+  // run the REAL hard lock in front of the ticket route, as main.ts does.
+  let enforceHardLock: boolean;
+  let socketOptions: { pingMs?: number; allowedHostnames?: string[]; maxPerDevice?: number };
 
   function pair(id: string, type: string, tenant = 'tenant-a', location: string | null = 'loc-a') {
     const credential = generateDeviceCredential();
@@ -131,20 +139,42 @@ describe('local kitchen WebSocket (/ws/kds-local)', () => {
     runMigrations(db);
     screen = pair('kds-1', 'kds');
     licence = { isLocked: false };
+    link = { revoked: false, offlinePossible: true, misses: 0 };
+    enforceHardLock = false;
+    socketOptions = { maxPerDevice: 2 };
     sockets = [];
     serverSockets = new Set();
     board.build = null;
     watcher = new KdsChangeWatcher(db, { intervalMs: 20, now: () => NOW });
 
+    await buildApp(cloudUrl);
+  });
+
+  /** The gateway under test; rebuilt by restartWith() for tests that need other socket options. */
+  async function buildApp(cloudUrl: string) {
     app = Fastify();
     const tickets = new WsTicketStore();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, { wsTickets: tickets });
+    const lock = new HardLockManager({} as Config, {} as any, logger);
+    vi.spyOn(lock, 'getHardLockState').mockImplementation(
+      async () =>
+        (enforceHardLock ? licence : { isLocked: false }) as Awaited<
+          ReturnType<HardLockManager['getHardLockState']>
+        >
+    );
+    installHardLock(app, lock);
     registerWsTicketRoute(app, tickets);
     await registerLocalWebSocket(app, logger, {
       boardSource: board,
       getLicenceState: async () => licence,
       watcher,
-      maxPerDevice: 2,
+      checkTerminalLink: (device) =>
+        judgeTerminalLink(device, {
+          linkRevoked: () => link.revoked,
+          offlineLinkPossible: () => link.offlinePossible,
+          offlineLinkMisses: () => link.misses,
+        }),
+      ...socketOptions,
     });
     await registerCloudProxy(app, {
       cloudApiUrl: cloudUrl,
@@ -162,7 +192,17 @@ describe('local kitchen WebSocket (/ws/kds-local)', () => {
     // Upgraded and rejected-upgrade sockets are no longer tracked by closeAllConnections().
     app.server.on('connection', (s) => serverSockets.add(s));
     port = (app.server.address() as AddressInfo).port;
-  });
+  }
+
+  async function restartWith(options: typeof socketOptions) {
+    for (const ws of sockets) ws.terminate();
+    for (const s of serverSockets) s.destroy();
+    app.server.closeAllConnections();
+    await app.close();
+    socketOptions = options;
+    serverSockets = new Set();
+    await buildApp(`http://127.0.0.1:${(cloud.address() as AddressInfo).port}`);
+  }
 
   afterEach(async () => {
     for (const ws of sockets) ws.terminate();
@@ -403,5 +443,187 @@ describe('local kitchen WebSocket (/ws/kds-local)', () => {
     // No place left: a tick reports to nobody and the timer is gone.
     expect((watcher as unknown as { places: Map<string, unknown> }).places.size).toBe(0);
     expect((watcher as unknown as { timer: unknown }).timer).toBeNull();
+  });
+
+  describe('the checks the REST routes make', () => {
+    it('closes 4403 TERMINAL_NOT_LINKED for a screen that was never linked to the cloud', async () => {
+      db.prepare(`UPDATE device SET cloud_device_id = NULL WHERE id = 'kds-1'`).run();
+      const s = await open();
+      const closing = new Promise<{ code: number; reason: string }>((resolve) =>
+        s.ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() }))
+      );
+      expect(await closing).toEqual({ code: 4403, reason: 'TERMINAL_NOT_LINKED' });
+      expect(cloudHits).toBe(0);
+    });
+
+    it('closes 4403 TERMINAL_PENDING for a screen approved offline that no heartbeat has linked yet', async () => {
+      const id = '5b3f0a52-1c7e-4d0a-9a53-2a3d6f0b7e11';
+      const credential = generateDeviceCredential();
+      db.prepare(
+        `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status, cloud_device_id, device_type, origin)
+         VALUES (?, 'site', 'offline-kds', ?, 'tenant-a', 'loc-a', 'active', NULL, 'kds', 'local')`
+      ).run(id, sha256Hex(credential));
+      const who = { 'x-device-id': id, 'x-device-credential': credential };
+      const s = await open({ ticket: await ticketFor(who) });
+      const closing = new Promise<string>((resolve) =>
+        s.ws.on('close', (_code, reason) => resolve(reason.toString()))
+      );
+      expect(await closing).toBe('TERMINAL_PENDING');
+    });
+
+    it('closes an open socket once the cloud has revoked this gateway, and sends no board after it', async () => {
+      seedItem('i-1', 'o-1', 'queued');
+      const s = await open();
+      await s.opened;
+      subscribe(s.ws);
+      await until(() => s.frames.some((f) => f.type === 'board:sync'));
+      const before = s.frames.length;
+
+      link.revoked = true;
+      s.ws.send(JSON.stringify({ type: 'board:snapshot:request' }));
+      expect(await s.closed).toBe(4403);
+      expect(s.frames.length).toBe(before);
+    });
+
+    it('also closes a revoked screen that was silent: the ping tick checks, not only a push', async () => {
+      await restartWith({ maxPerDevice: 2, pingMs: 30 });
+      const s = await open();
+      await s.opened;
+      subscribe(s.ws);
+      await until(() => s.frames.some((f) => f.type === 'board:sync'));
+      link.revoked = true;
+      expect(await s.closed).toBe(4403);
+    });
+
+    it('does not open a socket on a revoked gateway in the first place', async () => {
+      link.revoked = true;
+      const s = await open();
+      expect(await s.closed).toBe(4403);
+    });
+  });
+
+  describe('dead peers', () => {
+    it('drops a screen that stops answering pings, so its slot is free again (no 4429 for dead ones)', async () => {
+      await restartWith({ maxPerDevice: 2, pingMs: 40 });
+      // Two screens whose network is gone: the TCP connection stays up, nothing answers a ping.
+      const dead = [await open(), await open()];
+      await Promise.all(dead.map((d) => d.opened));
+      for (const d of dead) d.ws.pause();
+
+      // While they hold both slots a new screen is refused with 4429; once the gateway has
+      // dropped them (no pong within a ping interval) it gets in. Poll, do not sleep a guess.
+      let admitted = false;
+      for (let attempt = 0; attempt < 40 && !admitted; attempt++) {
+        const fresh = await open();
+        // The upgrade succeeds even for a refused screen (it is closed 4429 right after), so only a
+        // board decides.
+        await fresh.opened;
+        subscribe(fresh.ws);
+        const outcome = await Promise.race([
+          until(() => fresh.frames.some((f) => f.type === 'board:sync')).then(
+            () => 'board' as const,
+            // Timing out here is the losing branch of the race, not a failure of its own.
+            () => 0
+          ),
+          fresh.closed,
+        ]);
+        if (outcome === 'board') {
+          admitted = true;
+        } else {
+          expect(outcome).toBe(4429);
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      }
+      expect(admitted).toBe(true);
+    });
+
+    it('keeps a screen that answers pings', async () => {
+      await restartWith({ maxPerDevice: 2, pingMs: 40 });
+      const s = await open();
+      await s.opened;
+      subscribe(s.ws);
+      await new Promise((r) => setTimeout(r, 250));
+      expect(s.ws.readyState).toBe(WebSocket.OPEN);
+    });
+  });
+
+  describe('the origin list', () => {
+    it('accepts a hostname from GATEWAY_HOSTNAMES written with spaces and capitals', async () => {
+      await restartWith({ maxPerDevice: 2, allowedHostnames: [' Kuhinja.Lokal ', ' '] });
+      const s = await open({
+        headers: { host: 'kuhinja.lokal', origin: 'http://kuhinja.lokal' },
+      });
+      await s.opened;
+      subscribe(s.ws);
+      await until(() => s.frames.some((f) => f.type === 'board:sync'));
+    });
+  });
+
+  describe('under the real hard lock (the ticket route sits behind it, as in main.ts)', () => {
+    it('a plain expiry still hands out a ticket, and the socket works with licenceLock expired', async () => {
+      enforceHardLock = true;
+      licence = { isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true };
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/ws-ticket',
+        headers: { host: LAN_HOST, ...screen },
+      });
+      expect(res.statusCode).toBe(200);
+      const s = await open({ ticket: res.json().ticket });
+      await s.opened;
+      subscribe(s.ws);
+      await until(() => s.frames.some((f) => f.type === 'board:sync'));
+      expect(s.frames[0]!.payload.licenceLock).toBe('expired');
+    });
+
+    it("a blocked licence answers the ticket request with 423 and the kitchen gate's body", async () => {
+      enforceHardLock = true;
+      licence = { isLocked: true, reasonCode: 'ENTITLEMENT_SUSPENDED', plainExpiry: false };
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/ws-ticket',
+        headers: { host: LAN_HOST, ...screen },
+      });
+      expect(res.statusCode).toBe(423);
+      expect(res.json().ticket).toBeUndefined();
+      expect(res.json().code).toBeDefined();
+    });
+  });
+
+  describe('another tenant', () => {
+    it("never sees the first tenant's orders, even with the same location id, and is not woken by them", async () => {
+      seedItem('i-1', 'o-1', 'queued'); // tenant-a, loc-a
+      const other = pair('kds-b', 'kds', 'tenant-b', 'loc-a');
+      const a = await open();
+      const b = await open({ ticket: await ticketFor(other) });
+      await Promise.all([a.opened, b.opened]);
+      subscribe(a.ws);
+      subscribe(b.ws);
+      await until(
+        () =>
+          a.frames.some((f) => f.type === 'board:sync') &&
+          b.frames.some((f) => f.type === 'board:sync')
+      );
+      const ids = (frames: Frame[]) =>
+        frames
+          .find((f) => f.type === 'board:sync')!
+          .payload.orders.map((o: { id?: string; orderId?: string }) => o.id ?? o.orderId);
+      expect(ids(a.frames)).toContain('o-1');
+      expect(ids(b.frames)).not.toContain('o-1');
+
+      // A change in tenant-a's kitchen wakes tenant-a's screen only.
+      db.prepare(`UPDATE local_kds_items SET local_revision = local_revision + 1`).run();
+      await until(() => a.frames.some((f) => f.type === 'order:updated'));
+      await new Promise((r) => setTimeout(r, 80));
+      expect(b.frames.some((f) => f.type === 'order:updated')).toBe(false);
+    });
+
+    it("a screen of another tenant cannot subscribe to the first tenant's location", async () => {
+      const other = pair('kds-b', 'kds', 'tenant-b', 'loc-b');
+      const b = await open({ ticket: await ticketFor(other) });
+      await b.opened;
+      subscribe(b.ws, 'loc-a');
+      expect(await b.closed).toBe(4403);
+    });
   });
 });
