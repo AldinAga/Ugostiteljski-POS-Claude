@@ -110,6 +110,24 @@ export function licenceRefusalText(err: unknown): string | null {
   return `${title}. ${body}`;
 }
 
+/**
+ * Why a data-changing action is disabled up front, or null when it may run. Same title and body as the
+ * banner (licenceLockMessage); every lock mode blocks writes. Never looks at the phone clock.
+ */
+export function licenceWriteBlock(
+  code: LicenceLockCode | null,
+  reason?: LicenceReason
+): { title: string; body: string; text: string } | null {
+  if (!code) return null;
+  const { title, body } = licenceLockMessage(code, reason);
+  return { title, body, text: `${title}. ${body}` };
+}
+
+/** Same as licenceWriteBlock, read from the live lock state (for handlers outside React). */
+export function currentWriteBlock(): ReturnType<typeof licenceWriteBlock> {
+  return licenceWriteBlock(current, currentReason);
+}
+
 let current: LicenceLockCode | null = null;
 let currentReason: LicenceReason = 'unknown';
 let durable: DurableStore = createDurableStore();
