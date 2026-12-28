@@ -1570,6 +1570,18 @@ export class FiscalizationService {
       );
       return;
     }
+    // A receipt now waits up to 24 h for the PFR, so the money may be gone by the time it is sent.
+    // Same test as resend(): a fiscal receipt for a voided or re-taken payment would be a false one.
+    // No request is made; terminal, so the till and the cloud are told it will never be issued.
+    if (this.paymentNoLongerCovers(doc)) {
+      this.recordAttempt(doc.id, attemptCount, doc.request_payload ?? '{}', null, 'PAYMENT_VOIDED');
+      this.fail(doc.id, attemptCount, 'PAYMENT_VOIDED', false);
+      this.logger.error(
+        { documentId: doc.id, orderId: doc.order_id },
+        'Payment of a waiting fiscal document was voided or changed; the receipt was NOT sent to the PFR'
+      );
+      return;
+    }
     const request = buildInvoiceRequest(
       {
         requestId: doc.id,
