@@ -41,18 +41,18 @@ describe('409 IDEMPOTENCY_REQUEST_IN_PROGRESS: the server is still on the same r
   afterEach(() => vi.useRealTimers());
 
   it('waits and repeats the same request with the same key, then succeeds with one order', async () => {
-    let busyLeft = 2;
+    let busyLeft = 5; // the longest wait the client allows (25 s)
     post.mockImplementation(async (url: string) => {
       if (url === '/orders') return { id: 'o1' };
       if (url.endsWith('/send-to-kitchen') && busyLeft-- > 0) throw busy();
       return {};
     });
     const done = useCartStore.getState().submitOrder();
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(40_000);
     await done;
 
     const sends = sendCalls();
-    expect(sends).toHaveLength(3);
+    expect(sends).toHaveLength(6);
     const keys = sends.map(([, , c]) => (c as Cfg).headers?.['Idempotency-Key']);
     expect(new Set(keys).size).toBe(1);
     expect(post.mock.calls.filter(([u]) => u === '/orders')).toHaveLength(1);
@@ -68,7 +68,7 @@ describe('409 IDEMPOTENCY_REQUEST_IN_PROGRESS: the server is still on the same r
       return {};
     });
     const first = useCartStore.getState().submitOrder();
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(40_000);
     await first;
 
     const s = useCartStore.getState();
