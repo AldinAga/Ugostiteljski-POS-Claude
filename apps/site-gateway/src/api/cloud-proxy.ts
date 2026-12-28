@@ -237,10 +237,11 @@ export function rewriteSetCookie(cookie: string): string {
  * Both stay below the till's 30 s, so the structured 504 arrives first. Giving up earlier changes
  * nothing for the cloud: a request it is already working on is not cancelled by this, a payment can
  * still be captured after the till was told 504 (the till has the same ambiguity at its own 30 s
- * today). That is why retries after a 504 must carry the same idempotency key, which pos-web does for
- * payments and orders (stores/cart.ts, features/payment/usePaymentSummary.ts) and cloud-api enforces
- * with @Idempotent on payment.capture, cash_shift.close, order.create and order.send. Writes get the
- * longer limit because a capture or a shift close can legitimately be slow.
+ * today). That is why a retry after a 504 must carry the same idempotency key, which cloud-api
+ * enforces with @Idempotent on payment.capture, cash_shift.close, order.create and order.send. pos-web
+ * sends no such key to the cloud (its payments and orders go to this gateway with the id in the body,
+ * usePaymentSummary.ts and stores/cart.ts); the one client of those routes is guest-web. Writes get
+ * the longer limit because a capture or a shift close can legitimately be slow.
  */
 export const DEFAULT_CLOUD_READ_TIMEOUT_MS = 20_000;
 export const DEFAULT_CLOUD_WRITE_TIMEOUT_MS = 28_000;
