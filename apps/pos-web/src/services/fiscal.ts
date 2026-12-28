@@ -75,6 +75,8 @@ export interface FiscalDocument {
   signature: string | null;
   tax_items: string | null;
   invoice_image_base64: string | null;
+  /** What the gateway issued: a real receipt, or a training one. Absent on an older gateway. */
+  receipt_kind?: 'fiscal' | 'training' | 'non_fiscal' | 'proforma' | null;
   sdc_date_time: string | null;
   referent_document_number: string | null;
   status: FiscalDocumentStatus;
@@ -387,6 +389,11 @@ type ListOmitted =
 export interface FiscalDocumentListItem
   extends Omit<FiscalDocument, ListOmitted>, Partial<Pick<FiscalDocument, ListOmitted>> {
   refundedBy: string | null;
+  /**
+   * Set by the gateway on a document it gave up on after a request may have reached the PFR: the
+   * receipt may exist there, so the till must not say it was not issued. Absent on an older gateway.
+   */
+  needsPfrCheck?: boolean;
 }
 
 /** Documents of one order (or one advance key), so the till shows real state, not a guess. */
@@ -419,6 +426,8 @@ export async function listRecentFiscalDocuments(limit = 50): Promise<FiscalDocum
 export interface FiscalQueueStatus {
   waiting: number;
   failedTerminal: number;
+  /** Receipts parked because the payment changed after a request that may have reached the PFR. Absent on an older gateway. */
+  needsPfrCheck?: number;
   oldestWaitingSince?: string;
   lastError?: 'timeout' | 'no_connection' | 'rejected' | 'other';
   /** Receipts wait for the PFR and it has been long enough to call it an outage. */
@@ -519,4 +528,46 @@ export async function issueAdvance(
     input.options
   );
   return { document, advanceKey };
+}
+
+/** What a document or a payment answer says it is: the till prints by this, never by what it asked for. */
+export type ReceiptKind = 'fiscal' | 'training' | 'non_fiscal' | 'proforma';
+
+export interface ReceiptMode {
+  trainingMode: boolean;
+  /** The server's verdict: training mode on, compliance 'optional', bill still open. The till has no rule of its own. */
+  canChooseNonFiscal: boolean;
+  /**
+   * Test mode is switched on but paused: a real receipt waits for the PFR or gave up, so new bills
+   * are closed (and sent to the PFR) as real ones. Absent on an older gateway.
+   */
+  trainingSuspended: boolean;
+}
+
+/** What the till assumes while it has no answer: real fiscal receipts only, no choice offered. */
+export const FISCAL_ONLY: ReceiptMode = {
+  trainingMode: false,
+  canChooseNonFiscal: false,
+  trainingSuspended: false,
+};
+
+/**
+ * The location's receipt mode (GET /fiscal/receipt-mode). Fails closed: any failure or malformed
+ * answer is FISCAL_ONLY, so a broken lookup can never open a way to close a bill without a
+ * fiscal receipt.
+ */
+export async function getReceiptMode(): Promise<ReceiptMode> {
+  try {
+    const r = await gatewayClient.get<Partial<ReceiptMode>>('/fiscal/receipt-mode');
+    // The gateway decides (training mode OR an optional-fiscal location); the till trusts
+    // canChooseNonFiscal alone rather than re-deriving it.
+    return {
+      trainingMode: r?.trainingMode === true,
+      canChooseNonFiscal: r?.canChooseNonFiscal === true,
+      // Strictly true, and never together with an active test mode.
+      trainingSuspended: r?.trainingSuspended === true && r?.trainingMode !== true,
+    };
+  } catch {
+    return FISCAL_ONLY;
+  }
 }

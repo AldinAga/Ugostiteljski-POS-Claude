@@ -85,6 +85,22 @@ describe.each([
     }
   });
 
+  it('offline banner text (primary on an 8% primary tint) >= 4.5:1', () => {
+    for (const bgName of SURFACES) {
+      const tint = over(hex(t, '--color-text-primary'), hex(t, bgName), 0.08);
+      expect(ratio(hex(t, '--color-text-primary'), tint)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('selected chips (accent text on the soft accent fill) and the table chip >= 4.5:1', () => {
+    expect(
+      ratio(hex(t, '--color-accent-text'), hex(t, '--color-accent-soft'))
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      ratio(hex(t, '--color-text-primary'), hex(t, '--color-bg-secondary'))
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('Back to top button: icon on its card surface >= 4.5:1 and outline-vs-page legible', () => {
     expect(
       ratio(hex(t, '--color-text-primary'), hex(t, '--color-bg-secondary'))

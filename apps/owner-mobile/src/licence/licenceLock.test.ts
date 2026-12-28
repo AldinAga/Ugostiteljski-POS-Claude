@@ -6,8 +6,6 @@ import {
   getLicenceLock,
   setLicenceLock,
 } from './licenceLock';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { classifyApiError } from '../api/apiErrors';
 
 vi.mock('expo-secure-store', () => ({ getItemAsync: vi.fn() }));
@@ -361,30 +359,4 @@ describe('licence lock is cleared and fenced by the client policy', { timeout: 3
   });
 });
 
-// No renderer in this harness: pin the source so one lock cannot show two banners (the e2e spec counts exactly 1).
-describe('one licence banner per screen (source guard)', () => {
-  const read = (f: string) => readFileSync(join(__dirname, '..', f), 'utf8');
-  it.each(['screens/ReportsScreen.tsx', 'screens/CogsMarginScreen.tsx'])(
-    '%s: the ErrorState below the freshness bar does not repeat the banner',
-    (f) => {
-      expect(read(f)).toMatch(
-        /<ErrorState\s+message=\{report\.error\}[^]{0,80}licenceBanner=\{false\}/
-      );
-    }
-  );
-  // ErrorState opts out of the banner, so the screen-level bar must sit above it, outside any branch.
-  it.each(['screens/ReportsScreen.tsx', 'screens/CogsMarginScreen.tsx'])(
-    '%s: the screen-level DataFreshnessBar (with the banner) is always rendered above the ErrorState',
-    (f) => {
-      expect(read(f)).toMatch(
-        /\n {6}<DataFreshnessBar lastUpdatedAt=\{report\.lastUpdatedAt\} offline=\{report\.offline\} \/>\n\n {6}\{report\.loading/
-      );
-    }
-  );
-  it.each([
-    ['screens/DashboardScreen.tsx', 2],
-    ['screens/CashSessionDetailScreen.tsx', 1],
-  ])('%s: secondary freshness bars (%i) do not repeat the banner', (f, n) => {
-    expect(read(f).match(/licenceBanner=\{false\}/g)).toHaveLength(n);
-  });
-});
+// The one-banner-per-screen source guard moved to src/licenceLockEverywhere.guard.test.ts (navigator layout owns the banner).

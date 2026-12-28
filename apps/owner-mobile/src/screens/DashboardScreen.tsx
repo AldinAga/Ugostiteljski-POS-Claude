@@ -45,6 +45,8 @@ import { CashCardTile } from '../components/CashCardTile';
 import { useLocationScope } from '../stores/LocationScopeContext';
 import { LocationSwitcher } from '../components/LocationSwitcher';
 import { RestaurantBrand } from '../components/RestaurantBrand';
+import { useLicenceLock } from '../licence/useLicenceLock';
+import { screenTopInset } from '../utils/topInset';
 import { MainStackParamList, MainTabParamList } from '../types';
 
 /**
@@ -76,6 +78,8 @@ export function DashboardScreen() {
   // The dashboard hides the tab header (its greeting is the header), so it
   // owns the status-bar inset itself.
   const insets = useSafeAreaInsets();
+  // With a licence banner the layout already pads above it.
+  const bannerVisible = !!useLicenceLock();
   const navigation = useNavigation<DashboardNavigation>();
   const { user, logout } = useAuth();
 
@@ -226,7 +230,10 @@ export function DashboardScreen() {
             tintColor={theme.colors.accentText}
           />
         }
-        contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 16 }]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingTop: screenTopInset(false, bannerVisible, insets.top) + 16 },
+        ]}
       >
         <RestaurantBrand tenantId={user?.tenantId} />
 
@@ -312,11 +319,7 @@ export function DashboardScreen() {
             </Text>
           ) : (
             <>
-              <DataFreshnessBar
-                lastUpdatedAt={live.lastUpdatedAt}
-                offline={live.offline}
-                licenceBanner={false}
-              />
+              <DataFreshnessBar lastUpdatedAt={live.lastUpdatedAt} offline={live.offline} />
               <View style={styles.kpiRow}>
                 {tables ? null : (
                   <StatCard
@@ -394,11 +397,7 @@ export function DashboardScreen() {
             </Text>
           ) : (
             <>
-              <DataFreshnessBar
-                lastUpdatedAt={top.lastUpdatedAt}
-                offline={top.offline}
-                licenceBanner={false}
-              />
+              <DataFreshnessBar lastUpdatedAt={top.lastUpdatedAt} offline={top.offline} />
               <Card>
                 {top.data.map((item, i) => (
                   <View key={item.key} style={styles.rankRow}>

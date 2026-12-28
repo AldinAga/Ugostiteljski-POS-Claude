@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GuestRequestBar, Logo } from '@/components';
 import { useT } from '@/i18n';
@@ -12,6 +12,13 @@ export function ConfirmationPage() {
   const session = useSessionStore((state) => state.session);
   const reset = useCartStore((state) => state.reset);
   const lastOrderId = useCartStore((state) => state.lastOrderId);
+
+  // Arriving here from the cart is a page change a screen reader cannot see: focus the heading so
+  // it reads "order sent" instead of staying on a button that no longer exists.
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    titleRef.current?.focus();
+  }, []);
 
   // An order that was already finished when this page loaded (re-scan of the same table in this
   // tab) is dropped and the guest lands on the menu; the stored record is cleared by the store.
@@ -37,7 +44,9 @@ export function ConfirmationPage() {
         logoUrl={session.branding?.logoUrl}
         tenantName={session.branding?.tenantName}
       />
-      <h1 className="confirmation-title">{t('confirm.title')}</h1>
+      <h1 className="confirmation-title" ref={titleRef} tabIndex={-1}>
+        {t('confirm.title')}
+      </h1>
       <p>{t('confirm.body', { table: session.tableLabel })}</p>
       <OrderStatusTracker orderId={lastOrderId} onLeftover={dropLeftover} />
       <button type="button" className="guest-submit-button" onClick={handleOrderMore}>

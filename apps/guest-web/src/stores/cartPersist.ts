@@ -50,6 +50,8 @@ export interface StoredAttempt {
   itemIds: string[];
   orderId: string | null;
   added: number;
+  lines?: unknown[];
+  sendStarted?: boolean;
 }
 
 // Kept next to the cart so a reload after a lost response retries with the SAME keys; without
@@ -83,6 +85,8 @@ export function loadAttempt(source: string | null): StoredAttempt | null {
     if (!Array.isArray(a.itemIds) || a.itemIds.some((id) => typeof id !== 'string')) return null;
     if (typeof a.added !== 'number' || (a.orderId !== null && typeof a.orderId !== 'string'))
       return null;
+    if (a.lines !== undefined && !Array.isArray(a.lines)) return null;
+    if (a.sendStarted !== undefined && typeof a.sendStarted !== 'boolean') return null;
     return a;
   } catch {
     return null;

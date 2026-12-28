@@ -24,8 +24,14 @@ import {
 import { registerMetricsRoutes } from './api/metrics-routes.js';
 import { gatewayHelmetOptions, registerAppHosting } from './api/app-hosting.js';
 import { gatewayCorsOptions } from './api/cors-options.js';
-import { registerCloudProxy } from './api/cloud-proxy.js';
+import {
+  GATEWAY_UNLINKED_MESSAGE,
+  judgeTerminalLink,
+  registerCloudProxy,
+} from './api/cloud-proxy.js';
 import { registerLocalWebSocket } from './api/websocket.js';
+import type { LocalBoardFn } from './api/kds-local-routes.js';
+import { KdsChangeWatcher } from './components/kds/kds-change-watcher.js';
 import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
@@ -54,6 +60,7 @@ import {
   locationPrinterLookup,
   startLockTimer,
   paidOrderLookup,
+  openOrderLookup,
 } from './components/hard-lock.js';
 import { LicenceStore } from './licensing/licence-store.js';
 import { LicenceClient } from './licensing/licence-client.js';
@@ -210,6 +217,7 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       db,
       // A receipt may be printed while locked only for a bill of this location that is paid.
       isPaidOrder: paidOrderLookup(db),
+      isOpenOrder: openOrderLookup(db),
       isLocationPrinter: locationPrinterLookup(db),
     },
     logger
@@ -244,6 +252,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   );
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
+    // The trusted clock never runs behind what Centralni admin or the cloud last vouched for, so a
+    // till whose clock was set back still dates its orders (createdAt) after that point.
+    now: () => trustedClock.getTrustedNow(),
   });
   // The gateway's own device-authenticated read of cloud orders (table adoption / confirmation).
   // Unpaired: every adopt is refused as "server unreachable" rather than trusting anyone else.
@@ -296,7 +307,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // the print body on preHandler. One function, shared with the tests.
   installHardLock(gateway, hardLockManager);
 
-  // After the hard lock, so a locked gateway also stops handing out kitchen-socket tickets.
+  // After the hard lock, which decides per licence state whether a ticket is handed out: a plain
+  // expiry still gets one (the board stays readable), a blocked or unactivated licence gets the
+  // kitchen gate's 402/423 (components/hard-lock.ts, hard-lock-route-inventory.test.ts).
   registerWsTicketRoute(gateway, wsTickets);
   registerDeviceSelfRoute(gateway);
 
@@ -308,7 +321,35 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // pairing:generate / pairing:verify are HTTP-only (api/routes.ts) -- see websocket.ts's doc
   // comment on handleWebSocketMessage for why the WS duplicate of those was removed rather than
   // wired up with devicePairing here.
-  await registerLocalWebSocket(gateway, logger);
+  // The kitchen screen's socket for when the cloud is gone (/ws/kds-local, T-044): the board it
+  // pushes comes from the local kitchen routes, which hand their builder over once registered.
+  const kdsLocalBoard: { build: LocalBoardFn | null } = { build: null };
+  // The same verdict the REST routes give a terminal (revoked gateway, pending or unlinked
+  // terminal). Read per call: heartbeatWorker is created further down, before any socket opens.
+  const terminalLinkChecks = {
+    linkRevoked: () => getLinkState(config.dataDir, db) === 'revoked',
+    offlineLinkPossible: () =>
+      heartbeatWorker !== null && getLinkState(config.dataDir, db) !== 'revoked',
+    offlineLinkMisses: (deviceId: string) => offlineLinkMisses(db, deviceId),
+  };
+  await registerLocalWebSocket(gateway, logger, {
+    boardSource: kdsLocalBoard,
+    getLicenceState: () => hardLockManager.getHardLockState(),
+    watcher: new KdsChangeWatcher(db),
+    allowedHostnames: (config.GATEWAY_HOSTNAMES ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+    currentDevice: (deviceId) => deviceAuth.authenticateById(deviceId),
+    checkTerminalLink: (device) => {
+      try {
+        return judgeTerminalLink(device, terminalLinkChecks);
+      } catch {
+        // Unknown state: refusing is the safe side, as the proxy does.
+        return { status: 503, code: 'TERMINAL_NOT_LINKED', message: GATEWAY_UNLINKED_MESSAGE };
+      }
+    },
+  });
 
   // snapshotWorker is created further down; its status is only read per request, after listen().
   const backup = () => snapshotWorker.status();
@@ -391,6 +432,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
           floorMs: () => trustedClock.getFloorMs(),
         }),
         getLicenceState: () => hardLockManager.getHardLockState(),
+        onLocalBoard: (build) => {
+          kdsLocalBoard.build = build;
+        },
       },
     });
   } else {

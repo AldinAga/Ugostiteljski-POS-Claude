@@ -75,6 +75,8 @@ function build() {
   };
   const service = new FiscalizationService(db, logger, {
     provider,
+    // These tests reach "gave up" by exhausting the burst; the slow tail has its own tests.
+    outageRetries: 0,
     lockState: async () => ({ isLocked: false }),
   });
   for (const [tenant, location] of [

@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ErrorBoundary, OrderReadyToast } from '@/components';
 import { Footer } from '@/components/Footer';
+import { LicenceExpiryBanner } from '@/components/LicenceExpiryBanner';
+import { TrialBadge } from '@/components/TrialBadge';
 import { MigrationBanner } from '@/components/MigrationBanner';
 import { UnfiscalizedSaleBanner } from '@/components/UnfiscalizedSaleBanner';
 import { PfrOutageBanner } from '@/features/fiscal/PfrOutageBanner';
@@ -79,6 +81,17 @@ function MigrationBannerSlot() {
   return pathname === '/customer-display' ? null : <MigrationBanner />;
 }
 
+/** The expiry heads-up is for the till itself, not for the guest mirror or the pairing screen. */
+function LicenceExpiryBannerSlot() {
+  const { pathname } = useLocation();
+  return pathname === '/customer-display' || pathname === '/pairing' ? null : (
+    <>
+      <LicenceExpiryBanner />
+      <TrialBadge />
+    </>
+  );
+}
+
 export function App() {
   const checkAuth = useAuthStore((state) => state.checkAuth);
   // Applies the stored 'light'/'dark' class to <html> on boot (see useTheme.ts); the
@@ -103,6 +116,7 @@ export function App() {
         {/* Inside the router: it hides itself on the payment screen (see Footer.tsx). */}
         <Footer />
         <MigrationBannerSlot />
+        <LicenceExpiryBannerSlot />
         <UnfiscalizedSaleBanner />
         <PfrOutageBanner />
         <Routes>

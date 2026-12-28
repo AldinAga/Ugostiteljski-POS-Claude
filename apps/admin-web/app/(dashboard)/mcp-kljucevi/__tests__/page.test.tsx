@@ -130,6 +130,23 @@ describe('MCP keys page', () => {
     expect(document.body.textContent).not.toContain(SECRET);
   });
 
+  it('tells the owner, for either scope, what no key may do since the money rule', () => {
+    render(<McpKeysPage />);
+    const form = screen.getByRole('group', { name: 'Opseg' }).textContent ?? '';
+    for (const phrase of [
+      'popust',
+      'dodaje stavke na otvoren račun',
+      'zatvara račun',
+      'gasi module novca',
+    ]) {
+      expect(form).toContain(phrase);
+    }
+    // The write copy no longer promises discounts or switching off orders and payments.
+    expect(form).not.toMatch(/popuste|porudžbine i plaćanja/);
+    fireEvent.click(screen.getByRole('radio', { name: /Čitanje i izmene/ }));
+    expect(screen.getByRole('group', { name: 'Opseg' }).textContent).toContain('zatvara račun');
+  });
+
   it('refuses an empty name and a bad number of days without calling the server', async () => {
     render(<McpKeysPage />);
     await act(async () => {

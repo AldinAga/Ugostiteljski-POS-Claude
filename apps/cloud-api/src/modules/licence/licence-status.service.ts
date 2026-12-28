@@ -9,10 +9,17 @@ export interface LicenceStatus {
   reason: LicenceReason | null;
   currentPeriodEnd: string | null;
   graceUntil: string | null;
+  /**
+   * The licence runs on a trial subscription and is not locked. The till shows "Probna verzija"
+   * from it; `currentPeriodEnd` is the day the trial ends.
+   */
+  trial: boolean;
   modules: string[];
   limits: Record<string, number | null>;
   usage: { locations: number; devices: number; users: number };
 }
+
+const TRIAL_SUBSCRIPTION = new Set(['trial', 'trialing']);
 
 /** Read-only view of a restaurant's licence and how much of it is in use. */
 @Injectable()
@@ -58,6 +65,10 @@ export class LicenceStatusService {
           : row?.graceUntil
             ? row.graceUntil.toISOString()
             : null,
+      trial:
+        licence.state !== 'EXPIRED' &&
+        licence.state !== 'NONE' &&
+        TRIAL_SUBSCRIPTION.has((row?.subscriptionStatus ?? '').trim().toLowerCase()),
       modules: [...licence.modules],
       limits: licence.limits,
       usage: { locations, devices, users },

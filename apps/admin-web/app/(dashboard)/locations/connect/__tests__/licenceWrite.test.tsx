@@ -7,7 +7,9 @@ import {
   isOff,
 } from '@/lib/__tests__/licenceStates';
 
-const mutation = () => ({ mutateAsync: vi.fn(), isPending: false });
+const { mutation } = vi.hoisted(() => ({
+  mutation: () => ({ mutateAsync: () => Promise.resolve(), isPending: false }),
+}));
 
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (selector: (s: unknown) => unknown) =>

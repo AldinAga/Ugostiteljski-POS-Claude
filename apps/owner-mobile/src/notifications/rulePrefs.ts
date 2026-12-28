@@ -1,4 +1,6 @@
 import type { NotificationRule, UpdateRuleBody } from '../api/notificationsApi';
+import { userFacingErrorText } from '../api/apiErrors';
+import { currentWriteBlock } from '../licence/licenceLock';
 import type { Permission, PushStatus } from '../push/pushRegistration';
 
 /**
@@ -118,6 +120,9 @@ export async function setPref(
   enabled: boolean,
   thresholdMinor?: number
 ): Promise<PrefResult> {
+  // Locked licence: refuse before any permission check or request, and never report success.
+  const block = currentWriteBlock();
+  if (block) return { ok: false, reason: block.text };
   if (!rule) {
     return { ok: false, reason: 'Ovo obaveštenje server još ne podržava.' };
   }
@@ -151,9 +156,11 @@ export async function setPref(
   try {
     return { ok: true, rule: await deps.updateRule(rule.id, body) };
   } catch (err) {
-    return {
-      ok: false,
-      reason: err instanceof Error && err.message ? err.message : 'Čuvanje nije uspelo.',
-    };
+    return { ok: false, reason: userFacingErrorText(err, 'Čuvanje nije uspelo.') };
   }
+}
+
+/** Text for a failed rule load: the licence reason on 402, else the shared owner-facing text. */
+export function loadErrorText(err: unknown): string {
+  return userFacingErrorText(err, 'Učitavanje podešavanja nije uspelo.');
 }

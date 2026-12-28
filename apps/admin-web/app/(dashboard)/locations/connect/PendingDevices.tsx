@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { ChefHat, Inbox, Loader2, Monitor, TriangleAlert } from 'lucide-react';
 import { useApproveTerminalRequest, useRejectTerminalRequest, useTerminalRequests } from '@/hooks';
-import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
+import { WriteLock } from '@/components/licence/WriteLock';
 import { QrCode } from '@/components/QrCode';
 import type { KitchenStationOption, TerminalRequestView } from '@/types';
 

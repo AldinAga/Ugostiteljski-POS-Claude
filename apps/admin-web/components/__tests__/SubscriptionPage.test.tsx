@@ -79,6 +79,20 @@ describe('SubscriptionPage', () => {
     ).toBe('5');
   });
 
+  it('says "skoro puno" in words from 90 % so the red bar is not the only signal', () => {
+    licenceQuery.mockReturnValue(ok(licence({ usage: { locations: 5, devices: 1, users: 1 } })));
+    render(<SubscriptionPage />);
+    expect(screen.getByText(/5 od 5 \(skoro puno\)/)).toBeTruthy();
+    expect(
+      screen.getByRole('progressbar', { name: 'Lokacije' }).getAttribute('aria-valuetext')
+    ).toBe('5 od 5, skoro puno');
+  });
+
+  it('does not say "skoro puno" below 90 %', () => {
+    render(<SubscriptionPage />); // 3 of 5 = 60 %
+    expect(screen.queryByText(/skoro puno/)).toBeNull();
+  });
+
   it('endpoint 404: same honest message', () => {
     licenceQuery.mockReturnValue({ isLoading: false, isError: true, error: { status: 404 } });
     render(<SubscriptionPage />);

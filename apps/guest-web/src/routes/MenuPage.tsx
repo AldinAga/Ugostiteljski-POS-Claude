@@ -114,6 +114,7 @@ export function MenuPage() {
     errorKey: cartErrorKey,
     orderLocked,
     rateLimited,
+    pendingSent,
     lastOrderId,
     addProduct,
     setNote,
@@ -263,9 +264,30 @@ export function MenuPage() {
       {catalogError && (
         <div className="banner banner--error" role="alert">
           {catalogErrorKey ? t(catalogErrorKey) : catalogError}
+          <button
+            type="button"
+            className="banner-dismiss"
+            disabled={catalogLoading}
+            onClick={() => void fetchCatalog()}
+          >
+            {t('menu.retry')}
+          </button>
         </div>
       )}
       {!cartOpen && cartBanner}
+      {pendingSent && itemCount === 0 && (
+        <div className="banner banner--error" role="status" data-testid="pending-order">
+          {t('order.pending')}
+          <button
+            type="button"
+            className="banner-dismiss"
+            disabled={isSubmitting}
+            onClick={() => void submitOrder()}
+          >
+            {t('order.pending.check')}
+          </button>
+        </div>
+      )}
 
       <div className="category-scroll" role="tablist" aria-label={t('menu.categories')}>
         {categories.map((category) => {
@@ -309,7 +331,16 @@ export function MenuPage() {
       )}
 
       <div className="product-grid">
-        {catalogLoading && !loaded && <p className="guest-empty">{t('menu.loading')}</p>}
+        {catalogLoading && !loaded && (
+          <>
+            <p className="sr-only" role="status">
+              {t('menu.loading')}
+            </p>
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} className="product-card-skeleton" aria-hidden="true" />
+            ))}
+          </>
+        )}
         {visibleProducts.map((product, index) => {
           const category = product.categoryId ? categoriesById.get(product.categoryId) : null;
           const hasOptions = sortedGroups(product.modifierGroups).length > 0;
@@ -322,6 +353,9 @@ export function MenuPage() {
                     <img
                       src={product.imageUrl}
                       alt=""
+                      width={400}
+                      height={400}
+                      decoding="async"
                       // The first row is the LCP; a lazy image waits for layout (React 18 has no fetchPriority prop).
                       {...(index < EAGER_IMAGES ? {} : { loading: 'lazy' as const })}
                       {...(index === 0 ? { fetchpriority: 'high' } : {})}
