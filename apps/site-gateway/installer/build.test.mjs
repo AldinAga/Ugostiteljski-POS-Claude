@@ -163,6 +163,10 @@ describe('a production build stops without its trust inputs (A1)', () => {
       .publicKey.export({ format: 'der', type: 'spki' })
       .toString('base64');
   const UPDATE_KEY = spki('ed25519');
+  // Key generation is the only slow step (a 2048-bit RSA key takes 0.1 s to several seconds on a
+  // loaded runner): do it once while the suite is collected, not inside a test with a timeout.
+  const KEY_B = spki('ed25519');
+  const RSA_KEY = spki('rsa');
   const production = {
     UGPOS_CLOUD_API_URL: 'https://cloud.example.test',
     UGPOS_ADMIN_WEB_URL: 'https://pos.example.test',
@@ -204,7 +208,7 @@ describe('a production build stops without its trust inputs (A1)', () => {
   });
 
   it('fails on an update key the gateway could not use, without printing it', () => {
-    const rsa = spki('rsa');
+    const rsa = RSA_KEY;
     const bad = [
       ['text that is no key', 'definitely-not-a-key'],
       ['an RSA key', rsa],
@@ -245,8 +249,8 @@ describe('a production build stops without its trust inputs (A1)', () => {
     expect(rule).toBe('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/');
     // Whatever the build accepts, parseTrustedKeys must keep every entry; whatever it would drop
     // or merge, the build must refuse. Same verdict over a table of shapes.
-    const a = spki('ed25519');
-    const b = spki('ed25519');
+    const a = UPDATE_KEY;
+    const b = KEY_B;
     const shapes = [
       a,
       `k1:${a}`,
@@ -258,7 +262,7 @@ describe('a production build stops without its trust inputs (A1)', () => {
       `"k1:${a}"`,
       `UPDATE_TRUSTED_PUBLIC_KEY=${a}`,
       `k1:${a.slice(0, 40)}`,
-      `k1:${spki('rsa')}`,
+      `k1:${RSA_KEY}`,
       `:${a}`,
       `k1:${a}\nk2:${b}`,
     ];
