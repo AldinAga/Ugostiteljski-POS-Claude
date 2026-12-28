@@ -12,6 +12,7 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { UNIT_TYPE_LABELS, formatQuantity, unitTypeLabel } from '@/lib/money';
 import type { CreateUnitOfMeasureDto, UnitOfMeasure } from '@/types';
 
@@ -100,7 +101,7 @@ export default function UnitsOfMeasurePage() {
   }
 
   return (
-    <div>
+    <WriteLock>
       <PageHeader
         title="Jedinice mere"
         actions={
@@ -118,6 +119,8 @@ export default function UnitsOfMeasurePage() {
           )
         }
       />
+
+      <WriteLockNotice />
 
       {error && (
         <p id="unit-error" role="alert" className="mb-4 text-sm text-red-700 dark:text-red-400">
@@ -287,6 +290,6 @@ export default function UnitsOfMeasurePage() {
           </table>
         )}
       </div>
-    </div>
+    </WriteLock>
   );
 }

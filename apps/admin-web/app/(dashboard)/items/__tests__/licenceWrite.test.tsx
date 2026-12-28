@@ -33,19 +33,22 @@ describe('items: saving a product per licence state', () => {
   it.each(WRITE_STATES)('$name', async ({ status, text }) => {
     applyLicenceState(status);
     render(<ItemsPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Novi artikal' }));
+    const open = screen.getByRole('button', { name: 'Novi artikal' });
+    if (text) {
+      // Locked: the button is off and the reason is on screen before any click.
+      expect(open).toBeDisabled();
+      expect(screen.getByTestId('write-lock-notice').textContent).toMatch(text);
+      return;
+    }
+    fireEvent.click(open);
     fireEvent.change(screen.getByLabelText('Naziv'), { target: { value: 'Brašno' } });
     fireEvent.change(screen.getByLabelText('Jedinica mere'), { target: { value: 'u1' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Kreiraj artikal' }));
     });
-    if (text) {
-      expect(screen.getByRole('alert').textContent).toMatch(text);
-      expect(screen.getByRole('button', { name: 'Kreiraj artikal' })).toBeTruthy();
-    } else {
-      // GRACE and VALID lock nothing: no refusal, the form closes after the save.
-      expect(screen.queryByRole('alert')).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Kreiraj artikal' })).toBeNull();
-    }
+    // GRACE and VALID lock nothing: no refusal, the form closes after the save.
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Kreiraj artikal' })).toBeNull();
+    expect(screen.queryByTestId('write-lock-notice')).toBeNull();
   });
 });

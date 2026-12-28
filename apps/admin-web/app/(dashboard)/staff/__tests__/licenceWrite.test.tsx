@@ -56,18 +56,27 @@ describe('staff: setting a PIN per licence state', () => {
     applyLicenceState(status);
     render(<StaffPage />);
     const row = screen.getByRole('row', { name: /Ana/ });
-    fireEvent.click(within(row).getByRole('button', { name: 'Postavi PIN' }));
+    const pinButton = within(row).getByRole('button', { name: 'Postavi PIN' });
+    if (text) {
+      // Locked: every change is off and the reason is on screen before any click.
+      expect(pinButton).toBeDisabled();
+      expect(within(row).getByRole('button', { name: 'Uredi' })).toBeDisabled();
+      expect(within(row).getByRole('button', { name: 'Deaktiviraj' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Novi radnik' })).toBeDisabled();
+      expect(screen.getByTestId('write-lock-notice').textContent).toMatch(text);
+      // Reading stays usable: the filter is not part of the lock.
+      expect(screen.getByLabelText('Prikaži samo aktivne')).toBeEnabled();
+      return;
+    }
+    fireEvent.click(pinButton);
     fireEvent.change(await screen.findByLabelText('Novi PIN za Ana Anić'), {
       target: { value: '4821' },
     });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj PIN' }));
     });
-    if (text) {
-      expect(screen.getByRole('alert').textContent).toMatch(text);
-    } else {
-      expect(screen.queryByRole('alert')).toBeNull();
-      expect(screen.getByRole('status').textContent).toContain('PIN je postavljen');
-    }
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('PIN je postavljen');
+    expect(setPin).toHaveBeenCalledOnce();
   });
 });
