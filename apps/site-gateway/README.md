@@ -373,6 +373,22 @@ This is the `installs/<version>` + `current` layout the updater
 (`src/update/update-installer.ts`) works on. `UPDATE_INSTALLS_ROOT` is the
 ProgramData folder above.
 
+**Upgrade over a restaurant's database.** When a start has to change the schema of an existing
+`site-gateway.db` (Setup.exe upgrade or self-update), the gateway first writes a checked copy to
+`data\pre-upgrade\site-gateway-v<old>-to-v<new>-<time>.db` (newest three kept). No good copy, no
+migration: the database is left as it was and the start fails with a Serbian message.
+
+Nothing puts the copy back by itself. A restore throws away everything written after the copy
+(days of orders, if the new build ran for a while), so it is a decision for a person. To go back:
+stop the service, install the previous Setup, then from the folder that holds `.env` and `data`:
+
+```
+<root>\current\node\node.exe <root>\current\dist\database\restore-cli.js data\pre-upgrade\<copy>.db
+```
+
+The database that was replaced stays beside it as `site-gateway.db.<time>.bak`. Not tested on
+Windows.
+
 The service is named `UgostiteljskiPOS-Gateway` and runs as LocalService. The
 firewall rule `UgostiteljskiPOS Gateway (TCP 13100)` allows inbound TCP 13100 on
 the **private** profile only. Node is never installed system-wide; `where node`
