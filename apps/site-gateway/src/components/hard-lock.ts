@@ -1038,11 +1038,21 @@ export class HardLockManager {
       (isPreBill ? this.deps.isOpenOrder : this.deps.isPaidOrder)?.(
         { tenantId: request.tenantId, locationId: request.locationId ?? '' },
         orderId
-      ) === true &&
-      // Last, because it records the attempt: only a request that is otherwise allowed counts.
-      (!isPreBill ||
-        this.takePreBillSlot(`${request.tenantId}/${request.locationId ?? ''}/${orderId}`))
+      ) === true
     ) {
+      // Last, because it records the attempt: only a request that is otherwise allowed counts. Too
+      // many for one bill is its own answer (429), so the till does not call it a printer fault.
+      if (
+        !isPreBill ||
+        this.takePreBillSlot(`${request.tenantId}/${request.locationId ?? ''}/${orderId}`)
+      ) {
+        return;
+      }
+      reply.code(429).send({
+        error: 'TooManyPreBills',
+        message: 'Previše predračuna za ovaj račun. Pokušajte ponovo za minut.',
+        retryAfter: 60,
+      });
       return;
     }
 

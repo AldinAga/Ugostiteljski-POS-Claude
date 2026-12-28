@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Logo, TouchButton } from '@/components';
+import { LicenceLockBanner, Logo, TouchButton } from '@/components';
 import { BackToTop } from '@/components/BackToTop';
 import { DemoChip } from '@/components/DemoChip';
 import { RecentReceipts } from '@/features/fiscal/RecentReceipts';
@@ -65,6 +65,8 @@ export function RecentReceiptsPage() {
           </TouchButton>
         </div>
       </header>
+
+      <LicenceLockBanner />
       {allowed ? (
         <>
           {/* The page itself never scrolls (html/body are overflow: hidden), so the list gets its own. */}

@@ -260,6 +260,43 @@ describe('the recent receipts, per licence state', () => {
     });
   }
 
+  // Recording the cash handed back for a storno goes to the cloud, which a locked gateway does not
+  // stop: the cashier must still be able to book it.
+  describe.each(['none', ...STATES])('cash-out of a storno, lock: %s', (state) => {
+    it('is offered on a succeeded cash refund', async () => {
+      cloud.get.mockImplementation(async (url: string) => {
+        if (url === '/payments/cash-sessions')
+          return { items: [{ id: 'shift-1', status: 'open' }] };
+        if (url === '/payments/cash-sessions/shift-1/movements') return { items: [] };
+        throw new Error(`unexpected cloud GET ${url}`);
+      });
+      __resetComplianceModeCacheForTests();
+      gateway.get.mockImplementation(async (url: string) =>
+        url === '/fiscal/profiles'
+          ? { profiles: [], effectiveComplianceMode: 'required' }
+          : {
+              documents: [
+                doc({
+                  id: 'r1',
+                  transaction_type: 'Refund',
+                  invoice_number: 'ST-1',
+                  referent_document_number: 'ABCD-1',
+                  payments: [{ paymentType: 'Cash', amountMinor: 12000 }],
+                }),
+              ],
+            }
+      );
+      await act(async () => {
+        root.render(
+          <RecentReceipts locationId="loc-1" currency="RSD" employeeId="emp-1" permissions={ALL} />
+        );
+      });
+      if (state !== 'none') await act(async () => lockTill(state));
+
+      expect(byText('Isplati gotovinu iz kase')).toBeTruthy();
+    });
+  });
+
   it('offers every control while nothing is locked', async () => {
     await mountReceipts();
     for (const c of controls) expect(byText(c.text), c.text).toBeTruthy();

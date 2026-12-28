@@ -88,7 +88,8 @@ export function RecentReceipts({
   // Copy, storno, resend and a new advance are all refused with 423 by a locked gateway (only the
   // first receipt of a bill paid before the lock gets through), so none is offered while locked.
   const gatewayLocked = useLicenceLockStore((s) => s.gateway) !== null;
-  const canRefund = hasPermission(permissions, FISCAL_PERMISSIONS.refund) && !gatewayLocked;
+  const mayRefund = hasPermission(permissions, FISCAL_PERMISSIONS.refund);
+  const canRefund = mayRefund && !gatewayLocked;
   const canCopy = hasPermission(permissions, FISCAL_PERMISSIONS.copy) && !gatewayLocked;
   const canAdvance = hasPermission(permissions, FISCAL_PERMISSIONS.advance) && !gatewayLocked;
 
@@ -187,8 +188,10 @@ export function RecentReceipts({
             doc.transaction_type === 'Sale' &&
             doc.invoice_type !== 'Copy' &&
             doc.status === 'failed_terminal';
+          // Paying the refunded cash out of the drawer is a cloud call, not a gateway one: it stays
+          // available with the gateway locked (the permission alone decides).
           const cashOut =
-            canRefund &&
+            mayRefund &&
             doc.transaction_type === 'Refund' &&
             doc.invoice_type !== 'Copy' &&
             doc.status === 'succeeded';

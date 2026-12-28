@@ -207,6 +207,18 @@ describe('OrdersPage pre-bill', () => {
     expect(preBillButton()?.disabled).toBe(false);
   });
 
+  it('names the per-bill limit instead of blaming the printer', async () => {
+    printPreBill.mockRejectedValue({ response: { status: 429 } });
+    openBill([line('a', 'Espreso', 1, 12000)]);
+    await mount();
+    await act(async () => {
+      preBillButton()?.click();
+    });
+
+    expect(host.textContent).toContain('previše pokušaja');
+    expect(host.textContent).not.toContain('štampač nije dostupan');
+  });
+
   it('is off for an empty bill, and a second tap while printing sends only one job', async () => {
     openBill([]);
     await mount();

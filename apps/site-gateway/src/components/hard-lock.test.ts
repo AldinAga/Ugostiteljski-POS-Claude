@@ -244,7 +244,8 @@ describe('hard lock: bypass attempts', () => {
       for (let i = 0; i < 5; i++) {
         expect((await send(app, `o-open:pb:m${i}`)).statusCode).toBe(200);
       }
-      expect((await send(app, 'o-open:pb:m9')).statusCode).toBe(423);
+      // Its own answer, not the lock's 423: the till must not report a printer fault.
+      expect((await send(app, 'o-open:pb:m9')).statusCode).toBe(429);
       // Another bill has its own allowance.
       expect((await send(app, 'o-open-2:pb:m1')).statusCode).toBe(200);
       expect(reached).toHaveLength(6);
@@ -273,6 +274,7 @@ describe('hard lock: bypass attempts', () => {
       };
       let refusals = 0;
       const reply = { code: () => ({ send: () => void refusals++ }) };
+      // (a refusal here is the 429 for the sixth; the lock's own 423 is covered above)
       for (let i = 0; i < 5; i++) await lock.hardLockPreHandler(request, reply);
       await lock.hardLockPreHandler(request, reply);
       expect(refusals).toBe(1);

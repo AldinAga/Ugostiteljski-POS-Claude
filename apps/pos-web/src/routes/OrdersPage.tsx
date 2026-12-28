@@ -156,8 +156,15 @@ export function OrdersPage() {
           requestedBy: user?.id,
         });
         setPreBillStatus({ ok: true, text: 'Predračun je poslat na štampač.' });
-      } catch {
-        fail('Predračun nije odštampan: štampač nije dostupan.');
+      } catch (error) {
+        // The gateway limits pre-bills per bill while locked: say that, not "printer unavailable".
+        const tooMany =
+          (error as { response?: { status?: number } } | null)?.response?.status === 429;
+        fail(
+          tooMany
+            ? 'Predračun nije odštampan: previše pokušaja za ovaj račun. Pokušajte ponovo za minut.'
+            : 'Predračun nije odštampan: štampač nije dostupan.'
+        );
       }
     } finally {
       setPreBillBusy(false);

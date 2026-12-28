@@ -11,6 +11,7 @@ vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 import { RecentReceiptsPage } from './RecentReceiptsPage';
 import { TablesPage } from './TablesPage';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
+import { useLicenceLockStore } from '@/stores/licenceLock';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -62,6 +63,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useLicenceLockStore.getState().clear();
   act(() => root.unmount());
   host.remove();
 });
@@ -85,6 +87,21 @@ describe('"Nedavni računi" entry on the tables screen', () => {
 });
 
 describe('RecentReceiptsPage', () => {
+  it('tells the cashier why the actions are gone once the gateway is known to be locked', async () => {
+    await mount(<RecentReceiptsPage />, '/fiscal', ['pos.fiscal.copy']);
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).toBeNull();
+    await act(async () => {
+      useLicenceLockStore.getState().report({
+        isAxiosError: true,
+        response: {
+          status: 423,
+          data: { error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED', plainExpiry: true },
+        },
+      });
+    });
+    expect(host.querySelector('[data-testid="licence-lock-banner"]')).not.toBeNull();
+  });
+
   it('refuses to show fiscal actions without any fiscal permission', async () => {
     await mount(<RecentReceiptsPage />, '/fiscal', ['orders.read']);
     expect(host.textContent).toContain('Nemate dozvolu');
