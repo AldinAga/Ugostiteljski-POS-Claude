@@ -8,8 +8,10 @@ import {
 } from '@/lib/__tests__/licenceStates';
 import MagacinPage from './page';
 
-const ok = (data: unknown) => ({ data, isLoading: false, isError: false });
-const mut = () => ({ mutateAsync: () => Promise.resolve(), isPending: false });
+const { ok, mut } = vi.hoisted(() => ({
+  ok: (data: unknown) => ({ data, isLoading: false, isError: false }),
+  mut: () => ({ mutateAsync: () => Promise.resolve(), isPending: false }),
+}));
 
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (select: (s: unknown) => unknown) => select({ user: { tenantId: 'tenant' } }),

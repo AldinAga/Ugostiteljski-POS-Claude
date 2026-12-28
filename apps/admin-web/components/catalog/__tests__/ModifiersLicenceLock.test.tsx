@@ -57,8 +57,8 @@ describe('modifiers per licence state', () => {
     const buttons = [
       screen.getByRole('button', { name: /Nova grupa/ }),
       screen.getByRole('button', { name: 'Uredi grupu Pečenost' }),
-      screen.getByRole('button', { name: /^Sakrij/ }),
-      screen.getByRole('button', { name: /Trajno obriši/ }),
+      screen.getByRole('button', { name: 'Sakrij grupu Pečenost' }),
+      screen.getByRole('button', { name: 'Trajno obriši grupu Pečenost' }),
       screen.getByRole('button', { name: 'Uredi opciju Srednje' }),
       screen.getByRole('button', { name: /Nova opcija/ }),
     ];
