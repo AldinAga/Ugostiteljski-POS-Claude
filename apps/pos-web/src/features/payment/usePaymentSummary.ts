@@ -198,10 +198,13 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
       setSummary(next);
       setLoadError(null);
     } catch (err) {
+      const lock = licenceLockOf(err);
       setLoadError(
-        responseOf(err)
-          ? 'Uplate za ovaj račun trenutno nije moguće učitati.'
-          : extractErrorMessage(err, 'Uplate za ovaj račun trenutno nije moguće učitati.')
+        lock
+          ? `${licenceLockHeadline(lock)} Uplate za ovaj račun trenutno nije moguće učitati.`
+          : responseOf(err)
+            ? 'Uplate za ovaj račun trenutno nije moguće učitati.'
+            : extractErrorMessage(err, 'Uplate za ovaj račun trenutno nije moguće učitati.')
       );
     } finally {
       setLoading(false);
