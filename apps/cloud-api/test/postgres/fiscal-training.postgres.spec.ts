@@ -180,10 +180,10 @@ describe('Fiscal training closed and receipt kind (real Postgres)', () => {
     expect(await kindOf(s)).toBe('fiscal');
   });
 
-  it('an unknown receiptKind is refused and the order stays fiscal', async () => {
+  it('an unknown receiptKind is ignored and the order stays fiscal', async () => {
     const s = await seed();
     await addItem(s);
-    await expect(ingest(s, paymentEvent(s, 'bogus'))).rejects.toBeDefined();
+    expect((await ingest(s, paymentEvent(s, 'bogus'))).status).toBe('accepted');
     expect(await kindOf(s)).toBe('fiscal');
   });
 
@@ -208,5 +208,18 @@ describe('Fiscal training closed and receipt kind (real Postgres)', () => {
     expect(result.status).toBe('accepted');
     const [row] = await db.select().from(schema.orders).where(eq(schema.orders.id, orderId));
     expect(row.receiptKind).toBe('training');
+  });
+
+  it('an earlier partial payment is re-booked when the closing one says training', async () => {
+    const s = await seed();
+    await addItem(s);
+    const partial = paymentEvent(s);
+    partial.payload.amountMinor = 40000;
+    await ingest(s, partial);
+    expect(await kindOf(s)).toBe('fiscal');
+    const closing = paymentEvent(s, 'training');
+    closing.payload.amountMinor = 58000;
+    await ingest(s, closing);
+    expect(await kindOf(s)).toBe('training');
   });
 });
