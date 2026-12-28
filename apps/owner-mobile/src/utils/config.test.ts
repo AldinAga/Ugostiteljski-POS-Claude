@@ -32,3 +32,19 @@ describe('produkcijski build', () => {
     await expect(load()).rejects.toThrow(/EXPO_PUBLIC_API_URL/);
   });
 });
+
+describe('web izvoz (EXPO_PUBLIC_WEB_BUILD=1)', () => {
+  it('config.ts prihvata /api/backend u produkciji bez EAS project id-a', async () => {
+    vi.stubEnv('EXPO_PUBLIC_APP_ENV', 'production');
+    vi.stubEnv('EXPO_PUBLIC_WEB_BUILD', '1');
+    vi.stubEnv('EXPO_PUBLIC_API_URL', '/api/backend');
+    vi.stubEnv('EXPO_PUBLIC_EAS_PROJECT_ID', '');
+    expect((await load()).api.baseUrl).toBe('/api/backend');
+  });
+  it('nativni production build (bez oznake) odbija relativnu adresu', async () => {
+    vi.stubEnv('EXPO_PUBLIC_APP_ENV', 'production');
+    vi.stubEnv('EXPO_PUBLIC_WEB_BUILD', '');
+    vi.stubEnv('EXPO_PUBLIC_API_URL', '/api/backend');
+    await expect(load()).rejects.toThrow(/produkcijska konfiguracija/);
+  });
+});

@@ -35,14 +35,11 @@ describe('nginx-spa-owner.conf', () => {
     expect(shared).toContain('$csp_connect_src');
   });
   it('ostala zaglavlja su na server nivou sa always, a location blokovi nemaju add_header', () => {
-    for (const h of [
-      'X-Content-Type-Options "nosniff"',
-      'Referrer-Policy "strict-origin-when-cross-origin"',
-    ]) {
+    for (const h of ['X-Content-Type-Options "nosniff"', 'Referrer-Policy "no-referrer"']) {
       expect(owner).toContain(`add_header ${h} always;`);
     }
     expect(owner).toMatch(
-      /add_header Permissions-Policy "camera=\(\), microphone=\(\), geolocation=\(\)" always;/
+      /add_header Permissions-Policy "geolocation=\(\), camera=\(\), microphone=\(\), payment=\(\), usb=\(\), serial=\(\), bluetooth=\(\)" always;/
     );
     // add_header inside a location block would drop the server-level headers there.
     const inLocations = owner.split('\n').filter((l) => /^\s{8,}add_header/.test(l));
@@ -50,9 +47,23 @@ describe('nginx-spa-owner.conf', () => {
   });
   it('API lokacija skriva zaglavlja cloud-api da se ne dupliraju', () => {
     const api = owner.slice(owner.indexOf('location /api/backend/ {'));
-    for (const h of ['Content-Security-Policy', 'X-Content-Type-Options', 'Referrer-Policy']) {
+    for (const h of [
+      'Content-Security-Policy',
+      'X-Frame-Options',
+      'X-Content-Type-Options',
+      'Referrer-Policy',
+      'Permissions-Policy',
+    ]) {
       expect(api.slice(0, api.indexOf('location = /ws/kds'))).toContain(`proxy_hide_header ${h};`);
     }
+  });
+  it('img-src dozvoljava logo sa produkcijskog i staging API origina, bez zvezdice i opšteg https:', () => {
+    const img = owner.match(/img-src ([^;]*);/)?.[1] ?? '';
+    expect(img).toContain('https://api-pos.ald1n.com');
+    expect(img).toContain('https://api-staging.ald1n.com');
+    expect(img).toContain('http://192.168.1.199:13000');
+    expect(img.split(' ')).not.toContain('*');
+    expect(img.split(' ')).not.toContain('https:');
   });
   it('osim zaglavlja je identična zajedničkoj (ruta, proxy, blokade)', () => {
     expect(body(owner)).toEqual(body(shared));
