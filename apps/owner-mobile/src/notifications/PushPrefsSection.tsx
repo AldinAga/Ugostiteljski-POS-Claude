@@ -4,7 +4,7 @@ import { useTheme } from '../stores/ThemeContext';
 import { usePushStatus } from '../stores/PushStatusContext';
 import { notificationsApi, type NotificationRule } from '../api/notificationsApi';
 import { expoPushDeps } from '../push/expoPushDeps';
-import { currentWriteBlock, licenceRefusalText } from '../licence/licenceLock';
+import { currentWriteBlock } from '../licence/licenceLock';
 import { PrefLockReason, PrefSaveThreshold, PrefSwitch } from './PrefControls';
 import { registerPush } from '../push/pushRegistration';
 import {
@@ -12,6 +12,7 @@ import {
   findRule,
   formatMinorAsRsd,
   isPushOn,
+  loadErrorText,
   parseRsdToMinor,
   readThresholdMinor,
   setPref,
@@ -30,14 +31,7 @@ export function PushPrefsSection() {
     notificationsApi
       .listRules()
       .then(setRules)
-      .catch((err: unknown) =>
-        setLoadError(
-          licenceRefusalText(err) ??
-            (err instanceof Error && err.message
-              ? err.message
-              : 'Učitavanje podešavanja nije uspelo.')
-        )
-      );
+      .catch((err: unknown) => setLoadError(loadErrorText(err)));
   }, []);
   useEffect(load, [load]);
 
