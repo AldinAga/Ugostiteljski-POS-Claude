@@ -299,4 +299,79 @@ describe('licence route matrix', () => {
     }
     expect(wrong).toEqual([]);
   });
+
+  // The whole point of the licence: under a suspension or an expiry nothing that changes data runs,
+  // except what is named here. A new mutating route that answers under a block fails this list
+  // (add it only with a reason), and so does one that is on the list but no longer answers.
+  const MUTATING = /^(POST|PUT|PATCH|DELETE) /;
+  // Sign-in, device pairing and heartbeat, the sync intake (its service refuses new orders itself),
+  // webhooks, internal jobs, and the till set that lets an open bill be paid and closed.
+  const MAY_CHANGE_DATA_UNDER_A_BLOCK: string[] = [
+    'DELETE /internal/demo-tenants/:id',
+    'POST /auth/login',
+    'POST /auth/login/discover',
+    'POST /auth/logout',
+    'POST /auth/owner-activation',
+    'POST /auth/register',
+    'POST /delivery/:platform/webhook',
+    'POST /devices/:id/heartbeat',
+    'POST /devices/:id/update-channel',
+    'POST /devices/gateway-claims/status',
+    'POST /devices/pairing-codes/redeem',
+    'POST /devices/terminal-requests',
+    'POST /devices/terminal-requests/acknowledge',
+    'POST /devices/terminal-requests/unapplied',
+    'POST /devices/terminal-requests/withdraw',
+    'POST /employees/verify-manager-pin',
+    'POST /employees/verify-pin',
+    'POST /fiscal/storno-approval-threshold/acknowledge',
+    'POST /guest/session',
+    'POST /internal/demo-tenants',
+    'POST /internal/demo-tenants/:id/reset',
+    'POST /internal/jobs/daily-summary',
+    'POST /internal/jobs/parent-feed',
+    'POST /internal/jobs/parent-licence-sweep',
+    'POST /onboarding/devices/where',
+    'POST /onboarding/gateways/announce',
+    'POST /onboarding/locate',
+    'POST /orders/:id/close',
+    'POST /payments',
+    'POST /payments/cash-sessions',
+    'POST /payments/cash-sessions/:id/close',
+    'POST /payments/cash-sessions/:id/reconcile',
+    'POST /sync/events',
+    'POST /sync/orders/:orderId/adopt',
+    'POST /sync/orders/:orderId/release',
+    'POST /telemetry/crash',
+  ];
+  // A genuine expiry also lets the kitchen and the pass finish what is already open.
+  const EXPIRY_ALSO = [
+    'PATCH /kds/items/:itemId/bump',
+    'PATCH /orders/:id/status',
+    'POST /auth/ws-ticket',
+  ];
+
+  it.each(states.filter((st) => st.lock).map((st) => [st.name, st] as const))(
+    'under %s only the named mutating routes answer',
+    async (_name, state) => {
+      const answering: string[] = [];
+      for (const r of all) {
+        if (!MUTATING.test(r.id)) continue;
+        if (!(await run(r, state.licence))) answering.push(r.id);
+      }
+      const tillOnly = [
+        'POST /orders/:id/close',
+        'POST /payments',
+        'POST /payments/cash-sessions',
+        'POST /payments/cash-sessions/:id/close',
+        'POST /payments/cash-sessions/:id/reconcile',
+      ];
+      // Never licensed has no till set: nothing at all is let through to pay a bill.
+      const base = state.till
+        ? MAY_CHANGE_DATA_UNDER_A_BLOCK
+        : MAY_CHANGE_DATA_UNDER_A_BLOCK.filter((id) => !tillOnly.includes(id));
+      const allowed = state.lock!.reason === 'expired' ? [...base, ...EXPIRY_ALSO] : base;
+      expect(answering.sort()).toEqual([...allowed].sort());
+    }
+  );
 });
