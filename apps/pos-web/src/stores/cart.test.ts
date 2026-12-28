@@ -5,6 +5,7 @@ const getMock = vi.fn();
 const postMock = vi.fn();
 const patchMock = vi.fn();
 const gatewayPostMock = vi.fn();
+const gatewayGetMock = vi.fn();
 
 vi.mock('@/api/client', () => ({
   apiClient: {
@@ -17,6 +18,7 @@ vi.mock('@/api/client', () => ({
 vi.mock('@/api/gatewayClient', () => ({
   gatewayClient: {
     post: (...args: unknown[]) => gatewayPostMock(...args),
+    get: (...args: unknown[]) => gatewayGetMock(...args),
   },
 }));
 
@@ -70,6 +72,7 @@ describe('useCartStore', () => {
     postMock.mockReset();
     patchMock.mockReset();
     gatewayPostMock.mockReset();
+    gatewayGetMock.mockReset();
     resetStore();
   });
 
@@ -726,5 +729,110 @@ describe('useCartStore', () => {
     expect(state.error).not.toContain('Neuspešno');
     expect(state.error).not.toBe('Greška');
     expect(state.isAddingItem).toBe(false);
+  });
+
+  // This screen has no refresh control, so a message that asks for one leaves the cashier staring
+  // at a line that may already be voided. The cart re-reads the gateway's copy by itself.
+  describe('removeItem re-reads the bill after an uncertain failure', () => {
+    const line = (id: string, lineTotalMinor: number, status = 'pending') => ({
+      id,
+      productId: 'prod-1',
+      productName: id,
+      quantity: 1,
+      unitPriceMinor: lineTotalMinor,
+      lineTotalMinor,
+      status,
+      modifiers: [],
+      note: null,
+    });
+    const seedCart = () =>
+      useCartStore.setState({
+        orderId: 'order-1',
+        revision: 3,
+        status: 'open',
+        items: [line('keep', 4000), line('drop', 6000)],
+        totalMinor: 10000,
+      });
+    // The gateway booked the void; only its answer was lost.
+    const booked = {
+      id: 'order-1',
+      revision: 4,
+      status: 'open',
+      currency: 'RSD',
+      totalMinor: 4000,
+      items: [line('keep', 4000), line('drop', 6000, 'voided')],
+    };
+
+    it.each([
+      ['a 504', { response: { status: 504, data: '<html>Gateway Time-out</html>' } }],
+      ['a dropped connection', new Error('Network Error')],
+    ])('after %s the cart shows what the gateway holds', async (_name, failure) => {
+      seedCart();
+      gatewayPostMock.mockRejectedValueOnce(failure);
+      gatewayGetMock.mockResolvedValueOnce(booked);
+
+      await useCartStore.getState().removeItem('drop', 'emp-1');
+
+      expect(gatewayGetMock).toHaveBeenCalledWith('/orders/order-1/local');
+      const state = useCartStore.getState();
+      expect(state.items.map((i) => i.id)).toEqual(['keep']);
+      expect(state.totalMinor).toBe(4000);
+      expect(state.revision).toBe(4);
+      expect(state.error).toContain('Račun je ponovo učitan');
+      expect(state.isAddingItem).toBe(false);
+    });
+
+    it('does not say it re-read the bill when the re-read failed too', async () => {
+      seedCart();
+      gatewayPostMock.mockRejectedValueOnce({ response: { status: 504, data: '' } });
+      gatewayGetMock.mockRejectedValueOnce(new Error('Network Error'));
+
+      await useCartStore.getState().removeItem('drop', 'emp-1');
+
+      const state = useCartStore.getState();
+      expect(state.error).toContain('nije sigurno da je stavka uklonjena');
+      expect(state.error).not.toContain('ponovo učitan');
+      expect(state.items.map((i) => i.id)).toEqual(['keep', 'drop']); // nothing was invented
+    });
+
+    it('keeps the cart when the re-read answer has no line list', async () => {
+      seedCart();
+      gatewayPostMock.mockRejectedValueOnce({ response: { status: 504, data: '' } });
+      // The shape the gateway used to return: a raw row, no items.
+      gatewayGetMock.mockResolvedValueOnce({ order: { id: 'order-1' }, synced: false });
+
+      await useCartStore.getState().removeItem('drop', 'emp-1');
+
+      const state = useCartStore.getState();
+      expect(state.error).not.toContain('ponovo učitan');
+      expect(state.items.map((i) => i.id)).toEqual(['keep', 'drop']);
+    });
+
+    it('re-reads for a line that is already gone, instead of telling the cashier to refresh', async () => {
+      seedCart();
+      gatewayPostMock.mockRejectedValueOnce({
+        response: { status: 404, data: { error: 'x', code: 'ITEM_NOT_FOUND' } },
+      });
+      gatewayGetMock.mockResolvedValueOnce(booked);
+
+      await useCartStore.getState().removeItem('drop', 'emp-1');
+
+      expect(useCartStore.getState().items.map((i) => i.id)).toEqual(['keep']);
+      expect(useCartStore.getState().error).toBe('Stavka nije pronađena; račun je ponovo učitan.');
+    });
+
+    it('does not re-read for a plain refusal: the bill did not change', async () => {
+      seedCart();
+      gatewayPostMock.mockRejectedValueOnce({
+        response: { status: 409, data: { error: 'x', code: 'ORDER_CLOSED' } },
+      });
+
+      await useCartStore.getState().removeItem('drop', 'emp-1');
+
+      expect(gatewayGetMock).not.toHaveBeenCalled();
+      expect(useCartStore.getState().error).toBe(
+        'Račun je već plaćen — stavka se više ne može ukloniti.'
+      );
+    });
   });
 });
