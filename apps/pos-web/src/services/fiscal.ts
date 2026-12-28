@@ -541,8 +541,12 @@ export const FISCAL_ONLY: ReceiptMode = { trainingMode: false, canChooseNonFisca
 export async function getReceiptMode(): Promise<ReceiptMode> {
   try {
     const r = await gatewayClient.get<Partial<ReceiptMode>>('/fiscal/receipt-mode');
-    const trainingMode = r?.trainingMode === true;
-    return { trainingMode, canChooseNonFiscal: trainingMode && r?.canChooseNonFiscal === true };
+    // The gateway decides (training mode OR an optional-fiscal location); the till trusts
+    // canChooseNonFiscal alone rather than re-deriving it.
+    return {
+      trainingMode: r?.trainingMode === true,
+      canChooseNonFiscal: r?.canChooseNonFiscal === true,
+    };
   } catch {
     return FISCAL_ONLY;
   }

@@ -26,6 +26,7 @@ import {
 } from '@/services/fiscalComplianceUi';
 import { licenceLockOf } from '@/utils/licenceLock';
 import { printReceipt } from '@/services/print';
+import { readClosedKind, rememberClosedKind } from '@/utils/closedReceiptKind';
 import { AddPaymentPanel, type AddPaymentSubmission } from '@/features/payment/AddPaymentPanel';
 import { PaymentLedger } from '@/features/payment/PaymentLedger';
 import { toFiscalPayments } from '@/features/payment/paymentMath';
@@ -48,6 +49,16 @@ interface FiscalResultBanner {
 interface ClosingTender {
   tenderedMinor: number;
   changeMinor: number;
+}
+
+const NON_FISCAL_RESULT: FiscalResultBanner = {
+  variant: 'warning',
+  message: 'Račun je zatvoren kao NEFISKALNI (test režim). Fiskalni račun nije izdat.',
+};
+
+function errorCodeOf(error: unknown): string | null {
+  const code = (error as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
+  return typeof code === 'string' ? code : null;
 }
 
 export function PaymentPage() {
@@ -317,6 +328,16 @@ export function PaymentPage() {
       );
       outcome = resolveFiscalUiOutcome(mode, document);
     } catch (error) {
+      // The gateway closed this bill as non-fiscal (an earlier visit, or another terminal): there is
+      // no fiscal document to issue and nothing missing. Remember it, drop the "unfiscalized"
+      // trace written above, and let the slip go out labelled.
+      if (errorCodeOf(error) === 'ORDER_CLOSED_NON_FISCAL') {
+        rememberClosedKind(orderId as string, 'non_fiscal');
+        closedKindRef.current = 'non_fiscal';
+        useUnfiscalizedStore.getState().dismiss(orderId as string);
+        if (!unmounted.current) setFiscalResult(NON_FISCAL_RESULT);
+        return false;
+      }
       // Also a cancelled wait: the last answer was "gateway could not read its lock state", which
       // writes nothing, so this reads as a failed call.
       cancelledByCashier = controller.signal.aborted;
@@ -373,9 +394,13 @@ export function PaymentPage() {
   async function finalizeClosedBill(
     summary: PaymentSummary,
     tender: ClosingTender,
-    kind: ReceiptKind | null = null
+    passedKind: ReceiptKind | null = null
   ) {
     if (!user || !locationId) return;
+    // After a reload the closing payment's answer is gone: fall back to the kind kept for this
+    // order, so a non-fiscal bill is not sent to fiscalization and its slip stays labelled.
+    const kind = passedKind ?? readClosedKind(orderId as string);
+    rememberClosedKind(orderId as string, kind);
     closedSummaryRef.current = summary;
     closedKindRef.current = kind;
     setClosingTender(tender);
@@ -388,10 +413,7 @@ export function PaymentPage() {
     // says plainly what it is, and the slip below says it too.
     let blocked = false;
     if (kind === 'non_fiscal') {
-      setFiscalResult({
-        variant: 'warning',
-        message: 'Račun je zatvoren kao NEFISKALNI (test režim). Fiskalni račun nije izdat.',
-      });
+      setFiscalResult(NON_FISCAL_RESULT);
     } else {
       blocked = await attemptFiscalIssuance(summary, locationId, user.id);
     }
@@ -418,7 +440,11 @@ export function PaymentPage() {
         changeMinor: tender.changeMinor,
         cashier: user.id,
         requestedBy: user.id,
-        receiptKind: kind === 'training' || kind === 'non_fiscal' ? kind : undefined,
+        // Read back from the ref: the issuance call above may have learned the kind from a 409.
+        receiptKind:
+          closedKindRef.current === 'training' || closedKindRef.current === 'non_fiscal'
+            ? closedKindRef.current
+            : undefined,
       });
       setPrintStatus('queued');
     } catch {

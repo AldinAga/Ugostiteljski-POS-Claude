@@ -1609,6 +1609,69 @@ describe('PaymentPage — several payments on one bill', () => {
       );
     });
 
+    // The kind a bill was closed with lives on this device; keep it from leaking between tests.
+    afterEach(() => localStorage.removeItem('pos.closedReceiptKinds'));
+
+    const paidInFull = () =>
+      ledger.payments.push({
+        id: 'p-all',
+        orderId: ORDER_ID,
+        methodType: 'card',
+        status: 'captured',
+        amountMinor: 10000,
+        reference: null,
+        cashSessionId: null,
+      });
+
+    it('trusts canChooseNonFiscal on its own, without training mode', async () => {
+      withMode({ trainingMode: false, canChooseNonFiscal: true });
+      await renderPage();
+      expect(host.textContent).toContain('Zatvori nefiskalno');
+      expect(host.textContent).not.toContain('TEST REŽIM');
+    });
+
+    it('a reloaded non-fiscal bill is not fiscalized and its slip stays labelled', async () => {
+      withMode(canChoose);
+      await renderPage();
+      await click(button('Zatvori nefiskalno'));
+      await payByCard();
+      expect(printReceipt).toHaveBeenCalledTimes(1);
+
+      // Terminal reloaded: the closing answer is gone, the bill is open on the screen as paid.
+      vi.clearAllMocks();
+      printReceipt.mockResolvedValue(undefined);
+      act(() => root.unmount());
+      root = createRoot(host);
+      await renderPage();
+      await click(button('Izdaj fiskalni račun'));
+
+      expect(posts('/fiscal/invoices')).toHaveLength(0);
+      expect(printReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ receiptKind: 'non_fiscal' })
+      );
+      expect(host.textContent).toContain('NEFISKALNI');
+    });
+
+    it('a 409 ORDER_CLOSED_NON_FISCAL from the gateway prints the labelled slip, not a bare one', async () => {
+      withMode({ trainingMode: false, canChooseNonFiscal: false });
+      const base = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices') {
+          throw conflict({ error: 'x', code: 'ORDER_CLOSED_NON_FISCAL' });
+        }
+        return base(url, body);
+      });
+      paidInFull();
+      await renderPage(); // nothing remembered: another terminal closed it
+      await click(button('Izdaj fiskalni račun'));
+
+      expect(printReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({ receiptKind: 'non_fiscal' })
+      );
+      expect(host.textContent).toContain('NEFISKALNI');
+      expect(JSON.parse(localStorage.getItem('pos.unfiscalized.sales') ?? '[]')).toHaveLength(0);
+    });
+
     it('NON_FISCAL_NOT_ALLOWED: nothing recorded, choice dropped, next tap is a plain fiscal payment', async () => {
       withMode(canChoose);
       const base = gateway.post.getMockImplementation()!;
