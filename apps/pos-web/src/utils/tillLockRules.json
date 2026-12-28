@@ -73,7 +73,7 @@
       "path": "/print/jobs",
       "body": {
         "documentType": "prebill",
-        "documentId": "o-open",
+        "documentId": "o-open:pb:m1x2y3",
         "printerId": "p-ok",
         "payload": "AA=="
       },
