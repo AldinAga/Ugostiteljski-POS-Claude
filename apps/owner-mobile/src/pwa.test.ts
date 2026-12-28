@@ -60,6 +60,17 @@ describe('public/index.html šablon', () => {
     expect(html).toContain('</body>');
     expect(html.match(/name="viewport"/g)).toHaveLength(1);
   });
+  it('Expo ubacuje ulaznu skriptu na prvi zatvarajući body tag: on mora biti stvarni, ne u komentaru', () => {
+    // Regression: a comment containing the body closing tag made Expo put the entry script inside
+    // the comment, so the staging page stayed blank (the bundle was never requested).
+    const first = html.indexOf('</body>');
+    expect(first).toBeGreaterThan(-1);
+    expect(html.match(/<\/body>/g)).toHaveLength(1);
+    // Simulate Expo: insert the entry script at the first closing body tag, then drop all comments.
+    const withEntry = html.replace('</body>', '<script src="/entry.js" defer></script></body>');
+    const withoutComments = withEntry.replace(/<!--[\s\S]*?-->/g, '');
+    expect(withoutComments).toContain('<script src="/entry.js" defer></script>');
+  });
   it('nema inline skripte (CSP script-src self) ni service worker-a', () => {
     expect(html).not.toMatch(/<script/i);
     expect(html).not.toMatch(/serviceWorker/i);
