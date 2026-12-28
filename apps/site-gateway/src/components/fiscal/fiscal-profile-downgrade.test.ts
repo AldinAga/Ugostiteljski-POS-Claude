@@ -192,6 +192,36 @@ describe('leaving "required" after a real fiscal receipt is the owner only', () 
     expect(mode()).toBe('required');
   });
 
+  describe('GET /fiscal/profiles reports the mode the receipt choice uses', () => {
+    const read = async () =>
+      (await app.inject({ method: 'GET', url: '/fiscal/profiles', headers: device })).json();
+    const receiptMode = () =>
+      new ReceiptModeService(db).complianceMode({ tenantId: TENANT, locationId: LOCATION });
+
+    it('only an inactive optional profile exists: required, like the default for no profile', async () => {
+      await write(owner(), { fiscalComplianceMode: 'optional', active: false });
+      expect((await read()).effectiveComplianceMode).toBe('required');
+      expect((await read()).stornoApprovalThresholdMinor).toBe(0);
+    });
+
+    it('an older inactive optional profile does not hide the active required one', async () => {
+      await write(owner(), { id: 'old', fiscalComplianceMode: 'optional', active: false });
+      db.prepare(
+        `UPDATE fiscal_profiles SET created_at = datetime('now', '-1 day') WHERE id = 'old'`
+      ).run();
+      expect((await read()).effectiveComplianceMode).toBe('required');
+    });
+
+    it('with several active profiles the oldest decides, the same as the receipt choice', async () => {
+      await write(owner(), { id: 'newer', fiscalComplianceMode: 'optional' });
+      db.prepare(
+        `UPDATE fiscal_profiles SET created_at = datetime('now', '+1 hour') WHERE id = 'newer'`
+      ).run();
+      expect((await read()).effectiveComplianceMode).toBe('required');
+      expect((await read()).effectiveComplianceMode).toBe(receiptMode());
+    });
+  });
+
   it("another location's real receipt does not lock this one", async () => {
     realReceiptIssued('loc-elsewhere');
     expect((await write(manager(), { fiscalComplianceMode: 'optional' })).statusCode).toBe(201);

@@ -548,7 +548,14 @@ export function registerFiscalRoutes(
       // Always tenant-scoped. The un-scoped `listProfiles()` branch (no tenant) returned every
       // location's fiscal configuration to any caller.
       const profiles = fiscalService.listProfiles(scope.tenantId, scope.locationId);
-      const active = profiles.find((p) => p.active === 1) ?? profiles[0];
+      // The profile that decides is the OLDEST ACTIVE one, exactly as the receipt choice reads it
+      // (ReceiptModeService.complianceMode). An inactive profile never decides: with none active the
+      // location is unconfigured, i.e. 'required', whatever an old inactive row says.
+      const active = profiles
+        .filter((p) => p.active === 1)
+        .sort((a, b) =>
+          a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0
+        )[0];
 
       return reply.send({
         profiles,
