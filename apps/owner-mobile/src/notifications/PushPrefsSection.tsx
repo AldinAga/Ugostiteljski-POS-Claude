@@ -1,17 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Switch,
-  TextInput,
-  Pressable,
-  ActivityIndicator,
-} from 'react-native';
+import { View, Text, StyleSheet, TextInput, Pressable, ActivityIndicator } from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
 import { usePushStatus } from '../stores/PushStatusContext';
 import { notificationsApi, type NotificationRule } from '../api/notificationsApi';
 import { expoPushDeps } from '../push/expoPushDeps';
+import { currentWriteBlock, licenceRefusalText } from '../licence/licenceLock';
+import { PrefLockReason, PrefSaveThreshold, PrefSwitch } from './PrefControls';
 import { registerPush } from '../push/pushRegistration';
 import {
   PREF_DEFS,
@@ -38,7 +32,10 @@ export function PushPrefsSection() {
       .then(setRules)
       .catch((err: unknown) =>
         setLoadError(
-          err instanceof Error && err.message ? err.message : 'Učitavanje podešavanja nije uspelo.'
+          licenceRefusalText(err) ??
+            (err instanceof Error && err.message
+              ? err.message
+              : 'Učitavanje podešavanja nije uspelo.')
         )
       );
   }, []);
@@ -104,6 +101,12 @@ function PrefRow(props: {
   const on = rule ? isPushOn(rule) : false;
 
   const apply = async (enabled: boolean) => {
+    // Backstop for a press that slipped past the disabled control: no push registration, no request.
+    const block = currentWriteBlock();
+    if (block) {
+      setMessage(block.text);
+      return;
+    }
     setMessage(null);
     const minor = def.threshold ? parseRsdToMinor(text) : null;
     setBusy(true);
@@ -138,15 +141,7 @@ function PrefRow(props: {
             {def.description}
           </Text>
         </View>
-        <Switch
-          value={on}
-          disabled={busy}
-          onValueChange={(v) => void apply(v)}
-          accessibilityRole="switch"
-          accessibilityLabel={def.label}
-          accessibilityState={{ checked: on, disabled: busy }}
-          style={styles.switch}
-        />
+        <PrefSwitch label={def.label} on={on} busy={busy} onToggle={(v) => void apply(v)} />
       </View>
       {def.threshold ? (
         <View style={styles.thresholdBox}>
@@ -169,20 +164,10 @@ function PrefRow(props: {
               },
             ]}
           />
-          {on ? (
-            <Pressable
-              onPress={() => void apply(true)}
-              disabled={busy}
-              accessibilityRole="button"
-              accessibilityLabel="Sačuvaj prag"
-              accessibilityState={{ disabled: busy }}
-              style={styles.retry}
-            >
-              <Text style={{ color: theme.colors.primary, fontWeight: '600' }}>Sačuvaj prag</Text>
-            </Pressable>
-          ) : null}
+          {on ? <PrefSaveThreshold busy={busy} onPress={() => void apply(true)} /> : null}
         </View>
       ) : null}
+      <PrefLockReason />
       {!rule ? (
         <Text style={[styles.desc, { color: theme.colors.textSecondary }]}>
           Server još ne podržava ovo obaveštenje.

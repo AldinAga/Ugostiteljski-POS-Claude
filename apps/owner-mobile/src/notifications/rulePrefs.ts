@@ -1,5 +1,5 @@
 import type { NotificationRule, UpdateRuleBody } from '../api/notificationsApi';
-import { licenceRefusalText } from '../licence/licenceLock';
+import { currentWriteBlock, licenceRefusalText } from '../licence/licenceLock';
 import type { Permission, PushStatus } from '../push/pushRegistration';
 
 /**
@@ -119,6 +119,9 @@ export async function setPref(
   enabled: boolean,
   thresholdMinor?: number
 ): Promise<PrefResult> {
+  // Locked licence: refuse before any permission check or request, and never report success.
+  const block = currentWriteBlock();
+  if (block) return { ok: false, reason: block.text };
   if (!rule) {
     return { ok: false, reason: 'Ovo obaveštenje server još ne podržava.' };
   }
