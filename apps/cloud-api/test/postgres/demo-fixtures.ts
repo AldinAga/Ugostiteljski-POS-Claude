@@ -83,6 +83,21 @@ export async function fillEveryTenantTable(
     .limit(1);
   const now = new Date();
   const u = () => randomUUID();
+  const [orderItem] = await db
+    .select()
+    .from(schema.orderItems)
+    .where(eq(schema.orderItems.orderId, order.id))
+    .limit(1);
+  await db.insert(schema.orderPriceDifferences).values({
+    tenantId,
+    orderId: order.id,
+    orderItemId: orderItem.id,
+    productName: orderItem.productName,
+    quantity: orderItem.quantity,
+    tillUnitPriceMinor: 1,
+    catalogUnitPriceMinor: 2,
+    differenceMinor: orderItem.quantity,
+  });
 
   await db
     .insert(schema.auditLogs)
