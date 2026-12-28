@@ -394,6 +394,9 @@ export function PaymentPage() {
     setIsRetryingFiscal(true);
     try {
       const blocked = await attemptFiscalIssuance(summary, locationId, user.id);
+      // A slip that was held back because its kind was unknown can go out now that it is known.
+      if (printStatus === 'unlabelled' && closingTender)
+        await printClosedSlip(summary, closingTender);
       if (!blocked && !unmounted.current) {
         autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS);
       }
@@ -402,39 +405,9 @@ export function PaymentPage() {
     }
   }
 
-  /**
-   * The bill is fully paid: fiscalize, print, then auto-continue — exactly the post-payment
-   * chain the single-cash screen ran, now fed by the whole ledger. Each step stays
-   * best-effort and independent: none of them can roll back a payment that is already captured.
-   */
-  async function finalizeClosedBill(
-    summary: PaymentSummary,
-    tender: ClosingTender,
-    passedKind: ReceiptKind | null = null
-  ) {
+  /** Sends the slip of the closed bill to the printer (or says why not); see finalizeClosedBill. */
+  async function printClosedSlip(summary: PaymentSummary, tender: ClosingTender) {
     if (!user || !locationId) return;
-    // After a reload the closing payment's answer is gone: fall back to the kind kept for this
-    // order, so a non-fiscal bill is not sent to fiscalization and its slip stays labelled.
-    const kind = passedKind ?? readClosedKind(orderId as string);
-    rememberClosedKind(orderId as string, kind);
-    closedSummaryRef.current = summary;
-    closedKindRef.current = kind;
-    issuedRef.current = false;
-    setClosingTender(tender);
-    setIsFinalizing(true);
-    setPrintStatus(null);
-    setFiscalBlocked(false);
-
-    // A bill the gateway closed as non-fiscal has no fiscal document to issue (the route would
-    // refuse it with ORDER_CLOSED_NON_FISCAL) and no missing receipt to warn about: the result
-    // says plainly what it is, and the slip below says it too.
-    let blocked = false;
-    if (kind === 'non_fiscal') {
-      setFiscalResult(NON_FISCAL_RESULT);
-    } else {
-      blocked = await attemptFiscalIssuance(summary, locationId, user.id);
-    }
-
     // Printing is a third independent best-effort side effect, in its own try/catch —
     // it must never block or roll back the payment (already captured above) or interact
     // with fiscal issuance (handled above, also independently). The site-gateway print
@@ -475,6 +448,42 @@ export function PaymentPage() {
     } catch (error) {
       setPrintStatus(error instanceof UnlabelledSlipError ? 'unlabelled' : 'unavailable');
     }
+  }
+
+  /**
+   * The bill is fully paid: fiscalize, print, then auto-continue — exactly the post-payment
+   * chain the single-cash screen ran, now fed by the whole ledger. Each step stays
+   * best-effort and independent: none of them can roll back a payment that is already captured.
+   */
+  async function finalizeClosedBill(
+    summary: PaymentSummary,
+    tender: ClosingTender,
+    passedKind: ReceiptKind | null = null
+  ) {
+    if (!user || !locationId) return;
+    // After a reload the closing payment's answer is gone: fall back to the kind kept for this
+    // order, so a non-fiscal bill is not sent to fiscalization and its slip stays labelled.
+    const kind = passedKind ?? readClosedKind(orderId as string);
+    rememberClosedKind(orderId as string, kind);
+    closedSummaryRef.current = summary;
+    closedKindRef.current = kind;
+    issuedRef.current = false;
+    setClosingTender(tender);
+    setIsFinalizing(true);
+    setPrintStatus(null);
+    setFiscalBlocked(false);
+
+    // A bill the gateway closed as non-fiscal has no fiscal document to issue (the route would
+    // refuse it with ORDER_CLOSED_NON_FISCAL) and no missing receipt to warn about: the result
+    // says plainly what it is, and the slip below says it too.
+    let blocked = false;
+    if (kind === 'non_fiscal') {
+      setFiscalResult(NON_FISCAL_RESULT);
+    } else {
+      blocked = await attemptFiscalIssuance(summary, locationId, user.id);
+    }
+
+    await printClosedSlip(summary, tender);
     setIsFinalizing(false);
 
     // A REQUIRED-mode terminal fiscal failure must not silently auto-continue — the cashier

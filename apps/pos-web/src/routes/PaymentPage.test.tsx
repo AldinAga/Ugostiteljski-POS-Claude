@@ -1711,6 +1711,33 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(host.textContent).toContain('nije poznato da li je račun fiskalni');
     });
 
+    it('prints the slip after a retry that finally produces the receipt', async () => {
+      withMode(canChoose);
+      // 'required' is what holds the screen and offers the retry button.
+      const original = gateway.get.getMockImplementation()!;
+      gateway.get.mockImplementation(async (url: string) =>
+        url === '/fiscal/profiles'
+          ? { profiles: [], effectiveComplianceMode: 'required' }
+          : original(url)
+      );
+      const base = gateway.post.getMockImplementation()!;
+      let down = true;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices' && down) throw new Error('Network Error');
+        return base(url, body);
+      });
+      paidInFull();
+      await renderPage();
+      await click(button('Izdaj fiskalni račun'));
+      expect(printReceipt).not.toHaveBeenCalled();
+
+      down = false;
+      await click(button('Pokušaj ponovo (fiskalizacija)'));
+
+      expect(printReceipt).toHaveBeenCalledTimes(1);
+      expect(host.textContent).not.toContain('nije poznato da li je račun fiskalni');
+    });
+
     it('NON_FISCAL_NOT_ALLOWED: nothing recorded, choice dropped, next tap is a plain fiscal payment', async () => {
       withMode(canChoose);
       const base = gateway.post.getMockImplementation()!;
