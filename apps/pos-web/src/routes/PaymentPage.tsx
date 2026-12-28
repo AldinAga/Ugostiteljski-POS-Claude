@@ -419,7 +419,7 @@ export function PaymentPage() {
     const kindUnknown =
       closedKindRef.current === null &&
       !issuedRef.current &&
-      (receiptMode.trainingMode || receiptMode.canChooseNonFiscal);
+      (receiptMode.trainingMode || receiptMode.trainingSuspended || receiptMode.canChooseNonFiscal);
     try {
       if (kindUnknown) throw new UnlabelledSlipError();
       await printReceipt({
@@ -620,7 +620,10 @@ export function PaymentPage() {
       {receiptMode.trainingSuspended && (
         <div className="banner banner--error" role="alert" data-testid="training-suspended">
           Test režim je uključen, ali je pauziran: pravi fiskalni račun čeka slanje ili nije izdat.
-          Novi računi se izdaju kao PRAVI fiskalni i idu na PFR.
+          {/* Where the cashier may still pick non-fiscal (an optional-fiscal location), "real" is not
+              what happens to every bill: the choice below decides, so the note must not claim it. */}
+          {!receiptMode.canChooseNonFiscal &&
+            ' Novi računi se izdaju kao PRAVI fiskalni i idu na PFR.'}
         </div>
       )}
 

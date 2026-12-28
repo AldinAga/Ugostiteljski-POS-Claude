@@ -1721,6 +1721,28 @@ describe('PaymentPage — several payments on one bill', () => {
       expect(button('Zatvori nefiskalno')).toBeUndefined();
     });
 
+    it('does not claim new receipts are real where non-fiscal is still on offer', async () => {
+      withMode({ trainingMode: false, canChooseNonFiscal: true, trainingSuspended: true });
+      await renderPage();
+      const note = host.querySelector('[data-testid="training-suspended"]');
+      expect(note?.textContent).toContain('Test režim je uključen, ali je pauziran');
+      expect(note?.textContent).not.toContain('PRAVI fiskalni');
+      expect(button('Zatvori nefiskalno')).toBeTruthy();
+    });
+
+    it('prints no unmarked slip while test mode is paused and the kind is unknown', async () => {
+      withMode({ trainingMode: false, canChooseNonFiscal: false, trainingSuspended: true });
+      const base = gateway.post.getMockImplementation()!;
+      gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+        if (url === '/fiscal/invoices') throw new Error('Network Error');
+        return base(url, body);
+      });
+      paidInFull();
+      await renderPage();
+      await click(button('Izdaj fiskalni račun'));
+      expect(printReceipt).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['an older gateway that sends no field', { trainingMode: true, canChooseNonFiscal: true }],
       ['a normal fiscal location', { trainingMode: false, canChooseNonFiscal: false }],
