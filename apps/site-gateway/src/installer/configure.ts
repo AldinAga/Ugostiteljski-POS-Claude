@@ -96,7 +96,16 @@ export function prepareInstallEnv(
     }
     centralAdminUrl = checked.url;
   }
-  return { ok: true, envText: mergeEnv(existingEnv, env, paths, { centralAdminUrl }) };
+  // A production Setup turns the mock-profile guard on in every installed .env: without it a mock
+  // fiscal profile at a real restaurant closes sales with MOCK- numbers as if they succeeded. A
+  // staging Setup (a test install) leaves the key alone, so a mock profile still works there.
+  return {
+    ok: true,
+    envText: mergeEnv(existingEnv, env, paths, {
+      centralAdminUrl,
+      fiscalProduction: buildEnv === 'production',
+    }),
+  };
 }
 
 /** The root keyset may arrive as JSON (the output of /v1/keys); the gateway accepts base64 of it. */
@@ -124,7 +133,7 @@ export function mergeEnv(
   existingText: string,
   defaults: EnvDefaults,
   paths: EnvPaths,
-  overrides: { centralAdminUrl?: string } = {}
+  overrides: { centralAdminUrl?: string; fiscalProduction?: boolean } = {}
 ): string {
   for (const key of Object.keys(defaults)) {
     if (key === 'CENTRAL_ADMIN_ALLOW_INSECURE') {
@@ -147,6 +156,8 @@ export function mergeEnv(
     UPDATE_INSTALLS_ROOT: paths.root,
     UPDATE_CURRENT_VERSION: paths.version,
   };
+  // Rewritten, not set-if-absent: an owner's 0 or a typo must not leave a real restaurant without the guard.
+  if (overrides.fiscalProduction) always.FISCAL_PRODUCTION = '1';
   const ifAbsent: Record<string, string> = { LOG_LEVEL: 'info' };
   for (const key of SET_IF_ABSENT) {
     const value = defaults[key];

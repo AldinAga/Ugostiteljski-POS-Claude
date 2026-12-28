@@ -13,6 +13,7 @@ import {
   isEntryScript,
   main,
   mergeEnv,
+  prepareInstallEnv,
   renderWinswXml,
   reparseProblem,
   retireSteps,
@@ -25,6 +26,7 @@ import {
   type ExecResult,
   type Step,
 } from './configure.js';
+import { parseFiscalProduction } from '../config/index.js';
 import { FIREWALL_RULE_NAME, SERVICE_NAME } from './constants.js';
 import { pointCurrentAt } from '../update/update-installer.js';
 
@@ -120,6 +122,41 @@ describe('mergeEnv', () => {
   it('mergeEnv quotes a value dotenv would otherwise cut at #', () => {
     const out = mergeEnv('', {}, { root: 'C:\\Data #1', version: '1.4.0' });
     expect(envValue(out, 'UPDATE_INSTALLS_ROOT')).toBe("'C:\\Data #1'");
+  });
+});
+
+describe('the mock-profile guard (FISCAL_PRODUCTION) follows the kind of Setup', () => {
+  const defaults = (buildEnv: string) =>
+    JSON.stringify({
+      BUILD_ENV: buildEnv,
+      CLOUD_API_URL: 'https://api.example.rs',
+      CENTRAL_ADMIN_URL: 'https://admin.ald1n.com',
+    });
+  const prepare = (buildEnv: string, existing = '') => {
+    const r = prepareInstallEnv(defaults(buildEnv), undefined, existing, PATHS);
+    if (!r.ok) throw new Error(r.problem);
+    return r.envText;
+  };
+
+  it('a production Setup writes FISCAL_PRODUCTION=1 on a fresh install, and the gateway reads it as the guard being on', () => {
+    const out = prepare('production');
+    expect(envValue(out, 'FISCAL_PRODUCTION')).toBe('1');
+    expect(parseFiscalProduction(envValue(out, 'FISCAL_PRODUCTION'))).toBe(true);
+  });
+
+  it("a production upgrade puts it back over an owner's 0, an empty value or a typo, and keeps one copy", () => {
+    for (const old of ['FISCAL_PRODUCTION=0', 'FISCAL_PRODUCTION=', 'FISCAL_PRODUCTION=yes']) {
+      const out = prepare('production', `LOG_LEVEL=debug\r\n${old}\r\nOWNER_NOTE=keep\r\n`);
+      expect(envValue(out, 'FISCAL_PRODUCTION'), old).toBe('1');
+      expect(out.match(/FISCAL_PRODUCTION/g)).toHaveLength(1);
+      expect(envValue(out, 'OWNER_NOTE')).toBe('keep');
+    }
+  });
+
+  it('a staging (test) Setup does not write it and leaves the owner’s value alone, so a mock profile still works there', () => {
+    expect(envValue(prepare('staging'), 'FISCAL_PRODUCTION')).toBeUndefined();
+    expect(envValue(prepare('staging', 'FISCAL_PRODUCTION=0\n'), 'FISCAL_PRODUCTION')).toBe('0');
+    expect(parseFiscalProduction(undefined)).toBe(false);
   });
 });
 

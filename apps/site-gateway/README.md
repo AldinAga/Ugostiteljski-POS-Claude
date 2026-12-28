@@ -138,6 +138,13 @@ an error naming `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET`, in a staging build as well, a
 APP_ENV `production` (or `FISCAL_PRODUCTION=1`) refuses to start with it, naming `CENTRAL_ADMIN_ROOT_KEYSET`.
 A pin the gateway cannot read is not a start-up error: it stays running and locked with `root_keyset_invalid`.
 
+**Mock fiscal profile guard.** A production Setup (`UGPOS_BUILD_ENV=production`) writes `FISCAL_PRODUCTION=1` into every
+installed `.env`, on a fresh install and on an upgrade, over whatever the owner had there (`0`, empty or a typo).
+Without it a mock fiscal profile at a real restaurant would close sales with `MOCK-` numbers as if they had
+succeeded. A staging Setup writes nothing and leaves the owner's value alone, so a test install can still use a
+mock profile. The gateway shows the state in `/health` (`mockProfileGuard`: `on` or `off`) and warns at every
+start while it is off.
+
 A production build for `https://admin.ald1n.com` that gets no `UGPOS_CENTRAL_ADMIN_ROOT_KEYSET` pins the
 first production root (`installer/production-root-keyset.json`, the public output of `GET /v1/keys`). A
 pin passed explicitly wins, a production build for any other address must bring its own (the build stops
