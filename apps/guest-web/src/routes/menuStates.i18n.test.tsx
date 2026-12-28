@@ -26,23 +26,8 @@ const SESSION = {
   tableLabel: 'Sto 1',
   employeeId: 'emp',
 };
-const PIZZA_LINE = {
-  id: 'i1',
-  productId: 'p1',
-  productName: 'Pizza Margherita',
-  quantity: 1,
-  unitPriceMinor: 120000,
-  modifiers: [],
-  note: '',
-};
 
 const NET = () => new AxiosError('Network Error', 'ERR_NETWORK');
-const DOWN = () =>
-  new AxiosError('x', 'ERR_BAD_RESPONSE', undefined, undefined, {
-    status: 503,
-    data: { statusCode: 503, message: 'Service Unavailable' },
-    headers: {},
-  } as never);
 
 const roots: Array<{ unmount: () => void }> = [];
 
