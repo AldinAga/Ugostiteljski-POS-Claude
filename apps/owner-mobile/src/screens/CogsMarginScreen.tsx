@@ -182,11 +182,7 @@ export function CogsMarginScreen() {
       ) : report.notEntitled ? (
         <NotEntitledState feature="Analitika" plan="Pro" />
       ) : report.error && !report.data ? (
-        <ErrorState
-          message={report.error}
-          onRetry={() => void report.reload()}
-          licenceBanner={false}
-        />
+        <ErrorState message={report.error} onRetry={() => void report.reload()} />
       ) : (
         <FlatList
           {...scrollProps}

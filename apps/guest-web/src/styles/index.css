@@ -1295,3 +1295,23 @@ button {
 .confirmation-title:focus {
   outline: none;
 }
+
+/*
+ * Long words at 360 px (German compounds such as "Unverträglichkeiten", "Selbstbestellung").
+ * The page language is set on <html lang>, so hyphens:auto hyphenates in the guest's language;
+ * overflow-wrap:break-word is the guard for a token that still does not fit.
+ */
+body {
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+/* Flex and grid items need `anywhere`: break-word does not shrink their min-content width. */
+.banner,
+.allergen-filter-chip,
+.guest-request-button,
+.guest-submit-button,
+.cart-pill-label,
+.product-card-name,
+.guest-cart-item-name {
+  overflow-wrap: anywhere;
+}
