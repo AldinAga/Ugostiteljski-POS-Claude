@@ -87,7 +87,9 @@ describe('stock count screen, errors that are not 402', () => {
   it('finishing the count, 404 says the count is gone and the button stays usable', async () => {
     patch.mockRejectedValue(fail(404, 'Not Found'));
     setup('in_progress', [LINE]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Završi popis' }));
+    const input = (await screen.findByLabelText('Izbrojano: Kafa')) as HTMLInputElement;
+    await vi.waitFor(() => expect(input.value).toBe('4')); // the button is off until a line is saved
+    fireEvent.click(screen.getByRole('button', { name: 'Završi popis' }));
     expect(await alertText()).toMatch(/Popis nije pronađen ili više nije u stanju/);
     const again = screen.getByRole('button', { name: 'Završi popis' }) as HTMLButtonElement;
     expect(again.disabled).toBe(false);
