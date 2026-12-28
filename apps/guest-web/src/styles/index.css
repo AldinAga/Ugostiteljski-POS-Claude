@@ -1290,3 +1290,8 @@ button {
     animation: none;
   }
 }
+
+/* The heading takes focus on arrival (screen readers announce it); no ring for a programmatic focus. */
+.confirmation-title:focus {
+  outline: none;
+}
