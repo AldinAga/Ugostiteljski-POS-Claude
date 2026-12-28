@@ -2,15 +2,11 @@ import { useEffect, useState } from 'react';
 import { apiClient } from '@/api/client';
 import { useAuthStore, usePairingStore } from '@/stores';
 import { useLicenceLockStore } from '@/stores/licenceLock';
+import { daysLabel } from '@/utils/daysLabel';
 
 /** The trial end moves by days, so a slow refresh is enough. */
 const REFRESH_MS = 10 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** "1 dan", "2 dana", "21 dan", "11 dana": Serbian counts by the last digits. */
-export function daysLabel(n: number): string {
-  return n % 10 === 1 && n % 100 !== 11 ? `${n} dan` : `${n} dana`;
-}
 
 /**
  * Says on every screen that this restaurant runs on a trial licence and how long it lasts:

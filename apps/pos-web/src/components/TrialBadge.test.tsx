@@ -5,7 +5,8 @@ import { createRoot, type Root } from 'react-dom/client';
 const cloud = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('@/api/client', () => ({ apiClient: cloud }));
 
-import { TrialBadge, daysLabel } from './TrialBadge';
+import { TrialBadge } from './TrialBadge';
+import { daysLabel } from '@/utils/daysLabel';
 import { useAuthStore, usePairingStore } from '@/stores';
 import { useLicenceLockStore } from '@/stores/licenceLock';
 
