@@ -449,7 +449,7 @@ export class FiscalizationService {
         referentDocumentNumber: input.referentDocumentNumber ?? null,
         requestPayloadJson,
         paymentsJson: serializeTender(input.payments),
-        receiptKind: this.isTraining?.(tenantId, locationId) ? 'training' : 'fiscal',
+        receiptKind: this.receiptKindFor(tenantId, locationId, input.orderId),
       });
     } catch {
       const winner = this.findIssued(
@@ -1021,6 +1021,32 @@ export class FiscalizationService {
     const profile = this.getActiveProfile(original.tenant_id, original.location_id);
     if (!profile) return false;
     return original.total_amount_minor > (profile.storno_approval_threshold_minor ?? 0);
+  }
+
+  /**
+   * What a new document IS, taken from the bill it is for, not from the mode the location is in
+   * right now: a bill closed in training stays a training bill after the owner switches training
+   * off (its receipt must still never reach a real PFR), and a bill closed as a real one stays real
+   * after training is switched on. Only a bill with no recorded kind (still open, an advance, one
+   * this gateway does not hold) follows the current mode; a bill closed before the receipt choice
+   * existed is a real one.
+   */
+  private receiptKindFor(
+    tenantId: string,
+    locationId: string,
+    orderId: string
+  ): 'fiscal' | 'training' {
+    const order = this.db
+      .prepare(
+        `SELECT receipt_kind AS kind, closed_at AS closedAt FROM local_orders
+          WHERE id = ? AND tenant_id = ? AND location_id = ?`
+      )
+      .get(orderId, tenantId, locationId) as
+      { kind: string | null; closedAt: string | null } | undefined;
+    if (order?.kind === 'training') return 'training';
+    if (order?.kind === 'fiscal') return 'fiscal';
+    if (order?.closedAt && !order.kind) return 'fiscal';
+    return this.isTraining?.(tenantId, locationId) ? 'training' : 'fiscal';
   }
 
   /**
@@ -1799,6 +1825,9 @@ export class FiscalizationService {
   private enqueueFailedEvent(documentId: string): void {
     const doc = this.getById(documentId);
     if (!doc) return;
+    // A training document is not a sale to report: its number is a mock one and the cloud has no
+    // field to tell it apart, so nothing about it leaves this gateway.
+    if (doc.receipt_kind === 'training') return;
     this.db
       .prepare(
         `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
@@ -1826,6 +1855,8 @@ export class FiscalizationService {
   private enqueueOutboxEvent(doc: FiscalDocumentRow): void {
     const fresh = this.getById(doc.id);
     if (!fresh) return;
+    // Same reason as enqueueFailedEvent: a MOCK- receipt must not reach the cloud as a fiscal one.
+    if (fresh.receipt_kind === 'training') return;
     this.db
       .prepare(
         `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)

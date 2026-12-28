@@ -23,6 +23,7 @@ export type RequestedKind = 'fiscal' | 'non_fiscal';
 
 export type ReceiptModeCode =
   | 'TRAINING_CLOSED'
+  | 'REAL_RECEIPT_PENDING'
   | 'NON_FISCAL_NOT_ALLOWED'
   | 'RECEIPT_KIND_NOT_ON_CLOSING_PAYMENT'
   | 'ORDER_CLOSED_NON_FISCAL';
@@ -84,6 +85,17 @@ export class ReceiptModeService {
     if (!real) return false;
     this.closeTraining(scope, null);
     return true;
+  }
+
+  /** A real (not training) fiscal sale that has not been answered by the PFR yet. */
+  private realReceiptWaiting(scope: ReceiptScope): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 AS x FROM fiscal_documents
+          WHERE tenant_id = ? AND location_id = ? AND receipt_kind = 'fiscal'
+            AND invoice_type != 'Training' AND status IN ('pending', 'failed_retryable') LIMIT 1`
+      )
+      .get(scope.tenantId, scope.locationId);
   }
 
   private closeTraining(scope: ReceiptScope, actor: ReceiptActor | null): void {
@@ -168,6 +180,14 @@ export class ReceiptModeService {
         throw new ReceiptModeError(
           'TRAINING_CLOSED',
           'Test režim više nije moguć: ovaj objekat je izdao pravi fiskalni račun.'
+        );
+      }
+      // A real receipt still waiting for the PFR is a real receipt about to exist: switching to
+      // training now would let the location go on selling in test mode with one in flight.
+      if (enabled && this.realReceiptWaiting(scope)) {
+        throw new ReceiptModeError(
+          'REAL_RECEIPT_PENDING',
+          'Test režim se ne može uključiti dok pravi fiskalni račun čeka slanje.'
         );
       }
       const before = this.readEnabled(scope);

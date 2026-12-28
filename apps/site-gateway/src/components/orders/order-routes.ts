@@ -495,6 +495,7 @@ export function registerOrderRoutes(
         return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
       }
 
+      const owned = localOrderService.getById(localOrderId, { tenantId: request.tenantId })!;
       try {
         const result = localOrderService.voidItem(localOrderId, itemId, {
           employeeId: employee.employeeId,
@@ -502,6 +503,17 @@ export function registerOrderRoutes(
           reason: body?.reason,
           mayVoidPending: employee.permissions.has('orders.add_item'),
           mayVoidSent: employee.permissions.has('orders.cancel_sent_item'),
+          // A void that settles the bill closes it, so it needs a receipt kind like a payment does:
+          // no choice is offered here, so it is the real one, or training while the location trains.
+          closingKind: receiptMode
+            ? () =>
+                receiptMode.resolveClosing(
+                  { tenantId: owned.tenant_id, locationId: owned.location_id },
+                  localOrderId,
+                  undefined,
+                  true
+                )
+            : undefined,
         });
         if (!result) {
           return reply.status(404).send({ error: 'Porudžbina nije pronađena' });

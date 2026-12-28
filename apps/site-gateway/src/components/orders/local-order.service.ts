@@ -219,6 +219,13 @@ export interface VoidLocalItemInput {
    */
   mayVoidPending: boolean;
   mayVoidSent: boolean;
+  /**
+   * Called inside the write transaction only when this void settles the bill (the remaining lines
+   * are already paid for), and answers the receipt kind to stamp on it, exactly as closingGuard does
+   * for a closing payment. No choice is made here, so it never answers non_fiscal. Without it the
+   * bill closes with no kind, which is how a closed bill used to carry none.
+   */
+  closingKind?: () => string | null;
 }
 
 /** The employee lacks the key the item's state requires; `permission` names that key. */
@@ -1023,9 +1030,10 @@ export class LocalOrderService {
       if ((summary.paidMinor > 0 && summary.paidMinor === newTotal) || settledWithoutPayment) {
         this.db
           .prepare(
-            `UPDATE local_orders SET closed_at = datetime('now') WHERE id = ? AND closed_at IS NULL`
+            `UPDATE local_orders SET closed_at = datetime('now'), receipt_kind = ?
+              WHERE id = ? AND closed_at IS NULL`
           )
-          .run(orderId);
+          .run(input.closingKind ? input.closingKind() : null, orderId);
       }
     })();
 

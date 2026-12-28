@@ -476,4 +476,147 @@ describe('receipt choice and training mode', () => {
       expect(realPfrCalls).toBe(0);
     });
   });
+
+  describe('the kind follows the bill, not the mode the location is in now', () => {
+    it('a bill closed in training is still a training receipt after training is switched off: mock, never the real PFR', async () => {
+      await training(true);
+      const id = newOrder();
+      expect((await pay(id, 480)).json().receiptKind).toBe('training');
+      await training(false);
+      const doc = (await invoice(id)).json().document;
+      expect(doc.receipt_kind).toBe('training');
+      expect(doc.invoice_number).toMatch(/^MOCK-/);
+      expect(realPfrCalls).toBe(0);
+    });
+
+    it('a bill closed as a real one stays real when training is switched on afterwards: the real PFR gets it', async () => {
+      const id = newOrder();
+      expect((await pay(id, 480)).json().receiptKind).toBe('fiscal');
+      expect((await training(true)).statusCode).toBe(200);
+      const doc = (await invoice(id)).json().document;
+      expect(doc.receipt_kind).toBe('fiscal');
+      expect(doc.invoice_number).toBe('REAL-1');
+      expect(realPfrCalls).toBe(1);
+    });
+
+    const insertDoc = (id: string, status: string, kind: string) =>
+      db
+        .prepare(
+          `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type,
+             total_amount_minor, status, receipt_kind)
+           VALUES (?, ?, ?, ?, 'Normal', 'Sale', 100, ?, ?)`
+        )
+        .run(id, TENANT, LOCATION, `o-${id}`, status, kind);
+
+    it('a real receipt still waiting for the PFR blocks switching training on (409 REAL_RECEIPT_PENDING); a training one does not', async () => {
+      insertDoc('d-wait', 'failed_retryable', 'fiscal');
+      const res = await training(true);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('REAL_RECEIPT_PENDING');
+      expect((await mode()).trainingMode).toBe(false);
+
+      db.prepare(`UPDATE fiscal_documents SET status = 'failed_terminal'`).run();
+      db.prepare(`UPDATE fiscal_documents SET receipt_kind = 'training', status = 'pending'`).run();
+      expect((await training(true)).statusCode).toBe(200);
+    });
+  });
+
+  describe('what a training document sends to the cloud', () => {
+    const fiscalEvents = () =>
+      db
+        .prepare(`SELECT event_type FROM outbox WHERE aggregate_type = 'fiscal_document'`)
+        .all() as Array<{ event_type: string }>;
+
+    it('a training receipt sends no fiscal event; a real one sends fiscal.document.created', async () => {
+      await training(true);
+      const t = newOrder();
+      await pay(t, 480);
+      expect((await invoice(t)).json().document.receipt_kind).toBe('training');
+      expect(fiscalEvents()).toEqual([]);
+
+      await training(false);
+      const r = newOrder();
+      await pay(r, 480);
+      expect((await invoice(r)).json().document.receipt_kind).toBe('fiscal');
+      expect(fiscalEvents()).toEqual([{ event_type: 'fiscal.document.created' }]);
+    });
+
+    it('a training receipt that gave up sends no fiscal.document.failed either', async () => {
+      // No stored request: the worker fails it terminally, which is the path that emits the event.
+      db.prepare(
+        `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type,
+           total_amount_minor, status, receipt_kind)
+         VALUES ('d-tf', ?, ?, 'o-tf', 'Normal', 'Sale', 100, 'pending', 'training'),
+                ('d-rf', ?, ?, 'o-rf', 'Normal', 'Sale', 100, 'pending', 'fiscal')`
+      ).run(TENANT, LOCATION, TENANT, LOCATION);
+      await fiscal.tick();
+      expect(db.prepare(`SELECT id, status FROM fiscal_documents ORDER BY id`).all()).toEqual([
+        { id: 'd-rf', status: 'failed_terminal' },
+        { id: 'd-tf', status: 'failed_terminal' },
+      ]);
+      const failed = db
+        .prepare(
+          `SELECT aggregate_id AS id FROM outbox WHERE event_type = 'fiscal.document.failed'`
+        )
+        .all();
+      expect(failed).toEqual([{ id: 'd-rf' }]);
+    });
+  });
+
+  describe('a void of an item that settles the bill closes it WITH a receipt kind', () => {
+    const clerk = () => as('clerk-1', ['orders.add_item']);
+    /** A bill of two lines, 200 + 280, with 200 paid on account. */
+    function halfPaid() {
+      const id = randomUUID();
+      orders.createOrder({
+        id,
+        tenantId: TENANT,
+        locationId: LOCATION,
+        type: 'dine_in',
+        currency: 'RSD',
+        businessDate: '2026-12-28',
+      });
+      const a = randomUUID();
+      const b = randomUUID();
+      orders.addItem(id, { id: a, productName: 'Kafa', quantity: 1, unitPriceMinor: 200 });
+      orders.addItem(id, { id: b, productName: 'Kolač', quantity: 1, unitPriceMinor: 280 });
+      return { id, b, pay: () => pay(id, 200) };
+    }
+    const voidItem = (orderId: string, itemId: string) =>
+      app.inject({
+        method: 'POST',
+        url: `/orders/${orderId}/items/${itemId}/void`,
+        headers: clerk(),
+        payload: {},
+      });
+    const kindOf = (orderId: string) =>
+      db
+        .prepare('SELECT closed_at AS c, receipt_kind AS k FROM local_orders WHERE id = ?')
+        .get(orderId) as {
+        c: string | null;
+        k: string | null;
+      };
+
+    it('outside training it is stamped fiscal, so it is fiscalised like any real bill', async () => {
+      const bill = halfPaid();
+      await bill.pay();
+      expect((await voidItem(bill.id, bill.b)).statusCode).toBe(200);
+      expect(kindOf(bill.id)).toMatchObject({ k: 'fiscal' });
+      expect(kindOf(bill.id).c).not.toBeNull();
+    });
+
+    it('in training it is stamped training, and it can never become non-fiscal this way', async () => {
+      await training(true);
+      const bill = halfPaid();
+      await bill.pay();
+      expect((await voidItem(bill.id, bill.b)).statusCode).toBe(200);
+      expect(kindOf(bill.id)).toMatchObject({ k: 'training' });
+    });
+
+    it('a void that does not settle the bill leaves it open with no kind', async () => {
+      const bill = halfPaid(); // nothing paid yet: voiding the 280 line leaves 200 due
+      expect((await voidItem(bill.id, bill.b)).statusCode).toBe(200);
+      expect(kindOf(bill.id)).toEqual({ c: null, k: null });
+    });
+  });
 });
