@@ -327,6 +327,25 @@ export const ALLOWLISTED_ROUTES: ReadonlyArray<{ method: string; path: RegExp; a
   { method: 'PATCH', path: /^\/api\/backend\/kds\/items\/[^/]+\/bump$/, action: 'kds_bump' },
 ];
 
+/**
+ * Owner's decision (2026-12-28): a restaurant whose licence has expired or been suspended may still
+ * reverse (storno) a fiscal receipt it already issued. Only the door opens here: the route still
+ * demands the cashier's employee assertion with pos.payments.refund and, above the location's
+ * threshold, a supervisor's approval, and FiscalizationService.refund only builds a storno from a
+ * stored, fiscalized original of this tenant and location. A new sale stays locked. Not listed:
+ * revoked, cancelled, a missing or invalid licence, a suspected clock rollback (also when it hides
+ * a suspension: the reason code is then CLOCK_TAMPER_SUSPECTED). It does not read expiry_mode,
+ * like the other allow-list routes: safe_mode and hard_lock pass alike.
+ */
+const REFUND_ROUTE = /^\/fiscal\/invoices\/[^/]+\/refund$/;
+export function stornoPassesLock(
+  state: Pick<HardLockState, 'isLocked' | 'reasonCode' | 'plainExpiry' | 'underlyingBlocked'>
+): boolean {
+  if (!state.isLocked || state.underlyingBlocked === true) return false;
+  if (state.reasonCode === 'ENTITLEMENT_SUSPENDED') return true;
+  return state.reasonCode === 'ENTITLEMENT_EXPIRED' && state.plainExpiry === true;
+}
+
 function allowlistedRouteAction(method: string, path: string | null): string | undefined {
   if (path === null) return undefined;
   return ALLOWLISTED_ROUTES.find((r) => r.method === method && r.path.test(path))?.action;
@@ -976,6 +995,11 @@ export class HardLockManager {
 
     if (action !== undefined && this.isActionAllowed(action)) {
       this.auditAllowlistPass(request.device?.id, method, path, action, state);
+      return;
+    }
+
+    if (method === 'POST' && path !== null && REFUND_ROUTE.test(path) && stornoPassesLock(state)) {
+      this.auditAllowlistPass(request.device?.id, method, path, 'fiscal_refund', state);
       return;
     }
 

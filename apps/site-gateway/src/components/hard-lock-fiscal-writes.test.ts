@@ -35,6 +35,9 @@ const lockedWith = (reasonCode: string, extra: Partial<HardLockState> = {}): Har
   ...extra,
 });
 
+/** Which locks let a storno of an already issued receipt through (owner's decision 2026-12-28). */
+const STORNO_OPEN = new Set(['a plain expiry past its grace', 'suspended']);
+
 const LOCKS: Array<[string, HardLockState]> = [
   ['a plain expiry past its grace', lockedWith('ENTITLEMENT_EXPIRED', { plainExpiry: true })],
   ['suspended', lockedWith('ENTITLEMENT_SUSPENDED', { plainExpiry: false })],
@@ -45,6 +48,11 @@ const LOCKS: Array<[string, HardLockState]> = [
     'suspended under a clock rollback',
     lockedWith('CLOCK_TAMPER_SUSPECTED', { plainExpiry: false, underlyingBlocked: true }),
   ],
+  // Defensive: no real state is both, but a suspension flagged as hidden behind a rollback fails closed.
+  [
+    'a suspension flagged underlyingBlocked',
+    lockedWith('ENTITLEMENT_SUSPENDED', { plainExpiry: false, underlyingBlocked: true }),
+  ],
   ['a clock rollback alone', lockedWith('CLOCK_TAMPER_SUSPECTED', { plainExpiry: false })],
 ];
 
@@ -54,9 +62,11 @@ const OPEN_WRITES: Array<[string, string]> = [
   ['POST', '/fiscal/invoices'],
 ];
 
+/** A storno of a receipt already issued: open under an expiry and a suspension only. */
+const STORNO: [string, string] = ['POST', '/fiscal/invoices/doc-1/refund'];
+
 /** Writes that are shut under every lock. */
 const SHUT_WRITES: Array<[string, string]> = [
-  ['POST', '/fiscal/invoices/doc-1/refund'],
   ['POST', '/fiscal/invoices/doc-1/copy'],
   ['POST', '/fiscal/invoices/doc-1/resend'],
   ['POST', '/fiscal/profiles'],
@@ -121,10 +131,10 @@ describe('fiscal writes behind a licence lock', () => {
     app.inject({ method: method as 'POST', url, headers: till });
 
   it('control: with no lock every one of these routes reaches its handler', async () => {
-    for (const [method, url] of [...OPEN_WRITES, ...SHUT_WRITES]) {
+    for (const [method, url] of [...OPEN_WRITES, STORNO, ...SHUT_WRITES]) {
       expect((await call(method, url)).statusCode, `${method} ${url}`).toBe(200);
     }
-    expect(reached).toHaveLength(OPEN_WRITES.length + SHUT_WRITES.length);
+    expect(reached).toHaveLength(OPEN_WRITES.length + 1 + SHUT_WRITES.length);
   });
 
   describe.each(LOCKS)('%s', (_name, locked) => {
@@ -139,6 +149,18 @@ describe('fiscal writes behind a licence lock', () => {
         expect(reached).toHaveLength(1);
       }
     );
+
+    it('a storno of an issued receipt: open under an expiry or a suspension, 423 under every other lock', async () => {
+      const res = await call(...STORNO);
+      if (STORNO_OPEN.has(_name)) {
+        expect(res.statusCode).toBe(200);
+        expect(reached).toEqual(['refund']);
+      } else {
+        expect(res.statusCode).toBe(423);
+        expect(res.json()).toMatchObject({ error: 'Locked', reasonCode: locked.reasonCode });
+        expect(reached).toEqual([]);
+      }
+    });
 
     it.each(SHUT_WRITES)(
       '%s %s is 423 with the lock reason and never reaches a handler',

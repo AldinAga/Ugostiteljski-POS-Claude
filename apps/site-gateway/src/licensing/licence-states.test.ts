@@ -92,6 +92,7 @@ function stamps(g: Gw) {
 const ROUTE_OF_ACTION: Record<string, string> = {
   close_order: '/orders/o-1/payments',
   print_receipt: '/print/jobs',
+  fiscal_refund: '/fiscal/invoices/f-1/refund',
 };
 
 /** What the till gets back for a business write: null = let through, else the 423 body. */
@@ -480,5 +481,47 @@ describe('state: rotated key', () => {
     expect(g.store.getKeySet()?.keys.map((k) => k.key_id)).toContain('key-2');
     expect(g.licence.evaluate().state).toBe('VALID');
     expect((await g.hardLock.forceRefresh()).isLocked).toBe(false);
+  });
+});
+
+describe("owner's decision: a storno of an issued receipt passes an expired or suspended licence", () => {
+  // The door only: the route still needs the cashier's assertion with pos.payments.refund and the
+  // supervisor's approval above the threshold (fiscal-routes.ts), and a new sale stays locked.
+  it.each(['safe_mode', 'hard_lock'] as const)(
+    'an expired licence, expiry_mode %s',
+    async (expiryMode) => {
+      const g = await activated({ expiryMode });
+      nowMs = stamps(g).grace + 1;
+      expect(await g.hardLock.forceRefresh()).toMatchObject({
+        isLocked: true,
+        reasonCode: 'ENTITLEMENT_EXPIRED',
+      });
+      expect(await write(g, 'fiscal_refund')).toBeNull();
+      expect(await write(g)).toMatchObject({ reasonCode: 'ENTITLEMENT_EXPIRED' });
+    }
+  );
+
+  it('a suspended licence', async () => {
+    const g = await activated();
+    double.reissue({ subscriptionStatus: 'suspended' });
+    await g.licence.refreshLicence();
+    expect(await g.hardLock.forceRefresh()).toMatchObject({ reasonCode: 'ENTITLEMENT_SUSPENDED' });
+    expect(await write(g, 'fiscal_refund')).toBeNull();
+    expect(await write(g)).toMatchObject({ reasonCode: 'ENTITLEMENT_SUSPENDED' });
+  });
+
+  it('a cancelled subscription is not part of the decision: the storno stays locked', async () => {
+    const g = await activated();
+    double.reissue({ subscriptionStatus: 'cancelled' });
+    await g.licence.refreshLicence();
+    expect((await g.hardLock.forceRefresh()).isLocked).toBe(true);
+    expect(await write(g, 'fiscal_refund')).toMatchObject({ reasonCode: 'ENTITLEMENT_EXPIRED' });
+  });
+
+  it('a licence the verifier refuses is not part of it either: the storno stays locked', async () => {
+    const g = await activated();
+    db.prepare('UPDATE installation_licence SET envelope = ?').run('{"format":2}');
+    expect(g.licence.evaluate().state).toBe('INVALID');
+    expect(await write(g, 'fiscal_refund')).toMatchObject({ reasonCode: 'ENTITLEMENT_MISSING' });
   });
 });
