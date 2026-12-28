@@ -289,8 +289,15 @@ describe('POST /fiscal/invoices/:id/resend', () => {
    * no longer taken. The order is seeded BEFORE the sale so the first attempt (PFR down) leaves a
    * waiting document, then the payment changes, then the worker's tick runs.
    */
-  async function givenWaitingSale(orderId: string, tender: 'Cash' | 'Card' = 'Cash') {
-    h.failures.push(new FiscalProviderError('PFR nedostupan', true));
+  // The default failure is a definite refusal by the PFR (429, retryable): nothing can have been
+  // issued by that attempt. A timeout or a 5xx, which may have been taken, is tested separately.
+  const definiteRefusal = () => new FiscalProviderError('PFR zauzet', true, 'BUSY', 429);
+  async function givenWaitingSale(
+    orderId: string,
+    tender: 'Cash' | 'Card' = 'Cash',
+    failure: FiscalProviderError = definiteRefusal()
+  ) {
+    h.failures.push(failure);
     await h.app.inject({
       method: 'POST',
       url: '/fiscal/invoices',
@@ -347,6 +354,77 @@ describe('POST /fiscal/invoices/:id/resend', () => {
     await h.service.tick();
     expect(h.requests).toHaveLength(1);
     expect(row(id).status).toBe('failed_terminal');
+  });
+
+  const failedEvents = () =>
+    h.db
+      .prepare(`SELECT aggregate_id AS id FROM outbox WHERE event_type = 'fiscal.document.failed'`)
+      .all() as Array<{ id: string }>;
+  const lastError = (id: string) =>
+    (
+      h.db.prepare('SELECT last_error AS e FROM fiscal_documents WHERE id = ?').get(id) as {
+        e: string;
+      }
+    ).e;
+
+  it.each([
+    [
+      'a timeout or lost connection (no status)',
+      () => new FiscalProviderError('timeout', true, 'NETWORK_ERROR'),
+    ],
+    ['a 5xx', () => new FiscalProviderError('PFR greška', true, 'E', 503)],
+    ['an empty 204', () => new FiscalProviderError('204', true, 'EMPTY_RESPONSE', 204)],
+  ])(
+    'after %s the PFR may have issued it: voided payment parks it for a check, no request, and NOT "never issued" to the cloud',
+    async (_name, failure) => {
+      seedOrder('order-u', 'captured');
+      const id = await givenWaitingSale('order-u', 'Cash', failure());
+      h.db
+        .prepare(`UPDATE local_payments SET status = 'voided' WHERE local_order_id = 'order-u'`)
+        .run();
+      await h.service.tick();
+      expect(h.requests).toHaveLength(1); // nothing sent after the void
+      expect(row(id)).toMatchObject({ status: 'failed_terminal', invoice_number: null });
+      expect(lastError(id)).toMatch(/^PAYMENT_VOIDED_CHECK_PFR/);
+      expect(failedEvents()).toEqual([]);
+    }
+  );
+
+  it('after a definite refusal the voided receipt IS reported to the cloud as never issued', async () => {
+    seedOrder('order-d', 'captured');
+    const id = await givenWaitingSale('order-d'); // 429
+    h.db
+      .prepare(`UPDATE local_payments SET status = 'voided' WHERE local_order_id = 'order-d'`)
+      .run();
+    await h.service.tick();
+    expect(lastError(id)).toBe('PAYMENT_VOIDED');
+    expect(failedEvents()).toEqual([{ id }]);
+  });
+
+  it('a waiting STORNO is still sent when the order payments changed: a refund exists because the money went back', async () => {
+    const sale = await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: { ...h.emp },
+      payload: saleBody('order-rw'),
+    });
+    const saleId = sale.json().document.id as string;
+    h.failures.push(definiteRefusal()); // the storno's first attempt: PFR busy, it waits
+    await h.app.inject({
+      method: 'POST',
+      url: `/fiscal/invoices/${saleId}/refund`,
+      headers: { ...h.emp, 'x-approval-assertion': approval(saleId) },
+    });
+    const refund = h.db
+      .prepare(`SELECT id, status FROM fiscal_documents WHERE transaction_type = 'Refund'`)
+      .get() as { id: string; status: string };
+    expect(refund.status).toBe('failed_retryable');
+    // The sale's payment is voided or replaced since: exactly the state that must not stop a storno.
+    seedOrder('order-rw', 'voided');
+    h.db.prepare(`UPDATE fiscal_documents SET next_attempt_at = '2000-01-01T00:00:00.000Z'`).run();
+    await h.service.tick();
+    expect(row(refund.id).status).toBe('succeeded');
+    expect(h.requests).toHaveLength(3); // sale, busy storno, storno sent
   });
 
   it('a double tap queues it once: the second answer is 409 ALREADY_QUEUED and nothing extra is sent', async () => {

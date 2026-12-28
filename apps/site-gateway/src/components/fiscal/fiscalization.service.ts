@@ -1110,11 +1110,13 @@ export class FiscalizationService {
 
   /**
    * True when this gateway has the order and its captured payments no longer reach the receipt's
-   * total (a payment was voided). Only a normal sale is judged: an advance has no order payments
-   * here. An order this gateway does not know cannot be judged, so it is not refused on a guess.
+   * total (a payment was voided). Only a normal SALE is judged: an advance has no order payments
+   * here, and a storno (Refund, also invoice_type Normal) is issued precisely because the money was
+   * given back, so the order's payments are expected to have changed. An order this gateway does not
+   * know cannot be judged, so it is not refused on a guess.
    */
   private paymentNoLongerCovers(doc: FiscalDocumentRow): boolean {
-    if (doc.invoice_type !== 'Normal') return false;
+    if (doc.invoice_type !== 'Normal' || doc.transaction_type !== 'Sale') return false;
     const orderId = realOrderId(doc.order_id);
     const known = this.db
       .prepare(`SELECT 1 AS x FROM local_orders WHERE id = ? AND tenant_id = ? AND location_id = ?`)
@@ -1154,6 +1156,41 @@ export class FiscalizationService {
       ).s;
     };
     return sumOf('Cash') !== taken('cash') || sumOf('Card') !== taken('card');
+  }
+
+  /**
+   * Did an earlier attempt of this document leave without a definite answer? A request that timed
+   * out or lost the connection (no status), an empty 204 or a 5xx may have been taken by the PFR
+   * even though this gateway never saw the receipt. A 4xx is a refusal: nothing was issued.
+   * Attempts this gateway recorded without sending anything (the markers below) do not count.
+   */
+  private earlierAttemptMayHaveReachedPfr(documentId: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 AS x FROM fiscal_attempts
+          WHERE fiscal_document_id = ?
+            AND (http_status IS NULL OR http_status >= 500 OR http_status = 204)
+            AND COALESCE(error_message, '') NOT IN
+                ('PAYMENT_VOIDED', 'FISCAL_PROFILE_NOT_CONFIGURED', 'FISCAL_REQUEST_PAYLOAD_UNAVAILABLE')
+          LIMIT 1`
+      )
+      .get(documentId);
+  }
+
+  /**
+   * Stops the worker for good on a document whose payment is gone but which the PFR may already
+   * have issued. Terminal for the worker, but no fiscal.document.failed event: the cloud must not
+   * be told "never issued" about a receipt that may exist. The status guard keeps a racing result.
+   */
+  private parkForPfrCheck(documentId: string, attemptCount: number): void {
+    this.db
+      .prepare(
+        `UPDATE fiscal_documents
+            SET status = 'failed_terminal', attempt_count = ?, next_attempt_at = NULL,
+                last_error = 'PAYMENT_VOIDED_CHECK_PFR: uplata je poništena, a raniji pokušaj je možda stigao do PFR-a. Proverite u PFR-u da li je račun izdat.'
+          WHERE id = ? AND status IN ('pending', 'failed_retryable')`
+      )
+      .run(attemptCount, documentId);
   }
 
   getActiveProfile(tenantId: string, locationId: string): FiscalProfileRow | null {
@@ -1572,10 +1609,17 @@ export class FiscalizationService {
     }
     // A receipt now waits up to 24 h for the PFR, so the money may be gone by the time it is sent.
     // Same test as resend(): a fiscal receipt for a voided or re-taken payment would be a false one.
-    // No request is made; terminal, so the till and the cloud are told it will never be issued.
+    // No request is made. Terminal; the cloud is told it will never be issued ONLY when no earlier
+    // attempt can have reached the PFR. An attempt that timed out, lost the connection or got a 5xx
+    // may have been taken and the receipt issued, so that one is parked for a person to check at
+    // the PFR first (no failed event, a distinct error), never declared "never issued".
     if (this.paymentNoLongerCovers(doc)) {
       this.recordAttempt(doc.id, attemptCount, doc.request_payload ?? '{}', null, 'PAYMENT_VOIDED');
-      this.fail(doc.id, attemptCount, 'PAYMENT_VOIDED', false);
+      if (this.earlierAttemptMayHaveReachedPfr(doc.id)) {
+        this.parkForPfrCheck(doc.id, attemptCount);
+      } else {
+        this.fail(doc.id, attemptCount, 'PAYMENT_VOIDED', false);
+      }
       this.logger.error(
         { documentId: doc.id, orderId: doc.order_id },
         'Payment of a waiting fiscal document was voided or changed; the receipt was NOT sent to the PFR'
