@@ -58,6 +58,8 @@ const sr = {
   'offline.banner': 'Nema internet veze. Meni možete da pregledate, a korpa ostaje sačuvana.',
   'order.retry.network':
     'Nema veze sa serverom. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
+  'order.earlierClosed':
+    'Prethodna porudžbina je zatvorena ili otkazana. Proverite korpu i pošaljite ponovo.',
   'order.earlierSent':
     'Prethodna porudžbina je već poslata u kuhinju. Izmena na njoj nije primenjena; ako je potrebna, pozovite konobara.',
   'order.retry.server':
@@ -184,6 +186,8 @@ const en: Record<MessageKey, string> = {
     'No internet connection. You can keep browsing the menu and your cart stays saved.',
   'order.retry.network':
     'Could not reach the server. Your cart is saved. Try again; the order will not be duplicated.',
+  'order.earlierClosed':
+    'The earlier order is closed or cancelled. Check your cart and send it again.',
   'order.earlierSent':
     'Your previous order was already sent to the kitchen. The change was not applied to it; if you need it, please call the waiter.',
   'order.retry.server':
@@ -312,6 +316,8 @@ const de: Record<MessageKey, string> = {
     'Keine Internetverbindung. Sie können die Speisekarte weiter ansehen, der Warenkorb bleibt gespeichert.',
   'order.retry.network':
     'Server nicht erreichbar. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
+  'order.earlierClosed':
+    'Die frühere Bestellung ist geschlossen oder storniert. Prüfen Sie den Warenkorb und senden Sie ihn erneut.',
   'order.earlierSent':
     'Ihre vorherige Bestellung wurde bereits an die Küche gesendet. Die Änderung wurde dort nicht übernommen; falls nötig, rufen Sie bitte den Kellner.',
   'order.retry.server':

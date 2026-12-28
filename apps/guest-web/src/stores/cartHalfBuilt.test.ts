@@ -1,5 +1,5 @@
 /** @author Ald1n <https://ald1n.com> */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const post = vi.fn();
 vi.mock('@/api/client', () => ({ apiClient: { post: (...a: unknown[]) => post(...a) } }));
@@ -81,36 +81,40 @@ describe.each([401, 429, 503])(
       }
     });
 
-    it('a drink the guest deleted after the refusal is never added, sent or charged', async () => {
-      vi.useFakeTimers();
-      try {
-        let orders = 0;
-        let drinkTries = 0;
-        post.mockImplementation(async (url: string, body: { productId?: string }) => {
-          if (url === '/orders') return { id: `o${++orders}` };
-          if (body?.productId === 'drink' && ++drinkTries === 1) throw refuse(status);
-          return {};
-        });
-        useCartStore.getState().addProduct(PIZZA as never);
-        useCartStore.getState().addProduct(DRINK as never);
-        await useCartStore.getState().submitOrder(); // pizza added, drink refused
-        await vi.advanceTimersByTimeAsync(31_000);
-        useSessionStore.setState({ session: { ...SESSION } } as never);
-        const drinkLine = useCartStore.getState().items.find((l) => l.productId === 'drink')!;
-        useCartStore.getState().changeQuantity(drinkLine.id, -1);
-        useCartStore.getState().addProduct(FRIES as never);
-        await useCartStore.getState().submitOrder();
+    // 503 may or may not have been written, so it is not a clear refusal (see the next describe).
+    it.runIf(status !== 503)(
+      'a drink the guest deleted after the refusal is never added, sent or charged',
+      async () => {
+        vi.useFakeTimers();
+        try {
+          let orders = 0;
+          let drinkTries = 0;
+          post.mockImplementation(async (url: string, body: { productId?: string }) => {
+            if (url === '/orders') return { id: `o${++orders}` };
+            if (body?.productId === 'drink' && ++drinkTries === 1) throw refuse(status);
+            return {};
+          });
+          useCartStore.getState().addProduct(PIZZA as never);
+          useCartStore.getState().addProduct(DRINK as never);
+          await useCartStore.getState().submitOrder(); // pizza added, drink refused
+          await vi.advanceTimersByTimeAsync(31_000);
+          useSessionStore.setState({ session: { ...SESSION } } as never);
+          const drinkLine = useCartStore.getState().items.find((l) => l.productId === 'drink')!;
+          useCartStore.getState().changeQuantity(drinkLine.id, -1);
+          useCartStore.getState().addProduct(FRIES as never);
+          await useCartStore.getState().submitOrder();
 
-        const drinkSent = calls('/items').filter(
-          ([, b]) => (b as { productId: string }).productId === 'drink'
-        );
-        expect(drinkSent).toHaveLength(1); // only the refused first try, never again
-        expect(productsOn('o1')).toEqual(['pizza', 'drink']);
-        expect(productsOn('o2')).toEqual(['fries']);
-      } finally {
-        vi.useRealTimers();
+          const drinkSent = calls('/items').filter(
+            ([, b]) => (b as { productId: string }).productId === 'drink'
+          );
+          expect(drinkSent).toHaveLength(1); // only the refused first try, never again
+          expect(productsOn('o1')).toEqual(['pizza', 'drink']);
+          expect(productsOn('o2')).toEqual(['fries']);
+        } finally {
+          vi.useRealTimers();
+        }
       }
-    });
+    );
 
     it('a drink the guest kept is added to o1 exactly once, with the same id in both tries', async () => {
       vi.useFakeTimers();
@@ -169,4 +173,131 @@ describe.each([400, 422])('finishing the half-built order is refused with %i', (
     expect(useCartStore.getState().error).toBeTruthy(); // the guest sees it
     expect(useCartStore.getState().lastOrderId).toBeNull();
   });
+});
+
+// No response or a 5xx on add-item: the line may be on the bill with its answer lost. It must not be
+// dropped or changed: replay it with the same id (the server dedupes) and tell the guest.
+describe.each([
+  ['network error', () => Object.assign(new Error('Network Error'), { isAxiosError: true })],
+  ['503', () => refuse(503)],
+])('add-item ends without a clear answer (%s)', (_name, fail) => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    post.mockReset();
+    setLang('sr');
+    useCartStore.getState().reset();
+    useCartStore.setState({
+      isSubmitting: false,
+      rateLimited: false,
+      error: null,
+      errorKey: null,
+      lastOrderId: null,
+    });
+    useSessionStore.setState({ session: { ...SESSION } } as never);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  // 'first' = the pizza (added 0) is the unknown line; 'second' = the drink (added 1).
+  it.each([
+    ['first', 'pizza'],
+    ['second', 'drink'],
+  ])(
+    'the %s line was written, then the guest deleted it: on the bill exactly once, guest told',
+    async (_pos, unknown) => {
+      let tries = 0;
+      post.mockImplementation(async (url: string, body: { productId?: string }) => {
+        if (url === '/orders') return { id: 'o1' };
+        if (body?.productId === unknown && ++tries === 1) throw fail();
+        return {};
+      });
+      useCartStore.getState().addProduct(PIZZA as never);
+      useCartStore.getState().addProduct(DRINK as never);
+      await useCartStore.getState().submitOrder();
+      await vi.advanceTimersByTimeAsync(31_000);
+      const line = useCartStore.getState().items.find((l) => l.productId === unknown)!;
+      useCartStore.getState().changeQuantity(line.id, -1); // deleted
+      await useCartStore.getState().submitOrder();
+
+      const posts = calls('/items').filter(
+        ([, b]) => (b as { productId: string }).productId === unknown
+      );
+      expect(posts).toHaveLength(2); // the lost try and ONE replay
+      expect((posts[0][1] as { id: string }).id).toBe((posts[1][1] as { id: string }).id);
+      expect(useCartStore.getState().errorKey).toBe('order.earlierSent'); // the guest is told
+      expect(calls('/orders')).toHaveLength(1);
+    }
+  );
+
+  it('the unknown line edited (quantity up) by the guest is not changed on the order; the extra is new', async () => {
+    let tries = 0;
+    post.mockImplementation(async (url: string, body: { productId?: string }) => {
+      if (url === '/orders') return { id: `o${calls('/orders').length}` };
+      if (body?.productId === 'pizza' && ++tries === 1) throw fail();
+      return {};
+    });
+    useCartStore.getState().addProduct(PIZZA as never);
+    await useCartStore.getState().submitOrder();
+    await vi.advanceTimersByTimeAsync(31_000);
+    useCartStore.getState().addProduct(PIZZA as never); // 1 -> 2
+    await useCartStore.getState().submitOrder();
+
+    const pizzaOnO1 = calls('/items').filter(
+      ([u, b]) =>
+        String(u).startsWith('/orders/o1/') && (b as { productId: string }).productId === 'pizza'
+    );
+    expect(pizzaOnO1.map(([, b]) => (b as { quantity: number }).quantity)).toEqual([1, 1]);
+    const extra = calls('/items').filter(([u]) => String(u).startsWith('/orders/o2/'));
+    expect(extra.map(([, b]) => (b as { quantity: number }).quantity)).toEqual([1]);
+  });
+});
+
+// 400 is also what a voided, cancelled or closed order answers; the server's own status decides.
+describe('the earlier order is dead (voided, cancelled or closed)', () => {
+  beforeEach(() => {
+    post.mockReset();
+    setLang('sr');
+    useCartStore.getState().reset();
+    useCartStore.setState({
+      isSubmitting: false,
+      rateLimited: false,
+      error: null,
+      errorKey: null,
+      lastOrderId: null,
+    });
+    useSessionStore.setState({ session: { ...SESSION } } as never);
+  });
+
+  it.each(['voided', 'cancelled', 'closed'])(
+    '%s: the attempt is dropped and a new cart goes through',
+    async (state) => {
+      const { apiClient } = await import('@/api/client');
+      (apiClient as unknown as { get: unknown }).get = vi.fn(async () => ({
+        orderStatus: state,
+        itemCounts: {},
+      }));
+      let orders = 0;
+      let drinkTries = 0;
+      post.mockImplementation(async (url: string, body: { productId?: string }) => {
+        if (url === '/orders') return { id: `o${++orders}` };
+        if (body?.productId === 'drink' && ++drinkTries === 1) throw refuse(503);
+        if (
+          url === '/orders/o1/send-to-kitchen' ||
+          (url === '/orders/o1/items' && drinkTries === 2)
+        ) {
+          throw refuse(400); // the dead order refuses everything
+        }
+        return {};
+      });
+      useCartStore.getState().addProduct(PIZZA as never);
+      useCartStore.getState().addProduct(DRINK as never);
+      await useCartStore.getState().submitOrder(); // 503 on the drink
+      useCartStore.getState().addProduct(FRIES as never);
+      await useCartStore.getState().submitOrder(); // finishing o1 -> 400 -> status says dead
+      expect(useCartStore.getState().errorKey).toBe('order.earlierClosed');
+      await useCartStore.getState().submitOrder(); // the guest sends again: a new order
+
+      expect(orders).toBe(2);
+      expect(useCartStore.getState().lastOrderId).toBe('o2');
+    }
+  );
 });
