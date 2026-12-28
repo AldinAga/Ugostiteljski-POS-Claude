@@ -637,6 +637,28 @@ export function registerFiscalRoutes(
       }
 
       const mode = body.fiscalComplianceMode ?? DEFAULT_COMPLIANCE_MODE;
+
+      // Leaving 'required' after a real fiscal receipt exists would let real sales be closed as
+      // non-fiscal, so it is the owner's act only (the same permission as the test mode, which this
+      // would otherwise bypass). The effective mode before the change is read like GET /fiscal/profiles
+      // reads it: no profile at all counts as 'required'. The change itself is recorded as any other.
+      if (mode !== 'required' && options.receiptMode?.hasIssuedRealReceipt(scope)) {
+        const current = fiscalService.listProfiles(scope.tenantId, scope.locationId);
+        const active = current.find((p) => p.active === 1) ?? current[0];
+        const before = active?.fiscal_compliance_mode ?? DEFAULT_COMPLIANCE_MODE;
+        if (before === 'required' && !manager.permissions.has('fiscal.training.manage')) {
+          logger.warn(
+            { profileId: body.id, employeeId: manager.employeeId, deviceId: request.device?.id },
+            'Fiscal compliance downgrade refused: a real fiscal receipt was already issued here'
+          );
+          return reply.status(403).send({
+            code: 'REAL_RECEIPT_ISSUED',
+            error:
+              'Ovde je već izdat pravi fiskalni račun. Prelazak na „nije obveznik“ sme da uradi samo vlasnik.',
+          });
+        }
+      }
+
       let profile;
       let before;
       try {

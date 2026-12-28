@@ -72,6 +72,10 @@ export class ReceiptModeService {
    * location that issued one before this table existed is closed too; the first sighting is
    * written to fiscal_training_state and never undone.
    */
+  hasIssuedRealReceipt(scope: ReceiptScope): boolean {
+    return this.realReceiptIssued(scope);
+  }
+
   private realReceiptIssued(scope: ReceiptScope): boolean {
     const state = this.db
       .prepare(
