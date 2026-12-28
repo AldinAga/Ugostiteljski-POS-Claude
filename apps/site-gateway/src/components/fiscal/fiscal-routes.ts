@@ -334,6 +334,28 @@ export function registerFiscalRoutes(
     }
   );
 
+  // Real bills the till closed but never fiscalised (it crashed or lost power between the payment
+  // and POST /fiscal/invoices), older than a few minutes. Read-only: nothing is issued here; the
+  // till or "Upravljanje lokalom" offers a button per bill, so no receipt is ever issued twice by
+  // a retry. Scoped by tenant and location.
+  gateway.get(
+    '/fiscal/unfiscalized',
+    {
+      schema: {
+        querystring: Type.Object(
+          { olderThanMinutes: Type.Optional(Type.Integer({ minimum: 1, maximum: 1440 })) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const scope = resolveTenantScope(request, reply, {});
+      if (!scope) return reply;
+      const { olderThanMinutes } = request.query as { olderThanMinutes?: number };
+      return reply.send({ bills: fiscalService.listUnfiscalized(scope, olderThanMinutes ?? 5) });
+    }
+  );
+
   // The till's PFR-outage banner: how many accepted documents of THIS location still wait to be
   // sent, how many gave up, and whether the queue counts as degraded. Counts only; no document
   // content and no PFR message (lastError is a category). Scoped by tenant and location in SQL.

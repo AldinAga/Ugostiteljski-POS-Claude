@@ -203,6 +203,14 @@ export function classifyFiscalError(message: string): NonNullable<FiscalQueueSta
   return 'other';
 }
 
+/** A closed real bill that never got its fiscal receipt (see listUnfiscalized). */
+export interface UnfiscalizedBill {
+  orderId: string;
+  tableId: string | null;
+  closedAt: string;
+  totalMinor: number;
+}
+
 /** A document as listed for the till: no image, QR or request payload. */
 export interface FiscalDocumentSummary {
   id: string;
@@ -725,6 +733,43 @@ export class FiscalizationService {
    */
   listRecent(scope: FiscalScope, limit: number): FiscalDocumentSummary[] {
     return this.summaries('1=1', 'DESC', limit, [scope.tenantId, scope.locationId]);
+  }
+
+  /**
+   * Bills closed as real fiscal ones for which no fiscal sale document exists, older than
+   * `olderThanMinutes`: the till closed the bill but never called POST /fiscal/invoices (a crash, a
+   * power-off), so a real sale is on the books with no receipt. A training or non-fiscal bill is not
+   * listed, and neither is a bill whose document exists in ANY state (a waiting or given-up one is
+   * already shown by the queue banner). Nothing is issued here: a person fiscalises each bill from
+   * the till, which holds the items and tenders, so a retry can never issue a second receipt by
+   * itself. Scoped by tenant and location in SQL; a zero-total bill has nothing to fiscalise.
+   */
+  listUnfiscalized(scope: FiscalScope, olderThanMinutes: number, limit = 100): UnfiscalizedBill[] {
+    return this.db
+      .prepare(
+        `SELECT o.id AS orderId, o.table_id AS tableId, o.closed_at AS closedAt,
+                (SELECT COALESCE(SUM(i.line_total_minor), 0) FROM local_order_items i
+                  WHERE i.local_order_id = o.id AND i.status <> 'voided') AS totalMinor
+           FROM local_orders o
+          WHERE o.tenant_id = ? AND o.location_id = ? AND o.closed_at IS NOT NULL
+            AND COALESCE(o.receipt_kind, 'fiscal') = 'fiscal'
+            AND o.closed_at <= datetime('now', ?)
+            AND NOT EXISTS (
+              SELECT 1 FROM fiscal_documents d
+               WHERE d.tenant_id = o.tenant_id AND d.location_id = o.location_id
+                 AND d.order_id = o.id AND d.transaction_type = 'Sale'
+                 AND d.invoice_type = 'Normal' AND d.receipt_kind = 'fiscal')
+            AND (SELECT COALESCE(SUM(i.line_total_minor), 0) FROM local_order_items i
+                  WHERE i.local_order_id = o.id AND i.status <> 'voided') > 0
+          ORDER BY o.closed_at DESC, o.rowid DESC
+          LIMIT ?`
+      )
+      .all(
+        scope.tenantId,
+        scope.locationId,
+        `-${Math.floor(olderThanMinutes)} minutes`,
+        limit
+      ) as UnfiscalizedBill[];
   }
 
   private summaries(

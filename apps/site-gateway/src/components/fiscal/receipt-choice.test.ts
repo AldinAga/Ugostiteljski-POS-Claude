@@ -697,6 +697,68 @@ describe('receipt choice and training mode', () => {
     });
   });
 
+  describe('GET /fiscal/unfiscalized lists real bills closed but never fiscalised', () => {
+    const age = (orderId: string, minutes: number) =>
+      db
+        .prepare(`UPDATE local_orders SET closed_at = datetime('now', ?) WHERE id = ?`)
+        .run(`-${minutes} minutes`, orderId);
+    const listed = async (query = '') =>
+      (
+        (
+          await app.inject({ method: 'GET', url: `/fiscal/unfiscalized${query}`, headers: device })
+        ).json().bills as Array<{ orderId: string; totalMinor: number }>
+      ).map((b) => b.orderId);
+
+    it('lists a bill closed as real with no document once it is older than the window, and drops it when fiscalised', async () => {
+      const id = newOrder();
+      await pay(id, 480); // closed as fiscal; the till "crashes" before POST /fiscal/invoices
+      expect(await listed()).toEqual([]); // fresh: the till may still be on its way
+      age(id, 10);
+      const res = await app.inject({ method: 'GET', url: '/fiscal/unfiscalized', headers: device });
+      expect(res.json().bills).toEqual([
+        { orderId: id, tableId: null, closedAt: expect.any(String), totalMinor: 480 },
+      ]);
+      expect(await listed('?olderThanMinutes=60')).toEqual([]); // the window is the caller's
+      expect((await invoice(id)).statusCode).toBe(201);
+      expect(await listed()).toEqual([]);
+      expect(realPfrCalls).toBe(1); // listing issued nothing; the one call is the till's own
+    });
+
+    it('a document in any state counts as fiscalised, a waiting one included (the queue banner shows it)', async () => {
+      const id = newOrder();
+      await pay(id, 480);
+      age(id, 10);
+      db.prepare(
+        `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type, total_amount_minor, status, receipt_kind)
+         VALUES ('d-w', ?, ?, ?, 'Normal', 'Sale', 480, 'failed_retryable', 'fiscal')`
+      ).run(TENANT, LOCATION, id);
+      expect(await listed()).toEqual([]);
+    });
+
+    it('training, non-fiscal and open bills are never listed', async () => {
+      const real = newOrder();
+      await pay(real, 480);
+      age(real, 10);
+      await training(true);
+      const trained = newOrder();
+      await pay(trained, 480);
+      age(trained, 10);
+      const nonFiscal = newOrder();
+      await pay(nonFiscal, 480, 'non_fiscal');
+      age(nonFiscal, 10);
+      newOrder(); // open
+      expect(await listed()).toEqual([real]);
+    });
+
+    it('another location never sees this location bills', async () => {
+      const id = newOrder();
+      await pay(id, 480);
+      age(id, 10);
+      db.prepare(`UPDATE local_orders SET location_id = 'loc-elsewhere' WHERE id = ?`).run(id);
+      expect(await listed()).toEqual([]);
+    });
+  });
+
   describe('a void of an item that settles the bill closes it WITH a receipt kind', () => {
     const clerk = () => as('clerk-1', ['orders.add_item']);
     /** A bill of two lines, 200 + 280, with 200 paid on account. */
