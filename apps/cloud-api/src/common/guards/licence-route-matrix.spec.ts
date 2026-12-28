@@ -32,9 +32,13 @@ import { MODULE_KEY } from './module.decorator';
 import { collectDependencyChain } from './module-access';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { ALLOW_LAPSED_LICENCE_KEY } from './lapsed-licence.decorator';
+import { ALLOW_STORNO_LICENCE_KEY } from './storno-licence.decorator';
 import { ALLOW_BLOCKED_LICENCE_KEY } from './blocked-licence.decorator';
 
-type RouteClass = 'bypass' | 'locked' | 'expiry-read' | 'till';
+/** The only two routes that open for a storno under an expired or suspended licence (owner, 2026-12-28). */
+const STORNO_ROUTES = ['POST /auth/approval-assertion', 'POST /auth/gateway-assertion'];
+
+type RouteClass = 'bypass' | 'locked' | 'expiry-read' | 'till' | 'storno';
 
 interface Route {
   id: string;
@@ -154,13 +158,16 @@ function routes(): Route[] {
         const bypass = flag(SKIP_AUTH_KEY) || flag(SKIP_LICENCE_KEY);
         const blocked = Reflect.getMetadata(ALLOW_BLOCKED_LICENCE_KEY, fn) === true;
         const lapsed = Reflect.getMetadata(ALLOW_LAPSED_LICENCE_KEY, fn) === true;
+        const storno = Reflect.getMetadata(ALLOW_STORNO_LICENCE_KEY, fn) === true;
         const cls: RouteClass = bypass
           ? 'bypass'
-          : blocked
-            ? 'till'
-            : lapsed
-              ? 'expiry-read'
-              : 'locked';
+          : storno
+            ? 'storno'
+            : blocked
+              ? 'till'
+              : lapsed
+                ? 'expiry-read'
+                : 'locked';
         const module = (Reflect.getMetadata(MODULE_KEY, fn) ??
           Reflect.getMetadata(MODULE_KEY, ctrl)) as string | undefined;
         for (const s of Array.isArray(sub) ? sub : [sub]) {
@@ -230,6 +237,15 @@ describe('licence route matrix', () => {
     }
   });
 
+  it('exactly the two storno routes carry the storno marker', () => {
+    expect(
+      all
+        .filter((r) => r.cls === 'storno')
+        .map((r) => r.id)
+        .sort()
+    ).toEqual(STORNO_ROUTES);
+  });
+
   it('the class of every route agrees with the recorded decisions (a new route has to be classified)', () => {
     const recorded = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, 'lapsed-licence-locked-routes.json'), 'utf8')
@@ -237,7 +253,8 @@ describe('licence route matrix', () => {
     const wrong = all
       .filter((r) => {
         if (r.cls === 'bypass') return !recorded.bypassLicence.includes(r.id);
-        if (r.cls === 'locked') return !recorded.locked.includes(r.id);
+        // storno routes are recorded as locked: the storno marker is a separate, narrower exception.
+        if (r.cls === 'locked' || r.cls === 'storno') return !recorded.locked.includes(r.id);
         // Marked routes are the ones the recorded file does NOT list as locked or bypassing.
         return recorded.locked.includes(r.id) || recorded.bypassLicence.includes(r.id);
       })
@@ -278,6 +295,8 @@ describe('licence route matrix', () => {
       const err = await run(r, state.licence);
       let expected: 'pass' | 'locked';
       if (!state.lock || r.cls === 'bypass') expected = 'pass';
+      else if (r.cls === 'storno')
+        expected = ['expired', 'suspended'].includes(state.lock.reason ?? '') ? 'pass' : 'locked';
       else if (r.cls === 'till') expected = state.till ? 'pass' : 'locked';
       else if (r.cls === 'expiry-read') expected = state.lapsedReadable ? 'pass' : 'locked';
       else expected = 'locked';
