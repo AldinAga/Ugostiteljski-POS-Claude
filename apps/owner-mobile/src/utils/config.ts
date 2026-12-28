@@ -33,6 +33,7 @@ assertProductionConfig(
   {
     EXPO_PUBLIC_APP_ENV: process.env.EXPO_PUBLIC_APP_ENV,
     EXPO_PUBLIC_EAS_PROJECT_ID: process.env.EXPO_PUBLIC_EAS_PROJECT_ID,
+    EXPO_PUBLIC_WEB_BUILD: process.env.EXPO_PUBLIC_WEB_BUILD,
   },
   process.env.EXPO_PUBLIC_API_URL || fromExtra('apiUrl')
 );
