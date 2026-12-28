@@ -10,6 +10,7 @@ import {
   normalizeReason,
   type LicenceReason,
 } from '../licence/reasonTexts';
+import { DAY_MS, belgradeOffsetMs } from './belgradeTime';
 
 export type LicenseState = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
@@ -40,8 +41,6 @@ export const isKnownState = (state: unknown): state is LicenseState =>
 
 export type WarningLevel = 'none' | 'd14' | 'd7' | 'd1' | 'expired';
 
-const DAY_MS = 86_400_000;
-
 /** Serbian names for known limit keys; any other key is shown raw. */
 const LIMIT_LABELS: Record<string, string> = {
   locations: 'Lokacije',
@@ -66,24 +65,6 @@ export function warningLevel(days: number | null): WarningLevel {
   if (days <= 7) return 'd7';
   if (days <= 14) return 'd14';
   return 'none';
-}
-
-/** 01:00 UTC on the last Sunday of the month: when EU summer time starts (March) and ends (October). */
-function lastSundayAt01Utc(year: number, month: number): number {
-  const lastDay = new Date(Date.UTC(year, month + 1, 0));
-  return Date.UTC(year, month, lastDay.getUTCDate() - lastDay.getUTCDay(), 1);
-}
-
-/**
- * Europe/Belgrade's offset from UTC in ms: +1 h in winter, +2 h from the last Sunday of March to
- * the last Sunday of October. Worked out by hand because Hermes may lack the ICU data for
- * `timeZone` (see freshness.ts); the licence is the shop's, so its dates follow the shop's day.
- */
-function belgradeOffsetMs(at: Date): number {
-  const t = at.getTime();
-  const year = at.getUTCFullYear();
-  const summer = t >= lastSundayAt01Utc(year, 2) && t < lastSundayAt01Utc(year, 9);
-  return (summer ? 2 : 1) * 3_600_000;
 }
 
 /** dd.mm.gggg. in Europe/Belgrade, whatever time zone the phone is set to. */
