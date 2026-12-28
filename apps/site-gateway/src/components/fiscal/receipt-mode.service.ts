@@ -9,8 +9,9 @@ import { DEFAULT_COMPLIANCE_MODE } from '@platform/fiscal-rs';
  * fiscal receipt, so the debt can be seen and fiscalised by hand later, and it may run in a test
  * mode whose documents say so and never reach a real PFR. It must never become a way to skip
  * fiscalisation of real, paid turnover:
- *  - 'non_fiscal' closes a bill only in training mode AND only where the location is not an
- *    obligor (compliance mode 'optional'); a 'required' location has no such path at all;
+ *  - 'non_fiscal' closes a bill when the location is in training mode OR is not an obligor
+ *    (compliance mode 'optional'). An obligor ('required', or no profile) therefore gets it only
+ *    while training, which ends for good with its first real fiscal receipt; a non-obligor always;
  *  - training can be on only until the location has issued one real fiscal receipt, after which it
  *    is off for good (closed_at is written once and never cleared);
  *  - only the owner switches it (the route asks for fiscal.training.manage) and each switch is
@@ -154,7 +155,9 @@ export class ReceiptModeService {
       trainingMode,
       trainingAvailable,
       complianceMode,
-      canChooseNonFiscal: trainingMode && complianceMode === 'optional',
+      // Either condition is enough: an obligor ('required', or no profile) only while training; a
+      // non-obligor ('optional') always, and then 'fiscal' stays available when a device exists.
+      canChooseNonFiscal: trainingMode || complianceMode === 'optional',
     };
   }
 
@@ -212,7 +215,7 @@ export class ReceiptModeService {
       if (!status.canChooseNonFiscal || hasFiscal) {
         throw new ReceiptModeError(
           'NON_FISCAL_NOT_ALLOWED',
-          'Nefiskalni račun nije dozvoljen: moguć je samo u test režimu objekta koji nije obveznik.'
+          'Nefiskalni račun nije dozvoljen: obveznik ga može izdati samo u test režimu, neobveznik uvek.'
         );
       }
       return 'non_fiscal';

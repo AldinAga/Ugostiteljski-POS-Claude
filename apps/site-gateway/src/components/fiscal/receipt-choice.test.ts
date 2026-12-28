@@ -24,10 +24,10 @@ import { registerReceiptRoutes } from './receipt-routes.js';
 
 /**
  * Fiscal or non-fiscal receipt, and the training mode behind it, through the real routes and a real
- * SQLite schema. The rule under test: a non-fiscal close exists only in training mode at a location
- * that is not an obligor ('optional'); a 'required' location has no way to close a bill without
- * fiscalising it; training ends for good with the first real receipt; every switch and every
- * pro-forma leaves a record.
+ * SQLite schema. The rule under test: a non-fiscal close exists in training mode OR at a location
+ * that is not an obligor ('optional'). An obligor ('required', or no profile) gets it only while
+ * training, so once training has ended for good (the first real receipt) it has no way to close a
+ * bill without fiscalising it; every switch and every pro-forma leaves a record.
  */
 
 const TENANT = 'tenant-rc';
@@ -171,7 +171,7 @@ describe('receipt choice and training mode', () => {
         trainingMode: false,
         trainingAvailable: true,
         complianceMode: 'optional',
-        canChooseNonFiscal: false,
+        canChooseNonFiscal: true, // a non-obligor may always choose it
       });
       const res = await training(true);
       expect(res.statusCode).toBe(200);
@@ -226,7 +226,7 @@ describe('receipt choice and training mode', () => {
       expect(await mode()).toMatchObject({
         trainingMode: false,
         trainingAvailable: false,
-        canChooseNonFiscal: false,
+        canChooseNonFiscal: true, // still true only because this location is a non-obligor
       });
       // Stays closed even if the evidence row were gone: the closing is its own record.
       db.prepare('DELETE FROM fiscal_documents').run();
@@ -292,9 +292,18 @@ describe('receipt choice and training mode', () => {
       expect(realPfrCalls).toBe(1);
     });
 
-    it('a required location has NO way to close without fiscalising, even in training: 409, and nothing is written', async () => {
+    it('a required location (an obligor) may close non-fiscal while it is training', async () => {
       setProfile('required');
       await training(true);
+      const res = await pay(newOrder(), 480, 'non_fiscal');
+      expect(res.statusCode).toBe(201);
+      expect(res.json().receiptKind).toBe('non_fiscal');
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_documents')).toBe(0);
+      expect(realPfrCalls).toBe(0);
+    });
+
+    it('a required location outside training has NO way to close without fiscalising: 409, nothing written', async () => {
+      setProfile('required');
       const id = newOrder();
       const res = await pay(id, 480, 'non_fiscal');
       expect(res.statusCode).toBe(409);
@@ -304,20 +313,38 @@ describe('receipt choice and training mode', () => {
       expect((await mode()).canChooseNonFiscal).toBe(false);
     });
 
-    it('an optional location outside training is refused too (the choice needs both)', async () => {
-      const id = newOrder();
-      const res = await pay(id, 480, 'non_fiscal');
+    it('a required location loses the choice for good with its first real receipt, even if training was on', async () => {
+      setProfile('required');
+      await training(true);
+      db.prepare(
+        `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type,
+           total_amount_minor, invoice_number, status, receipt_kind)
+         VALUES ('d-real', ?, ?, 'o-x', 'Normal', 'Sale', 100, 'REAL-9', 'succeeded', 'fiscal')`
+      ).run(TENANT, LOCATION);
+      const res = await pay(newOrder(), 480, 'non_fiscal');
       expect(res.statusCode).toBe(409);
       expect(res.json().code).toBe('NON_FISCAL_NOT_ALLOWED');
       expect(count('SELECT COUNT(*) AS c FROM local_payments')).toBe(0);
+      expect((await training(true)).statusCode).toBe(409); // and training cannot be switched back on
     });
 
-    it('a location with no profile is treated as required: no non-fiscal path', async () => {
+    it('an optional location (a non-obligor) may close non-fiscal outside training, and fiscal stays available', async () => {
+      const nonFiscal = await pay(newOrder(), 480, 'non_fiscal');
+      expect(nonFiscal.statusCode).toBe(201);
+      expect(nonFiscal.json()).toMatchObject({ receiptKind: 'non_fiscal', trainingMode: false });
+      expect(count('SELECT COUNT(*) AS c FROM fiscal_documents')).toBe(0);
+
+      const fiscalId = newOrder();
+      expect((await pay(fiscalId, 480, 'fiscal')).json().receiptKind).toBe('fiscal');
+      expect((await invoice(fiscalId)).json().document.invoice_number).toBe('REAL-1');
+    });
+
+    it('a location with no profile is treated as required: non-fiscal only while training', async () => {
       db.prepare('DELETE FROM fiscal_profiles').run();
-      await training(true);
       expect((await mode()).complianceMode).toBe('required');
-      const res = await pay(newOrder(), 480, 'non_fiscal');
-      expect(res.statusCode).toBe(409);
+      expect((await pay(newOrder(), 480, 'non_fiscal')).statusCode).toBe(409);
+      await training(true);
+      expect((await pay(newOrder(), 480, 'non_fiscal')).statusCode).toBe(201);
     });
 
     it('non-fiscal asked on a part-payment is a 400 and nothing is written; fiscal on a part-payment is ignored', async () => {
@@ -348,6 +375,7 @@ describe('receipt choice and training mode', () => {
     });
 
     it('a refused choice leaves the payment unrecorded, so a retry with the fiscal choice still closes it', async () => {
+      setProfile('required');
       const id = newOrder();
       expect((await pay(id, 480, 'non_fiscal')).statusCode).toBe(409);
       const retry = await pay(id, 480, 'fiscal');
