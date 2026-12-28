@@ -163,8 +163,11 @@ describe('retry with idempotency keys', () => {
     const fresh = await import('./cart');
     fresh.useCartStore.getState().addProduct(product); // quantity changes -> new signature
     await fresh.useCartStore.getState().submitOrder();
+    // The first send may have gone through, so the earlier order is finished FIRST (same order id,
+    // its own key) and only then is the extra quantity sent as ONE new order: nothing is cooked twice.
+    expect(post.mock.calls[0][0]).toBe('/orders/o1/send-to-kitchen');
     expect(post.mock.calls.filter((c) => c[0] === '/orders')).toHaveLength(1);
-    expect(post.mock.calls[0][0]).toBe('/orders');
+    expect(post.mock.calls.findIndex((c) => c[0] === '/orders')).toBeGreaterThan(0);
   });
 
   it('an attempt saved for table A is never resumed at table B, even with a byte-identical cart', async () => {
