@@ -655,6 +655,59 @@ describe('receipt choice and training mode', () => {
     });
   });
 
+  describe('a bill that has its own real fiscal document never closes as training', () => {
+    // The cloud refuses a 'training' close on a bill it already fiscalised, so the gateway must
+    // not send one. Training is a property of the location, but a real document of THIS bill, in
+    // any state it can be in, ends or suspends it, and the event then says 'fiscal'.
+    const switchOnDirectly = () =>
+      db
+        .prepare(
+          `INSERT INTO fiscal_training_state (tenant_id, location_id, enabled) VALUES (?, ?, 1)`
+        )
+        .run(TENANT, LOCATION);
+    const realDoc = (orderId: string, status: string, number: string | null) =>
+      db
+        .prepare(
+          `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type,
+             total_amount_minor, status, receipt_kind, invoice_number)
+           VALUES (?, ?, ?, ?, 'Advance', 'Sale', 480, ?, 'fiscal', ?)`
+        )
+        .run(`d-${status}`, TENANT, LOCATION, orderId, status, number);
+    const closingKind = (orderId: string) =>
+      (
+        db
+          .prepare(
+            `SELECT payload FROM outbox WHERE event_type = 'order.payment_recorded.offline'
+                AND aggregate_id = ? ORDER BY rowid`
+          )
+          .all(orderId) as Array<{ payload: string }>
+      )
+        .map((r) => JSON.parse(r.payload))
+        .at(-1)?.receiptKind;
+
+    it.each([
+      ['waiting for the PFR', 'pending', null],
+      ['retrying', 'failed_retryable', null],
+      ['given up (it may have been issued)', 'failed_terminal', null],
+      ['issued', 'succeeded', 'REAL-77'],
+    ])('a real document that is %s', async (_label, status, number) => {
+      switchOnDirectly();
+      const orderId = newOrder();
+      realDoc(orderId, status, number);
+      const res = await pay(orderId, 480);
+      expect(res.statusCode).toBe(201);
+      expect(res.json().receiptKind).toBe('fiscal');
+      expect(closingKind(orderId)).toBe('fiscal');
+    });
+
+    it('control: with no real document anywhere the same bill does close as training', async () => {
+      switchOnDirectly();
+      const orderId = newOrder();
+      expect((await pay(orderId, 480)).json().receiptKind).toBe('training');
+      expect(closingKind(orderId)).toBe('training');
+    });
+  });
+
   describe('what a training document sends to the cloud', () => {
     const fiscalEvents = () =>
       db
