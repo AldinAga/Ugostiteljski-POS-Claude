@@ -28,6 +28,8 @@ vi.mock('@/components/LicenceExpiryBanner', () => ({
   LicenceExpiryBanner: () => <div data-testid="expiry-banner" />,
 }));
 
+vi.mock('@/components/TrialBadge', () => ({ TrialBadge: () => <div data-testid="trial-badge" /> }));
+
 import { App } from './App';
 import { useAuthStore, usePairingStore } from '@/stores';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
@@ -74,5 +76,7 @@ describe('App shell', () => {
       root.render(<App />);
     });
     expect(host.querySelector('[data-testid="expiry-banner"]') !== null).toBe(shown);
+    // The trial mark shares the slot: on the till's screens, never on the guest mirror or pairing.
+    expect(host.querySelector('[data-testid="trial-badge"]') !== null).toBe(shown);
   });
 });
