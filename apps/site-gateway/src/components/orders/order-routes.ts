@@ -816,6 +816,10 @@ function toSummaryResponse(
     paidMinor: summary.paidMinor,
     remainingMinor: summary.remainingMinor,
     closed: summary.closed,
+    // What the closing was, from the bill itself, so a second till that did not take the closing
+    // payment still prints the right thing. null while the bill is open (or closed before the
+    // receipt choice existed).
+    receiptKind: order.receipt_kind ?? null,
     payments: summary.payments.map((p) => toPaymentResponse(localOrderService, order, p)),
     itemBalances: localOrderService.getItemBalances(order.id),
   };

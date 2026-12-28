@@ -384,6 +384,33 @@ describe('receipt choice and training mode', () => {
     });
   });
 
+  describe('GET /orders/:id/payments carries the closing receipt kind', () => {
+    const read = async (id: string) =>
+      (await app.inject({ method: 'GET', url: `/orders/${id}/payments`, headers: device })).json();
+
+    it('null while open, then the kind the bill was closed with, readable by any till', async () => {
+      const open = newOrder(480);
+      await pay(open, 200); // part-payment: still open
+      expect(await read(open)).toMatchObject({ closed: false, receiptKind: null });
+
+      const real = newOrder();
+      await pay(real, 480);
+      expect(await read(real)).toMatchObject({ closed: true, receiptKind: 'fiscal' });
+
+      const nonFiscal = newOrder();
+      await pay(nonFiscal, 480, 'non_fiscal'); // the location is a non-obligor
+      expect(await read(nonFiscal)).toMatchObject({ closed: true, receiptKind: 'non_fiscal' });
+
+      await training(true);
+      const trained = newOrder();
+      await pay(trained, 480);
+      expect(await read(trained)).toMatchObject({ closed: true, receiptKind: 'training' });
+      // Switching training off afterwards does not rewrite what the bill was.
+      await training(false);
+      expect(await read(trained)).toMatchObject({ receiptKind: 'training' });
+    });
+  });
+
   describe('pro-forma', () => {
     it('shows the bill with the money in one reading, closes nothing, calls no PFR, and records who printed it', async () => {
       const id = newOrder(480);
