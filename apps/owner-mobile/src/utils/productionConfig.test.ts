@@ -99,3 +99,36 @@ describe('assertProductionConfig', () => {
     expect(isProductionBuild({ NODE_ENV: 'production' })).toBe(false);
   });
 });
+
+describe('web izvoz (EXPO_PUBLIC_WEB_BUILD=1)', () => {
+  const web = (url: string | undefined, extra: Record<string, string | undefined> = {}) => ({
+    EXPO_PUBLIC_APP_ENV: 'production',
+    EXPO_PUBLIC_WEB_BUILD: '1',
+    EXPO_PUBLIC_API_URL: url,
+    ...extra,
+  });
+  it('relativna /api/backend prolazi, bez EAS project id-a', () => {
+    expect(() => assertProductionConfig(web('/api/backend'))).not.toThrow();
+    expect(() => assertProductionConfig(web('/api/backend/'))).not.toThrow();
+  });
+  it('https produkcijski URL prolazi', () => {
+    expect(() => assertProductionConfig(web(good))).not.toThrow();
+  });
+  it.each([
+    ['http', 'http://api-pos.ald1n.com/api/v1'],
+    ['localhost', 'https://localhost:3000/api/v1'],
+    ['prazno', ''],
+    ['nepodešeno', undefined],
+    ['druga relativna putanja', '/api/v1'],
+    ['relativna sa hostom', '//evil.tld/api/backend'],
+    ['prefiks /api/backend', '/api/backendx'],
+  ])('i dalje odbija: %s', (_n, url) => {
+    expect(() => assertProductionConfig(web(url))).toThrow(/produkcijska konfiguracija/);
+  });
+  it('nativni production build (bez web oznake) odbija relativnu adresu i traži EAS id', () => {
+    expect(() => assertProductionConfig(prod('/api/backend'))).toThrow(/EXPO_PUBLIC_API_URL/);
+    expect(() => assertProductionConfig(web(good, { EXPO_PUBLIC_WEB_BUILD: undefined }))).toThrow(
+      /EXPO_PUBLIC_EAS_PROJECT_ID/
+    );
+  });
+});

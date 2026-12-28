@@ -53,6 +53,29 @@ describe('useBoardSync new-order sound', () => {
     expect(playNewOrderSound).toHaveBeenCalledTimes(1);
   });
 
+  it('beeps and announces tickets that arrived while the link was down, once, when the board is back', () => {
+    const seen: number[] = [];
+    const on = (e: Event) =>
+      seen.push((e as CustomEvent<{ incoming: unknown[] }>).detail.incoming.length);
+    window.addEventListener('kds:board-changed', on);
+    renderHook(() => useBoardSync());
+    const { setBoard } = useKDSStore.getState();
+
+    act(() => setBoard(board('a')));
+    // The link drops: the screen keeps its stale board and says so; nothing new can arrive.
+    act(() => useKDSStore.setState({ isConnected: false, readFailed: true }));
+    expect(playNewOrderSound).not.toHaveBeenCalled();
+
+    // Two tickets were sent meanwhile; the first snapshot after the outage carries both.
+    act(() => setBoard(board('a', 'b', 'c')));
+    window.removeEventListener('kds:board-changed', on);
+    expect(playNewOrderSound).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual([2]);
+
+    act(() => setBoard(board('a', 'b', 'c')));
+    expect(playNewOrderSound).toHaveBeenCalledTimes(1);
+  });
+
   it('is completely silent when the sound switch is off', () => {
     useSettingsStore.setState({ soundEnabled: false });
     renderHook(() => useBoardSync());

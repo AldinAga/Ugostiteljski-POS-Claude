@@ -94,50 +94,59 @@ describe('settleLocationReports (one location forbidden)', () => {
   });
 });
 
-describe('business-date edges (local calendar, device timezone)', () => {
-  it('uses the local day just before and just after midnight', () => {
-    expect(toBusinessDate(new Date(2026, 11, 9, 23, 59, 59, 999))).toBe('2026-12-09');
-    expect(toBusinessDate(new Date(2026, 11, 10, 0, 0, 0, 0))).toBe('2026-12-10');
+describe('business-date edges (Europe/Belgrade calendar)', () => {
+  it('uses the Belgrade day just before and just after midnight', () => {
+    expect(toBusinessDate(new Date('2026-12-09T23:59:59.999+01:00'))).toBe('2026-12-09');
+    expect(toBusinessDate(new Date('2026-12-10T00:00:00.000+01:00'))).toBe('2026-12-10');
   });
 
   it('crosses the year boundary 31 Dec -> 1 Jan', () => {
-    expect(presetRange(7, new Date(2027, 0, 3))).toEqual({ from: '2026-12-28', to: '2027-01-03' });
-    expect(presetRange(1, new Date(2026, 11, 31, 23, 59))).toEqual({
+    expect(presetRange(7, new Date('2027-01-03T00:00:00.000+01:00'))).toEqual({
+      from: '2026-12-28',
+      to: '2027-01-03',
+    });
+    expect(presetRange(1, new Date('2026-12-31T23:59:00.000+01:00'))).toEqual({
       from: '2026-12-31',
       to: '2026-12-31',
     });
   });
 
   it('includes the leap day 29 Feb in a leap year and skips it otherwise', () => {
-    expect(presetRange(7, new Date(2028, 2, 3))).toEqual({ from: '2028-02-26', to: '2028-03-03' });
-    expect(presetRange(7, new Date(2027, 2, 3))).toEqual({ from: '2027-02-25', to: '2027-03-03' });
-    expect(toBusinessDate(new Date(2028, 1, 29))).toBe('2028-02-29');
+    expect(presetRange(7, new Date('2028-03-03T00:00:00.000+01:00'))).toEqual({
+      from: '2028-02-26',
+      to: '2028-03-03',
+    });
+    expect(presetRange(7, new Date('2027-03-03T00:00:00.000+01:00'))).toEqual({
+      from: '2027-02-25',
+      to: '2027-03-03',
+    });
+    expect(toBusinessDate(new Date('2028-02-29T00:00:00.000+01:00'))).toBe('2028-02-29');
   });
 
   it('does not skip or repeat a day across DST changes (EU and US dates)', () => {
     // Local-calendar arithmetic must hold even when a day is 23h or 25h long.
     // Shortly after midnight is the worst case for ms-based subtraction.
-    expect(presetRange(3, new Date(2026, 2, 29, 0, 30))).toEqual({
+    expect(presetRange(3, new Date('2026-03-29T00:30:00.000+01:00'))).toEqual({
       from: '2026-03-27',
       to: '2026-03-29',
     });
-    expect(presetRange(3, new Date(2026, 2, 30, 0, 30))).toEqual({
+    expect(presetRange(3, new Date('2026-03-30T00:30:00.000+02:00'))).toEqual({
       from: '2026-03-28',
       to: '2026-03-30',
     });
-    expect(presetRange(3, new Date(2026, 9, 25, 0, 30))).toEqual({
+    expect(presetRange(3, new Date('2026-10-25T00:30:00.000+02:00'))).toEqual({
       from: '2026-10-23',
       to: '2026-10-25',
     });
-    expect(presetRange(3, new Date(2026, 9, 26, 0, 30))).toEqual({
+    expect(presetRange(3, new Date('2026-10-26T00:30:00.000+01:00'))).toEqual({
       from: '2026-10-24',
       to: '2026-10-26',
     });
-    expect(presetRange(3, new Date(2026, 2, 9, 0, 30))).toEqual({
+    expect(presetRange(3, new Date('2026-03-09T00:30:00.000+01:00'))).toEqual({
       from: '2026-03-07',
       to: '2026-03-09',
     });
-    expect(presetRange(3, new Date(2026, 10, 2, 0, 30))).toEqual({
+    expect(presetRange(3, new Date('2026-11-02T00:30:00.000+01:00'))).toEqual({
       from: '2026-10-31',
       to: '2026-11-02',
     });

@@ -89,9 +89,10 @@ function stamps(g: Gw) {
  * The allow-listed routes that finish an open bill. The lock reads the action from the method and
  * path only (an X-Action header opens nothing), so the tests name the real route.
  */
-const ROUTE_OF_ACTION: Record<string, string> = {
-  close_order: '/orders/o-1/payments',
-  print_receipt: '/print/jobs',
+const ROUTE_OF_ACTION: Record<string, { method: string; url: string }> = {
+  close_order: { method: 'POST', url: '/orders/o-1/payments' },
+  print_receipt: { method: 'POST', url: '/print/jobs' },
+  kds_bump: { method: 'PATCH', url: '/api/backend/kds/items/i-1/bump' },
 };
 
 /** What the till gets back for a business write: null = let through, else the 423 body. */
@@ -99,11 +100,9 @@ async function write(g: Gw, action?: string): Promise<any | null> {
   let status = 0;
   let body: any = null;
   await g.hardLock.hardLockMiddleware(
-    {
-      method: 'POST',
-      url: action ? ROUTE_OF_ACTION[action]! : '/api/orders',
-      headers: {},
-    },
+    action
+      ? { ...ROUTE_OF_ACTION[action]!, headers: {} }
+      : { method: 'POST', url: '/api/orders', headers: {} },
     {
       code: (n: number) => ({
         send: (b: unknown) => {
@@ -480,5 +479,121 @@ describe('state: rotated key', () => {
     expect(g.store.getKeySet()?.keys.map((k) => k.key_id)).toContain('key-2');
     expect(g.licence.evaluate().state).toBe('VALID');
     expect((await g.hardLock.forceRefresh()).isLocked).toBe(false);
+  });
+});
+
+describe('state: trial follows the dates like an active subscription', () => {
+  it('VALID inside the term and GRACE after valid_until: the till and the kitchen keep working', async () => {
+    const g = await activated({ subscriptionStatus: 'trial' });
+    expect(g.licence.evaluate()).toMatchObject({ state: 'VALID' });
+    expect(g.licence.decide('orders')).toEqual({ allowed: true, reason: 'ok' });
+    expect(g.licence.decide('kds')).toEqual({ allowed: true, reason: 'ok' });
+    expect(await g.hardLock.forceRefresh()).toMatchObject({ isLocked: false, reasonCode: 'OK' });
+    expect(await write(g)).toBeNull();
+
+    const { valid, grace } = stamps(g);
+    nowMs = valid + 1;
+    expect(g.licence.evaluate().state).toBe('GRACE');
+    expect(g.licence.decide('orders')).toEqual({ allowed: true, reason: 'grace' });
+    const state = await g.hardLock.forceRefresh();
+    expect(state).toMatchObject({ isLocked: false, reasonCode: 'OK' });
+    expect(state.reason).toBe(`Licenca je istekla ${sr(valid)}; rad je dozvoljen do ${sr(grace)}.`);
+    expect(await write(g)).toBeNull();
+  });
+
+  it('past grace_until it is a plain expiry, the same lock an active licence gets', async () => {
+    const g = await activated({ subscriptionStatus: 'trial' });
+    nowMs = stamps(g).grace + 1;
+    expect(g.licence.evaluate().state).toBe('EXPIRED');
+    expect(await g.hardLock.forceRefresh()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'ENTITLEMENT_EXPIRED',
+    });
+    expect(await write(g)).toMatchObject({ reasonCode: 'ENTITLEMENT_EXPIRED' });
+  });
+});
+
+describe('state: a licence the verifier refuses for another reason than its signature', () => {
+  const installationId = (g: Gw) => g.store.getInstallationId()!;
+  const store = (envelope: unknown) =>
+    db.prepare('UPDATE installation_licence SET envelope = ?').run(JSON.stringify(envelope));
+
+  const cases: Array<[string, (g: Gw) => Promise<unknown>]> = [
+    [
+      'bad_format',
+      // A licence whose shape is wrong (modules is not a list): refused before any signature check.
+      async (g) => {
+        const env = JSON.parse(JSON.stringify(g.store.getEnvelope()));
+        env.payload.modules = 'orders';
+        return env;
+      },
+    ],
+    [
+      'bad_dates',
+      // Signed by the real key, but the term runs 100 days from issue: past the kit's 90-day ceiling.
+      async (g) =>
+        double.signFor(installationId(g), {
+          validUntil: new Date(nowMs + 100 * DAY),
+          graceUntil: new Date(nowMs + 101 * DAY),
+        }),
+    ],
+    [
+      'stale_revision',
+      // The old licence (revision 1) put back after revision 2 was accepted: a replay of the past.
+      async (g) => {
+        const old = JSON.parse(JSON.stringify(g.store.getEnvelope()));
+        double.reissue({});
+        await g.licence.refreshLicence();
+        expect(g.store.getEnvelope()!.payload.revision).toBe(2);
+        return old;
+      },
+    ],
+  ];
+
+  it.each(cases)(
+    '%s locks the till, keeps closing an open bill open, and switches modules off',
+    async (reason, make) => {
+      const g = await activated();
+      store(await make(g));
+
+      expect(g.licence.evaluate()).toMatchObject({ state: 'INVALID', reason });
+      const state = await g.hardLock.forceRefresh();
+      expect(state).toMatchObject({ isLocked: true, reasonCode: 'ENTITLEMENT_MISSING' });
+      expect(state.reason).toMatch(/^Licenca nije važeća/);
+      expect(await write(g)).toMatchObject({ reasonCode: 'ENTITLEMENT_MISSING' });
+      expect(await write(g, 'close_order')).toBeNull();
+      expect(g.licence.decide('orders')).toEqual({ allowed: false, reason: 'invalid_license' });
+      expect(g.modules.resolve({ tenantId: 't', moduleKey: 'kds' })).toMatchObject({
+        enabled: false,
+        reason: 'NO_VALID_ENTITLEMENT',
+      });
+    }
+  );
+});
+
+describe('owner decision: an expired licence still lets an EXISTING bill be finished, in either expiry_mode', () => {
+  // The kit answers expired_hard_lock for every action in hard_lock mode, but the gateway's write
+  // gate does not read expiry_mode: the allow-list (close_order, print_receipt, kds_bump) passes
+  // after grace_until in both modes, so a bill already on the table is never stranded. That is the
+  // owner's decision. A new order is refused in both; if someone makes the gate follow expiry_mode,
+  // this test must fail and the decision be taken again.
+  it.each(['safe_mode', 'hard_lock'] as const)('%s', async (expiryMode) => {
+    const g = await activated({ expiryMode });
+    nowMs = stamps(g).grace + 1;
+    expect(await g.hardLock.forceRefresh()).toMatchObject({
+      isLocked: true,
+      reasonCode: 'ENTITLEMENT_EXPIRED',
+    });
+
+    expect(await write(g)).toMatchObject({ reasonCode: 'ENTITLEMENT_EXPIRED' });
+    expect(await write(g, 'close_order')).toBeNull();
+    expect(await write(g, 'print_receipt')).toBeNull();
+    expect(await write(g, 'kds_bump')).toBeNull();
+
+    // The kit's own verdict does follow the mode (so the two layers differ on purpose, not by accident).
+    expect(g.licence.decide('orders')).toEqual({
+      allowed: false,
+      reason: expiryMode === 'hard_lock' ? 'expired_hard_lock' : 'safe_mode_blocked',
+    });
   });
 });

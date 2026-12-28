@@ -11,7 +11,7 @@ interface DataFreshnessBarProps {
   offline: boolean;
   /** Injectable clock so the label is deterministic in tests. */
   now?: number;
-  /** Only the screen-level bar shows the licence banner; section bars pass false. */
+  /** Off by default: the navigator layout shows the banner. Only LicenseScreen opts in. */
   licenceBanner?: boolean;
 }
 
@@ -26,7 +26,7 @@ export function DataFreshnessBar({
   lastUpdatedAt,
   offline,
   now,
-  licenceBanner = true,
+  licenceBanner = false,
 }: DataFreshnessBarProps) {
   const { theme } = useTheme();
   const licenceLocked = useLicenceLock() !== null;

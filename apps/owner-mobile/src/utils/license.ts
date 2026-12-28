@@ -10,6 +10,7 @@ import {
   normalizeReason,
   type LicenceReason,
 } from '../licence/reasonTexts';
+import { DAY_MS, belgradeOffsetMs } from './belgradeTime';
 
 export type LicenseState = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
 
@@ -26,7 +27,11 @@ export interface LicenseStatus {
   /** Free-form keys; `null` = unlimited, an absent key = unknown. */
   limits: Record<string, number | null>;
   usage?: Partial<Record<string, number>>;
+  /** GET /licence/status `trial` (cloud-api PR 668). Untrusted wire value: only `=== true` counts, absent means not a trial. */
+  trial?: boolean;
 }
+
+const isTrial = (s: LicenseStatus): boolean => s.state === 'VALID' && (s.trial as unknown) === true;
 
 const KNOWN_STATES: readonly string[] = ['VALID', 'GRACE', 'EXPIRED', 'NONE'];
 
@@ -35,8 +40,6 @@ export const isKnownState = (state: unknown): state is LicenseState =>
   typeof state === 'string' && KNOWN_STATES.includes(state);
 
 export type WarningLevel = 'none' | 'd14' | 'd7' | 'd1' | 'expired';
-
-const DAY_MS = 86_400_000;
 
 /** Serbian names for known limit keys; any other key is shown raw. */
 const LIMIT_LABELS: Record<string, string> = {
@@ -62,24 +65,6 @@ export function warningLevel(days: number | null): WarningLevel {
   if (days <= 7) return 'd7';
   if (days <= 14) return 'd14';
   return 'none';
-}
-
-/** 01:00 UTC on the last Sunday of the month: when EU summer time starts (March) and ends (October). */
-function lastSundayAt01Utc(year: number, month: number): number {
-  const lastDay = new Date(Date.UTC(year, month + 1, 0));
-  return Date.UTC(year, month, lastDay.getUTCDate() - lastDay.getUTCDay(), 1);
-}
-
-/**
- * Europe/Belgrade's offset from UTC in ms: +1 h in winter, +2 h from the last Sunday of March to
- * the last Sunday of October. Worked out by hand because Hermes may lack the ICU data for
- * `timeZone` (see freshness.ts); the licence is the shop's, so its dates follow the shop's day.
- */
-function belgradeOffsetMs(at: Date): number {
-  const t = at.getTime();
-  const year = at.getUTCFullYear();
-  const summer = t >= lastSundayAt01Utc(year, 2) && t < lastSundayAt01Utc(year, 9);
-  return (summer ? 2 : 1) * 3_600_000;
 }
 
 /** dd.mm.gggg. in Europe/Belgrade, whatever time zone the phone is set to. */
@@ -112,6 +97,17 @@ function calendarDaysLeft(iso: string | null | undefined, now: Date): number | n
 }
 
 const dayWord = (n: number) => (n === 1 ? 'dan' : 'dana');
+
+const TRIAL_WARN_DAYS = 14;
+
+/** "ističe danas" / "ističe sutra" / "ističe dd.mm.gggg." (7 days or less) / "ističe za N dana", by Belgrade calendar days. */
+function trialWhen(cal: number | null, iso: string | null, days: number | null): string {
+  if (cal === null) return `ističe za ${days} ${dayWord(days ?? 0)}`;
+  if (cal <= 0) return 'ističe danas';
+  if (cal === 1) return 'ističe sutra';
+  if (cal <= WARN_DATE_DAYS) return `ističe ${formatDay(iso)}`;
+  return `ističe za ${cal} ${dayWord(cal)}`;
+}
 
 /** Cached answers older than this are not confirmed any more. */
 const MAX_CACHE_AGE_MS = 7 * DAY_MS;
@@ -172,6 +168,7 @@ function bannerFor(
       message: `Licenca je istekla, radite u prelaznom roku${until ? ` do ${until}` : ''}. Obnovite je što pre.`,
     };
   }
+  const trial = isTrial(s);
   const baseLevel = warningLevel(days);
   // The server is the source of truth: a VALID state with a past date (phone clock, lag) is not
   // turned into "expired" here. The date only drives the "expires in N days" warning.
@@ -182,6 +179,15 @@ function bannerFor(
     cal === null ? baseLevel : cal <= 1 ? 'd1' : cal <= WARN_DATE_DAYS ? 'd7' : 'd14';
   // A cached VALID keeps its warning, marked as unconfirmed data (never green).
   const note = unconfirmed ? ' Podatak nije potvrđen sa servera.' : '';
+  if (trial) {
+    // A trial names itself and warns from 13 calendar days out (a paid licence from 14).
+    if (cal !== null && cal >= TRIAL_WARN_DAYS) return null;
+    return {
+      tone: level === 'd1' ? 'critical' : level === 'd7' ? 'urgent' : 'notice',
+      title: `Probna licenca ${trialWhen(cal, s.currentPeriodEnd, days)}`,
+      message: `Za nastavak rada izaberite pretplatu pre isteka probnog perioda.${note}`,
+    };
+  }
   if (level === 'd1') {
     return {
       tone: 'critical',
@@ -309,7 +315,9 @@ export function buildLicenseView(
               ? (banner?.title ?? 'Licenca nije aktivna')
               : s.state === 'GRACE'
                 ? 'Prelazni rok'
-                : 'Licenca je aktivna',
+                : isTrial(s)
+                  ? `Probna licenca, ${trialWhen(calendarDaysLeft(s.currentPeriodEnd, now), s.currentPeriodEnd, days)}`
+                  : 'Licenca je aktivna',
     active,
     unconfirmed,
     expiryText: expiryTextFor(s, known, end, days, unconfirmed, suppressed),

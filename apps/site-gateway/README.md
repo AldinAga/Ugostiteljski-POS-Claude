@@ -283,6 +283,10 @@ Client messages:
 
 The server replies with `connected`, `subscribed`, `unsubscribed`, `pong`, or `broadcast` events.
 
+### Kitchen socket without the cloud (`/ws/kds-local`)
+
+The kitchen screen's socket for when the cloud is gone, served from the gateway's own data. Open it with the gateway ticket (`POST /api/ws-ticket`, single use, 30 s) as `?ticket=`; tenant and location come from the device the ticket was issued to. Frames: `board:subscribe`, `board:snapshot:request` (client); `board:sync` (the body of `GET /api/backend/kds/board`, `source: 'local'`) and `order:updated` (`orderId` only) (server). It makes the same checks as the REST routes (origin, revoked gateway, pending or unlinked terminal, licence, a device unpaired while open) and closes with 4403 / 4423 / 4429 / 1009 / 4400. Details and limits: `docs/kds-gateway-cloud-outage.md`.
+
 ## Database
 
 SQLite in WAL mode. Schema lives in `src/database/schema.sql`; migrations run automatically at startup via `src/database/migrate.ts` with a `schema_version` table for tracking.
@@ -483,6 +487,8 @@ A host is accepted only if it is made of letters, digits, dots and hyphens (an I
 punycode, `xn--...`, and shown that way in the warning); `%22`, `%27`, `%24` and the like are refused.
 
 #### What the tests cover, and the manual Windows check
+
+The build ends with a startup smoke run in the bundled `node.exe`: a new database must reach the `SCHEMA_VERSION` of the same `dist`, and a database built from the v30 schema (`installer/fixtures/schema-v30.sql`, with one row of data) must be lifted to that version with its data, one `schema_version` row and a clean `integrity_check`. Refresh the fixture before a long run of migrations; `src/database/upgrade-from-v30.test.ts` does the same upgrade on the source in the normal suite.
 
 CI runs on Ubuntu only. The address rules, the normalization, the `installer-defaults.json` parsing and
 `prepareInstallEnv` (what `configure.js` decides before it touches the machine) are pure and tested on

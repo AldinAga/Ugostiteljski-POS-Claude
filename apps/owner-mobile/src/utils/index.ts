@@ -6,6 +6,8 @@
  * separates decimals, dates are "28. sep 2026.".
  */
 
+import { belgradeParts } from './belgradeTime';
+
 /** "1234567" -> "1.234.567" for a non-negative integer string. */
 const groupThousands = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
@@ -66,18 +68,19 @@ const MONTHS_SHORT = [
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 /**
- * Dates in Latin script, device-local time. 'short' -> "28.09.2026.",
+ * Dates in Latin script, Europe/Belgrade time (not the phone's zone). 'short' -> "28.09.2026.",
  * 'long' -> "28. sep 2026. u 18:48".
  */
 export const formatDate = (date: string | Date, format = 'short') => {
   const d = typeof date === 'string' ? new Date(date) : date;
-  if (Number.isNaN(d.getTime())) return '–';
+  const p = belgradeParts(d);
+  if (!p) return '–';
 
   if (format === 'short') {
-    return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}.`;
+    return `${pad2(p.day)}.${pad2(p.month)}.${p.year}.`;
   }
 
-  return `${d.getDate()}. ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}. u ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return `${p.day}. ${MONTHS_SHORT[p.month - 1]} ${p.year}. u ${pad2(p.hours)}:${pad2(p.minutes)}`;
 };
 
 /**
@@ -90,11 +93,12 @@ export const formatIsoDay = (iso: string): string => {
   return m ? `${m[3]}.${m[2]}.${m[1]}.` : iso;
 };
 
-/** "18:48" in device-local time. */
+/** "18:48" in Europe/Belgrade time. */
 export const formatTime = (date: string | Date) => {
   const d = typeof date === 'string' ? new Date(date) : date;
-  if (Number.isNaN(d.getTime())) return '–';
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const p = belgradeParts(d);
+  if (!p) return '–';
+  return `${pad2(p.hours)}:${pad2(p.minutes)}`;
 };
 
 /**

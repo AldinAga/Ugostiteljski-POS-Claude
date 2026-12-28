@@ -164,6 +164,10 @@ export interface Theme {
     success: string;
     warning: string;
     border: string;
+    /** Shadow colour for elevation; decorative only. */
+    shadow: string;
+    /** Modal backdrop; decorative, dims content behind a sheet. */
+    scrim: string;
   };
   spacing: {
     xs: number;

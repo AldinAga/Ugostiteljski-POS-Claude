@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { useCreatePurchaseOrder, useStockLevels } from '@/hooks';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { formatQuantity } from '@/lib/money';
+import { WriteLock } from '@/components/licence/WriteLock';
 import { procurementErrorMessage } from '@/lib/procurementMessages';
 import {
   buildReorderPurchaseOrder,
@@ -183,31 +184,33 @@ export default function ReorderSuggestions({
             </table>
           </div>
           {canCreate && (
-            <div className="mt-4 flex flex-wrap items-end gap-3">
-              <label className="flex flex-col gap-1 text-sm">
-                Dobavljač
-                <select
-                  className={`${field} min-w-56`}
-                  value={supplierId}
-                  onChange={(e) => setSupplierId(e.target.value)}
+            <WriteLock>
+              <div className="mt-4 flex flex-wrap items-end gap-3">
+                <label className="flex flex-col gap-1 text-sm">
+                  Dobavljač
+                  <select
+                    className={`${field} min-w-56`}
+                    value={supplierId}
+                    onChange={(e) => setSupplierId(e.target.value)}
+                  >
+                    <option value="">Izaberite…</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="btn-primary min-h-11 px-4 text-sm"
+                  disabled={selected.size === 0 || createPo.isPending}
+                  onClick={onCreate}
                 >
-                  <option value="">Izaberite…</option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="btn-primary min-h-11 px-4 text-sm"
-                disabled={selected.size === 0 || createPo.isPending}
-                onClick={onCreate}
-              >
-                Napravi narudžbenicu ({selected.size})
-              </button>
-            </div>
+                  Napravi narudžbenicu ({selected.size})
+                </button>
+              </div>
+            </WriteLock>
           )}
         </>
       )}

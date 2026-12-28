@@ -8,7 +8,8 @@ import {
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { Observable, from, of } from 'rxjs';
-import { switchMap } from 'rxjs/operators';
+import { catchError, switchMap } from 'rxjs/operators';
+import { throwError } from 'rxjs';
 import { IdempotencyService } from './idempotency.service';
 import { IDEMPOTENT_KEY, IDEMPOTENT_COMMAND_TYPE_KEY } from './idempotency.decorator';
 import { MetricsService } from '../../modules/metrics/metrics.service';
@@ -50,6 +51,13 @@ export class IdempotencyInterceptor implements NestInterceptor {
           return of(result.cached.body);
         }
         return next.handle().pipe(
+          // A failed handler leaves no response to replay: free the reservation, or every retry would
+          // be told "in progress" until the stale timeout.
+          catchError((error) =>
+            from(
+              this.idempotencyService.release(tenantId, idempotencyKey).catch(() => undefined)
+            ).pipe(switchMap(() => throwError(() => error)))
+          ),
           // Must await the DB write before letting the response go out — a
           // fire-and-forget write here leaves a window where a fast
           // duplicate request (the exact double-click scenario this

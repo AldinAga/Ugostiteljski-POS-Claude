@@ -18,6 +18,7 @@ import { GUEST_ORDER_ADOPTED_MESSAGE } from './order-adoption.constants';
 
 /** The order's own location's time zone, for "same business day" comparisons in SQL. */
 const LOCATION_TZ = sql`(SELECT l.timezone FROM locations l WHERE l.id = ${schema.orders.locationId})`;
+import { localBusinessDate } from './business-date';
 import { InventoryService } from '../inventory/inventory.service';
 import { KdsEventsService } from '../kds/kds-events.service';
 import { deriveTicketStatus } from '../kds/production-ticket-status.util';
@@ -215,7 +216,11 @@ export class OrderService {
           }
 
           const now = new Date();
-          const orderNumber = await this.nextOrderNumber(tx, data.locationId, data.businessDate);
+          // The restaurant's day (location timezone), not UTC's: an order at 00:30 local belongs to
+          // the new day. The number counter and the column must use the same value.
+          const businessDate =
+            data.businessDate ?? (await this.locationBusinessDate(tx, data.locationId, now));
+          const orderNumber = await this.nextOrderNumber(tx, data.locationId, businessDate);
 
           const [order] = await tx
             .insert(schema.orders)
@@ -244,7 +249,7 @@ export class OrderService {
               paidMinor: 0,
               note: data.note,
               openedAt: now,
-              businessDate: data.businessDate ?? now.toISOString().slice(0, 10),
+              businessDate,
               revision: 1,
               createdAt: now,
               updatedAt: now,
@@ -1553,6 +1558,15 @@ export class OrderService {
     if (guestTableId && order.tableId !== guestTableId) {
       throw new NotFoundException('Narudžba nije pronađena');
     }
+  }
+
+  private async locationBusinessDate(tx: any, locationId: string, now: Date): Promise<string> {
+    const [loc] = await tx
+      .select({ timezone: schema.locations.timezone })
+      .from(schema.locations)
+      .where(eq(schema.locations.id, locationId))
+      .limit(1);
+    return localBusinessDate(now, loc?.timezone);
   }
 
   private async nextOrderNumber(

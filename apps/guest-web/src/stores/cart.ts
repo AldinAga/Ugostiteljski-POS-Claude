@@ -35,6 +35,8 @@ interface CartState {
   orderLocked: boolean;
   /** A 429 just happened: the send button stays locked for Retry-After so taps cannot loop. */
   rateLimited: boolean;
+  /** An earlier send was tried but never confirmed: it may already be in the kitchen. */
+  pendingSent: boolean;
   lastOrderId: string | null;
 
   addProduct: (product: Product, options?: { modifiers?: CartModifier[]; note?: string }) => void;
@@ -94,6 +96,34 @@ let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
 const cartSignature = (items: GuestCartItem[]) =>
   JSON.stringify(items.map((i) => [i.id, i.productId, i.quantity, i.note, i.modifiers]));
 
+const isConflict = (err: unknown) =>
+  (err as { response?: { status?: number } } | null)?.response?.status === 409;
+
+/** The server is still working on a request with this idempotency key (not a dead order). */
+const isInProgress = (err: unknown) => {
+  const d = (err as { response?: { data?: { message?: unknown; code?: unknown } } } | null)
+    ?.response?.data;
+  return (
+    isConflict(err) &&
+    (d?.message === 'IDEMPOTENCY_REQUEST_IN_PROGRESS' ||
+      d?.code === 'IDEMPOTENCY_REQUEST_IN_PROGRESS')
+  );
+};
+
+// 1 + 2 + 4 + 8 + 10 = 25 s of patience while the server finishes the same request.
+const IN_PROGRESS_WAITS_MS = [1000, 2000, 4000, 8000, 10000];
+/** Waits and repeats the SAME request (same key) while the server says it is still processing it. */
+async function whileInProgress<T>(send: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await send();
+    } catch (err) {
+      if (!isInProgress(err) || i >= IN_PROGRESS_WAITS_MS.length) throw err;
+      await new Promise((resolve) => setTimeout(resolve, IN_PROGRESS_WAITS_MS[i]));
+    }
+  }
+}
+
 /**
  * The cart minus what an earlier, already-sent order took. A line whose note or modifiers were
  * edited after the send cannot change what is cooking: it is not sent again and `changed` tells
@@ -123,18 +153,22 @@ function subtractLines(
   return { rest, changed };
 }
 
-/** True only when the server says the order is voided, cancelled or closed; any failure means "unknown". */
-async function orderIsDead(orderId: string): Promise<boolean> {
+/** The order's status when the server says it is voided, cancelled or closed; null for anything else or a failed call. */
+async function deadOrderState(orderId: string): Promise<'voided' | 'cancelled' | 'closed' | null> {
   try {
     const r = await apiClient.get<{ orderStatus?: string }>(`/guest/orders/${orderId}/status`);
-    return ['voided', 'cancelled', 'closed'].includes(r.orderStatus ?? '');
+    const s = r.orderStatus;
+    return s === 'voided' || s === 'cancelled' || s === 'closed' ? s : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 // Every change to the attempt is mirrored to sessionStorage, so a reload cannot lose its keys.
-const persistAttempt = () => saveAttempt(cartSource(useSessionStore.getState().session), attempt);
+const persistAttempt = () => {
+  saveAttempt(cartSource(useSessionStore.getState().session), attempt);
+  useCartStore.setState({ pendingSent: !!attempt?.sendStarted });
+};
 
 export const useCartStore = create<CartState>((set, get) => ({
   items: loadCart(cartSource(useSessionStore.getState().session)),
@@ -143,6 +177,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   errorKey: null,
   orderLocked: false,
   rateLimited: false,
+  pendingSent: !!loadAttempt(cartSource(useSessionStore.getState().session))?.sendStarted,
   // Restored after a reload so /poslato keeps tracking the order; null for another session.
   lastOrderId: loadLastOrder(cartSource(useSessionStore.getState().session)),
 
@@ -226,7 +261,10 @@ export const useCartStore = create<CartState>((set, get) => ({
     if (get().isSubmitting || get().rateLimited) return;
     const { items: cartItems } = get();
     const session = useSessionStore.getState().session;
-    if (!session || cartItems.length === 0) return;
+    if (!session) return;
+    attempt ??= loadAttempt(cartSource(session)) as Attempt | null;
+    // An empty cart can still owe an answer: finish the earlier, possibly sent, order.
+    if (cartItems.length === 0 && !attempt?.sendStarted) return;
 
     // The whole create -> add lines -> send chain for one attempt; every step replays with the
     // attempt's own keys, so running it again after a lost answer cannot make a second order.
@@ -234,18 +272,20 @@ export const useCartStore = create<CartState>((set, get) => ({
       if (!a.orderId) {
         let order: OrderCreateResponse;
         try {
-          order = await apiClient.post<OrderCreateResponse>(
-            '/orders',
-            {
-              locationId: session.locationId,
-              tableId: session.tableId,
-              type: 'dine_in',
-              employeeId: session.employeeId,
-            },
-            { headers: { 'Idempotency-Key': a.createKey } }
+          order = await whileInProgress(() =>
+            apiClient.post<OrderCreateResponse>(
+              '/orders',
+              {
+                locationId: session.locationId,
+                tableId: session.tableId,
+                type: 'dine_in',
+                employeeId: session.employeeId,
+              },
+              { headers: { 'Idempotency-Key': a.createKey } }
+            )
           );
         } catch (err) {
-          a.unsure = isAmbiguous(err);
+          a.unsure = a.unsure || isAmbiguous(err);
           persistAttempt();
           throw err;
         }
@@ -269,7 +309,7 @@ export const useCartStore = create<CartState>((set, get) => ({
             employeeId: session.employeeId,
           });
         } catch (err) {
-          a.unsure = isAmbiguous(err);
+          a.unsure = a.unsure || isAmbiguous(err);
           persistAttempt();
           throw err;
         }
@@ -280,10 +320,12 @@ export const useCartStore = create<CartState>((set, get) => ({
 
       a.sendStarted = true;
       persistAttempt();
-      await apiClient.post(
-        `/orders/${orderId}/send-to-kitchen`,
-        { employeeId: session.employeeId },
-        { headers: { 'Idempotency-Key': a.sendKey } }
+      await whileInProgress(() =>
+        apiClient.post(
+          `/orders/${orderId}/send-to-kitchen`,
+          { employeeId: session.employeeId },
+          { headers: { 'Idempotency-Key': a.sendKey } }
+        )
       );
       return orderId;
     };
@@ -336,7 +378,10 @@ export const useCartStore = create<CartState>((set, get) => ({
           persistAttempt();
           const source = cartSource(session);
           if (source) saveLastOrder(prevOrderId, source);
-          const { rest, changed } = subtractLines(get().items, prev.lines);
+          const sub = subtractLines(get().items, prev.lines);
+          const { rest } = sub;
+          // An empty cart is the guest asking "did it go through?": nothing was edited, so no notice.
+          const changed = sub.changed && cartItems.length > 0;
           // lastOrderId is set only when nothing else is left to do: it sends the guest to the
           // status page, which would hide the notice below and strand any unsent lines.
           set({ items: rest });
@@ -366,10 +411,28 @@ export const useCartStore = create<CartState>((set, get) => ({
               // A 400 also comes back for an order that was voided, cancelled or closed meanwhile.
               // Ask the server (the same status call the tracker uses) instead of guessing by text:
               // a dead order is dropped so the guest is not stuck finishing it forever.
-              const dead = status === 400 && prev.orderId ? await orderIsDead(prev.orderId) : false;
+              const dead =
+                status === 400 && prev.orderId ? await deadOrderState(prev.orderId) : null;
               if (!dead) throw err;
               attempt = null;
               persistAttempt();
+              if (dead === 'closed') {
+                // A closed order may already be paid: lines that were written to it (and the one whose
+                // answer was lost) are NOT put on a new order. They leave the cart, and the guest is
+                // sent to the waiter instead of being asked to order again.
+                const onDead = new Set(
+                  prev.lines
+                    .filter((_, i) => i < prev.added || (prev.unsure && i === prev.added))
+                    .map((l) => l.id)
+                );
+                set({
+                  items: get().items.filter((l) => !onDead.has(l.id)),
+                  isSubmitting: false,
+                  error: t('order.earlierClosedWaiter'),
+                  errorKey: 'order.earlierClosedWaiter',
+                });
+                return;
+              }
               set({
                 isSubmitting: false,
                 error: t('order.earlierClosed'),
@@ -379,6 +442,10 @@ export const useCartStore = create<CartState>((set, get) => ({
             }
             attempt = null;
             persistAttempt();
+            if (get().items.length === 0) {
+              set({ isSubmitting: false });
+              return;
+            }
           }
         }
       }
@@ -449,7 +516,7 @@ export const useCartStore = create<CartState>((set, get) => ({
       // 409: the order itself is dead (bill already paid, taken over by a till, ...). Resuming it
       // after a reload would keep the guest on it with an unchanged cart, so the next tap starts
       // a fresh order; the cart stays.
-      if ((err as { response?: { status?: number } } | null)?.response?.status === 409) {
+      if (isConflict(err) && !isInProgress(err)) {
         attempt = null;
         persistAttempt();
       }
@@ -457,12 +524,15 @@ export const useCartStore = create<CartState>((set, get) => ({
       // Only a 4xx carries a sentence meant for the guest. A 5xx body is Nest's English default
       // ("Internal server error") or a proxy page, so it never reaches the screen.
       const fromServer =
-        useLangStore.getState().lang === 'sr' && !(httpStatus && httpStatus >= 500)
+        useLangStore.getState().lang === 'sr' &&
+        !(httpStatus && httpStatus >= 500) &&
+        !isInProgress(err)
           ? serverMessage(err)
           : undefined;
       // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
       // and say a retry is safe. Same keys go out next time.
-      const noResponse = !(err as { response?: unknown } | null)?.response;
+      // A request still running on the server (same key) is an unknown outcome too: retry is safe.
+      const noResponse = !(err as { response?: unknown } | null)?.response || isInProgress(err);
       const errorKey: MessageKey = noResponse
         ? 'order.retry.network'
         : httpStatus && httpStatus >= 500

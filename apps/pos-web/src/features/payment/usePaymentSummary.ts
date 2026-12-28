@@ -5,6 +5,7 @@ import { extractErrorMessage } from '@/utils/errors';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import { licenceLockHeadline, licenceLockOf } from '@/utils/licenceLock';
 import { formatMinor } from '@/utils/money';
+import type { ReceiptKind } from '@/services/fiscal';
 
 /**
  * One captured payment as the Site Gateway returns it.
@@ -46,6 +47,8 @@ export interface RecordPaymentInput {
   reference?: string;
   /** Ruling R1: cash carries the location's open shift so the cloud books a cash movement. */
   cashSessionId?: string;
+  /** Only ever 'non_fiscal', and only on the payment that closes the bill (the gateway refuses it earlier). */
+  receiptKind?: 'non_fiscal';
   /** Split by items: which lines this payment covers; they add up to amountMinor. */
   allocations?: ReadonlyArray<{ orderItemId: string; amountMinor: number }>;
 }
@@ -122,6 +125,18 @@ export function paymentErrorMessage(
         'Ova uplata je već evidentirana sa drugim podacima. Proverite spisak uplata pa pokušajte ponovo.',
         code
       );
+    case 'NON_FISCAL_NOT_ALLOWED':
+    case 'TRAINING_CLOSED':
+      // Refused before anything was written: the owner may have switched test mode off meanwhile.
+      return new PaymentRequestError(
+        'Nefiskalno zatvaranje više nije dozvoljeno. Uplata nije evidentirana: naplatite fiskalno.',
+        code
+      );
+    case 'RECEIPT_KIND_NOT_ON_CLOSING_PAYMENT':
+      return new PaymentRequestError(
+        'Nefiskalno se bira samo na uplati koja zatvara račun. Uplata nije evidentirana.',
+        code
+      );
     case 'PAYMENT_NOT_FOUND':
       return new PaymentRequestError('Uplata nije pronađena. Osvežite spisak uplata.', code);
   }
@@ -157,6 +172,7 @@ function attemptFingerprint(orderId: string, input: RecordPaymentInput): string 
     input.amountMinor,
     input.reference ?? null,
     input.cashSessionId ?? null,
+    input.receiptKind ?? null,
     input.allocations ?? null,
   ]);
 }
@@ -167,6 +183,8 @@ export interface UsePaymentSummary {
   loading: boolean;
   refresh(): Promise<void>;
   record(input: RecordPaymentInput): Promise<PaymentSummary>;
+  /** The receipt kind the gateway APPLIED to the last recorded payment (null when it did not say). */
+  lastReceiptKind: { current: ReceiptKind | null };
   voidPayment(id: string): Promise<PaymentSummary>;
   error: string | null;
   clearError(): void;
@@ -189,6 +207,7 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
   // Two separate slots: the refresh that follows a 409 must not wipe the 409's own message.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setError] = useState<string | null>(null);
+  const lastReceiptKind = useRef<ReceiptKind | null>(null);
   const pendingAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const refresh = useCallback(async () => {
@@ -198,10 +217,13 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
       setSummary(next);
       setLoadError(null);
     } catch (err) {
+      const lock = licenceLockOf(err);
       setLoadError(
-        responseOf(err)
-          ? 'Uplate za ovaj račun trenutno nije moguće učitati.'
-          : extractErrorMessage(err, 'Uplate za ovaj račun trenutno nije moguće učitati.')
+        lock
+          ? `${licenceLockHeadline(lock)} Uplate za ovaj račun trenutno nije moguće učitati.`
+          : responseOf(err)
+            ? 'Uplate za ovaj račun trenutno nije moguće učitati.'
+            : extractErrorMessage(err, 'Uplate za ovaj račun trenutno nije moguće učitati.')
       );
     } finally {
       setLoading(false);
@@ -225,20 +247,22 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
       setError(null);
 
       try {
-        const response = await gatewayClient.post<PaymentRecord & { summary: PaymentSummary }>(
-          `/orders/${orderId}/payments`,
-          {
-            id: key,
-            methodType: input.methodType,
-            amountMinor: input.amountMinor,
-            currency,
-            employeeId,
-            ...(input.reference ? { reference: input.reference } : {}),
-            ...(input.cashSessionId ? { cashSessionId: input.cashSessionId } : {}),
-            ...(input.allocations?.length ? { allocations: input.allocations } : {}),
-          }
-        );
+        lastReceiptKind.current = null;
+        const response = await gatewayClient.post<
+          PaymentRecord & { summary: PaymentSummary; receiptKind?: ReceiptKind }
+        >(`/orders/${orderId}/payments`, {
+          id: key,
+          methodType: input.methodType,
+          amountMinor: input.amountMinor,
+          currency,
+          employeeId,
+          ...(input.reference ? { reference: input.reference } : {}),
+          ...(input.cashSessionId ? { cashSessionId: input.cashSessionId } : {}),
+          ...(input.receiptKind ? { receiptKind: input.receiptKind } : {}),
+          ...(input.allocations?.length ? { allocations: input.allocations } : {}),
+        });
         pendingAttempt.current = null;
+        lastReceiptKind.current = response.receiptKind ?? null;
         setSummary(response.summary);
         return response.summary;
       } catch (err) {
@@ -289,6 +313,7 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
     loading,
     refresh,
     record,
+    lastReceiptKind,
     voidPayment,
     error: actionError ?? loadError,
     clearError,

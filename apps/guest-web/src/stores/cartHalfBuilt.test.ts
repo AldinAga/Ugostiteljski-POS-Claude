@@ -267,7 +267,7 @@ describe('the earlier order is dead (voided, cancelled or closed)', () => {
     useSessionStore.setState({ session: { ...SESSION } } as never);
   });
 
-  it.each(['voided', 'cancelled', 'closed'])(
+  it.each(['voided', 'cancelled'])(
     '%s: the attempt is dropped and a new cart goes through',
     async (state) => {
       const { apiClient } = await import('@/api/client');
@@ -298,6 +298,86 @@ describe('the earlier order is dead (voided, cancelled or closed)', () => {
 
       expect(orders).toBe(2);
       expect(useCartStore.getState().lastOrderId).toBe('o2');
+    }
+  );
+
+  it('closed: written lines are NOT repeated, the guest is sent to the waiter', async () => {
+    const { apiClient } = await import('@/api/client');
+    (apiClient as unknown as { get: unknown }).get = vi.fn(async () => ({
+      orderStatus: 'closed',
+      itemCounts: {},
+    }));
+    let orders = 0;
+    let drinkTries = 0;
+    post.mockImplementation(async (url: string, body: { productId?: string }) => {
+      if (url === '/orders') return { id: `o${++orders}` };
+      if (body?.productId === 'drink' && ++drinkTries === 1) throw refuse(503);
+      if (url.startsWith('/orders/o1/')) throw refuse(400); // closed order refuses everything
+      return {};
+    });
+    useCartStore.getState().addProduct(PIZZA as never);
+    useCartStore.getState().addProduct(DRINK as never);
+    await useCartStore.getState().submitOrder(); // pizza written, drink: no clear answer
+    useCartStore.getState().addProduct(FRIES as never);
+    await useCartStore.getState().submitOrder(); // o1 is closed
+
+    const { errorKey, items } = useCartStore.getState();
+    expect(errorKey).toBe('order.earlierClosedWaiter');
+    expect(items.map((l) => l.productId)).toEqual(['fries']); // pizza and drink left the cart
+    await useCartStore.getState().submitOrder(); // only the new line can go
+    const onNew = calls('/items').filter(([u]) => String(u).startsWith('/orders/o2/'));
+    expect(onNew.map(([, b]) => (b as { productId: string }).productId)).toEqual(['fries']);
+  });
+});
+
+// The lost answer must stay "unsure" through a LATER clear refusal of the same line.
+describe('lost answer, then a clear refusal on the retry', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    post.mockReset();
+    setLang('sr');
+    useCartStore.getState().reset();
+    useCartStore.setState({
+      isSubmitting: false,
+      rateLimited: false,
+      error: null,
+      errorKey: null,
+      lastOrderId: null,
+    });
+    useSessionStore.setState({ session: { ...SESSION } } as never);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([401, 429])(
+    '%i on the retry keeps the line, so a deleted line is replayed once',
+    async (status) => {
+      let tries = 0;
+      post.mockImplementation(async (url: string, body: { productId?: string }) => {
+        if (url === '/orders') return { id: 'o1' };
+        if (body?.productId === 'drink') {
+          tries += 1;
+          if (tries === 1) throw Object.assign(new Error('Network Error'), { isAxiosError: true });
+          if (tries === 2) throw refuse(status);
+        }
+        return {};
+      });
+      useCartStore.getState().addProduct(PIZZA as never);
+      useCartStore.getState().addProduct(DRINK as never);
+      await useCartStore.getState().submitOrder(); // drink: answer lost
+      await vi.advanceTimersByTimeAsync(31_000);
+      await useCartStore.getState().submitOrder(); // plain retry: refused with a clear status
+      useSessionStore.setState({ session: { ...SESSION } } as never); // a 401 ends it; re-scan
+      await vi.advanceTimersByTimeAsync(31_000);
+      const drink = useCartStore.getState().items.find((l) => l.productId === 'drink')!;
+      useCartStore.getState().changeQuantity(drink.id, -1); // the guest deletes it
+      await useCartStore.getState().submitOrder();
+
+      const drinks = calls('/items').filter(
+        ([, b]) => (b as { productId: string }).productId === 'drink'
+      );
+      expect(drinks).toHaveLength(3); // lost, refused, one replay
+      expect(new Set(drinks.map(([, b]) => (b as { id: string }).id)).size).toBe(1);
+      expect(useCartStore.getState().errorKey).toBe('order.earlierSent');
     }
   );
 });

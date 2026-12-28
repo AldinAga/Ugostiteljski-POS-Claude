@@ -1,7 +1,10 @@
 import * as crypto from 'node:crypto';
 import { and, count, eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
-import { IdempotencyService } from '../../src/common/idempotency/idempotency.service';
+import {
+  IdempotencyService,
+  IN_FLIGHT_STALE_MS,
+} from '../../src/common/idempotency/idempotency.service';
 import { PaymentController } from '../../src/modules/payments/payment.controller';
 import {
   PaymentService,
@@ -114,6 +117,13 @@ describe('Payment capture idempotency under concurrency (Postgres)', () => {
     const key = crypto.randomUUID();
 
     const first = await post(s, key, { skipStore: true }); // process "dies" here
+    // Right away the key still looks in flight: the client is told to wait, nothing runs twice.
+    await expect(post(s, key)).rejects.toThrow('IDEMPOTENCY_REQUEST_IN_PROGRESS');
+    // Once the reservation is abandoned (past the stale limit) the retry takes it over and replays.
+    await db
+      .update(schema.idempotencyKeys)
+      .set({ createdAt: new Date(Date.now() - IN_FLIGHT_STALE_MS - 5000) })
+      .where(eq(schema.idempotencyKeys.idempotencyKey, key));
     const retry = await post(s, key);
 
     expect(retry.id).toBe(first.id);
@@ -331,7 +341,7 @@ describe('Payment capture idempotency under concurrency (Postgres)', () => {
       expect(await paid(s)).toBe(3000);
     });
 
-    it('two simultaneous requests with one key make ONE payment and both get it', async () => {
+    it('two simultaneous requests with one key make ONE payment; the others are told to wait and then get it', async () => {
       const s = await seed();
       const key = crypto.randomUUID();
 
@@ -342,9 +352,13 @@ describe('Payment capture idempotency under concurrency (Postgres)', () => {
         post(s, key, slow),
       ]);
 
-      expect(results.filter((r) => r.status === 'rejected')).toEqual([]);
-      const ids = new Set(results.map((r) => (r as PromiseFulfilledResult<any>).value.id));
-      expect(ids.size).toBe(1);
+      const won = results.filter((r) => r.status === 'fulfilled') as PromiseFulfilledResult<any>[];
+      const waiting = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+      expect(won).toHaveLength(1);
+      for (const w of waiting) expect(w.reason.message).toBe('IDEMPOTENCY_REQUEST_IN_PROGRESS');
+      // Their retry after the first finished replays the same payment.
+      const replay = await post(s, key);
+      expect(replay.id).toBe(won[0].value.id);
       expect(await payments(s)).toBe(1);
       expect(await paid(s)).toBe(3000);
     });

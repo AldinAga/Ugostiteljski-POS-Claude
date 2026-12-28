@@ -15,7 +15,7 @@ import { setLicenceLock } from '../licence/licenceLock';
 import { CommitGate, runResource, type ResourceSink } from './resourceRun';
 import { describeFreshness, formatStamp } from './freshness';
 
-const NOW = new Date(2026, 11, 22, 12, 0, 0).getTime();
+const NOW = new Date('2026-12-22T12:00:00.000+01:00').getTime();
 const DAY = 24 * 60 * 60 * 1000;
 
 beforeEach(() => {
@@ -172,7 +172,7 @@ describe('oznaka starosti', () => {
 
   it('sat unazad: nikad datum iz budućnosti ni negativna starost, i dalje nije "uživo" za keš', () => {
     // 23:59 uređaja, snimak "iz budućnosti" 00:02 sutradan: bez stezanja bi dobio datum.
-    const late = new Date(2026, 11, 22, 23, 59, 0).getTime();
+    const late = new Date('2026-12-22T23:59:00.000+01:00').getTime();
     const future = late + 3 * 60 * 1000;
     expect(formatStamp(future, late)).toMatch(/^\d\d:\d\d$/);
     const f = describeFreshness({ lastUpdatedAt: future, now: late, offline: true });

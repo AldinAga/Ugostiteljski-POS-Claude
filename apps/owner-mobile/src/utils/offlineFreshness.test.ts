@@ -26,9 +26,16 @@ import {
  */
 
 const DAY = 24 * 60 * 60 * 1000;
-const NOW = new Date(2026, 11, 22, 12, 0, 0).getTime();
+const NOW = new Date('2026-12-22T12:00:00.000+01:00').getTime();
 const at = (y: number, mo: number, d: number, h = 0, mi = 0) =>
-  new Date(y, mo - 1, d, h, mi, 0).getTime();
+  // Belgrade wall clock; +02:00 from the last Sunday of March (2026-03-29) to October.
+  Date.UTC(
+    y,
+    mo - 1,
+    d,
+    h - ((mo >= 4 && mo <= 9) || (y === 2026 && mo === 3 && d >= 29) ? 2 : 1),
+    mi
+  );
 
 beforeEach(() => {
   __setSnapshotStorage(new MemoryDurableStore());

@@ -76,3 +76,8 @@ Radi uvek, i pod zaključavanjem. `state` ostaje jedan od `VALID`, `GRACE`, `EXP
 (suspendovano je i dalje `EXPIRED`). Novo polje `reason` je `expired`, `suspended`, `revoked`,
 `cancelled`, `unknown` ili `null` (za `VALID`, `GRACE` i `NONE`). `currentPeriodEnd` i `graceUntil`
 su popunjeni samo za pravi istek, a za blokadu su `null`.
+
+## expiry_mode i probni period (odluka 28.12.)
+
+- cloud-api ne čita `expiry_mode` (ni `hard_lock`) iz odgovora Centralnog Admina: posle pravog isteka čitanje i završetak postojećeg rade uvek, a šta kasa sme da radi odlučuje gateway. Ako se to ikad promeni, to je svesna izmena i testovi u `licence-state.service.spec.ts` i `parent-link.client.spec.ts` to javljaju.
+- Probna pretplata (`trial`, `trialing`) je obična licenca u svom roku: VALID u plaćenom periodu, GRACE do `graceUntil`, posle toga pravi istek (čitanje i završetak rade). Pokriveno testovima u `licence-state.service.spec.ts` i `licence-route-matrix.spec.ts`.
