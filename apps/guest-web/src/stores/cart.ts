@@ -311,7 +311,10 @@ export const useCartStore = create<CartState>((set, get) => ({
           persistAttempt();
           const source = cartSource(session);
           if (source) saveLastOrder(prevOrderId, source);
-          const { rest, changed } = subtractLines(get().items, prev.lines);
+          const sub = subtractLines(get().items, prev.lines);
+          const { rest } = sub;
+          // An empty cart is the guest asking "did it go through?": nothing was edited, so no notice.
+          const changed = sub.changed && cartItems.length > 0;
           // lastOrderId is set only when nothing else is left to do: it sends the guest to the
           // status page, which would hide the notice below and strand any unsent lines.
           set({ items: rest });
