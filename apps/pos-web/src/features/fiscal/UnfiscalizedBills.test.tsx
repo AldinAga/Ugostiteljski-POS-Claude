@@ -7,6 +7,7 @@ vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 
 import { UnfiscalizedBills } from './UnfiscalizedBills';
+import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -54,6 +55,7 @@ async function mount(bills: unknown = { bills: [BILL] }) {
       if (bills instanceof Error) throw bills;
       return bills;
     }
+    if (url === '/fiscal/profiles') return { profiles: [], effectiveComplianceMode: 'required' };
     if (url === '/orders/order-1/local') return ORDER;
     if (url === '/orders/order-1/payments') return SUMMARY;
     throw new Error(`unexpected GET ${url}`);
@@ -113,7 +115,62 @@ describe('closed bills without a fiscal receipt', () => {
     });
     // Accepted: the bill leaves the list.
     expect(button('Fiskalizuj')).toBeUndefined();
-    expect(host.textContent).toContain('Fiskalizacija je poslata');
+    expect(host.textContent).toContain('Fiskalni račun izdat.');
+  });
+
+  it('an issued receipt also clears the local warning about the bill', async () => {
+    useUnfiscalizedStore.getState().add({ orderId: 'order-1', message: 'Račun nije izdat.' });
+    await mount();
+    await act(async () => {
+      button('Fiskalizuj')!.click();
+    });
+    expect(useUnfiscalizedStore.getState().sales.some((s) => s.orderId === 'order-1')).toBe(false);
+  });
+
+  it('a document the gateway gave up on is not reported as sent, and stays on the list', async () => {
+    gateway.post.mockResolvedValue({
+      document: { id: 'd1', status: 'failed_terminal', last_error: 'rejected' },
+    });
+    await mount();
+    await act(async () => {
+      button('Fiskalizuj')!.click();
+    });
+    expect(host.textContent).toContain('Jedan zatvoren račun nema fiskalni račun');
+    expect(host.textContent).not.toContain('Fiskalizacija je poslata');
+    expect(host.textContent).not.toContain('Fiskalni račun izdat.');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Nedavni računi');
+    // Not a second POST from here: the document exists now.
+    expect(button('Fiskalizuj')).toBeUndefined();
+    expect(issuePosts()).toHaveLength(1);
+  });
+
+  it('a receipt waiting for the PFR leaves the list with an honest note', async () => {
+    gateway.post.mockResolvedValue({ document: { id: 'd1', status: 'pending' } });
+    await mount();
+    await act(async () => {
+      button('Fiskalizuj')!.click();
+    });
+    expect(button('Fiskalizuj')).toBeUndefined();
+    expect(host.textContent).not.toContain('Fiskalni račun izdat.');
+    expect(host.textContent).toMatch(/kasnije|naknadno|čeka|pokušava/i);
+  });
+
+  it('after a lost answer, Osveži brings the button back for a bill that is still listed', async () => {
+    gateway.post.mockRejectedValueOnce(new Error('Network Error'));
+    await mount();
+    await act(async () => {
+      button('Fiskalizuj')!.click();
+    });
+    expect(button('Fiskalizuj')).toBeUndefined();
+    // Still listed on the fresh read: the first request did not land, so it may be tried again.
+    await act(async () => {
+      button('Osveži')!.click();
+    });
+    expect(button('Fiskalizuj')?.disabled).toBe(false);
+    await act(async () => {
+      button('Fiskalizuj')!.click();
+    });
+    expect(issuePosts()).toHaveLength(2);
   });
 
   it('a double tap sends one request', async () => {

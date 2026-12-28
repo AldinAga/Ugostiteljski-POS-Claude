@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TouchButton } from '@/components';
 import { gatewayClient } from '@/api/gatewayClient';
 import {
+  getFiscalComplianceMode,
   issueFiscalInvoice,
   listUnfiscalizedBills,
   type UnfiscalizedBill,
 } from '@/services/fiscal';
+import { resolveFiscalUiOutcome } from '@/services/fiscalComplianceUi';
+import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import { toFiscalPayments } from '@/features/payment/paymentMath';
 import type { PaymentSummary } from '@/features/payment/usePaymentSummary';
 import { config } from '@/utils/config';
@@ -23,6 +26,8 @@ type RowState =
   | { kind: 'idle' }
   | { kind: 'busy' }
   | { kind: 'refused'; message: string }
+  // The gateway took the request but the receipt is not issued (it gave up): no second POST here.
+  | { kind: 'failed'; message: string }
   // The request may have reached the gateway: no second try until the list is read again.
   | { kind: 'unknown' };
 
@@ -62,6 +67,8 @@ export function UnfiscalizedBills({ locationId, currency, employeeId }: Props) {
 
   const load = useCallback(async () => {
     setBills(await listUnfiscalizedBills());
+    // A fresh read is the answer to "was it issued?": what is still listed may be tried again.
+    setRows({});
   }, []);
 
   useEffect(() => {
@@ -101,7 +108,7 @@ export function UnfiscalizedBills({ locationId, currency, employeeId }: Props) {
         });
         return;
       }
-      await issueFiscalInvoice({
+      const document = await issueFiscalInvoice({
         tenantId: getActiveTenantId(),
         locationId,
         orderId: bill.orderId,
@@ -116,10 +123,29 @@ export function UnfiscalizedBills({ locationId, currency, employeeId }: Props) {
         payments: toFiscalPayments(summary.payments),
         cashier: employeeId,
       });
-      // Accepted (issued, or waiting for the PFR): the gateway lists it no more.
-      setBills((list) => (list ?? []).filter((b) => b.orderId !== bill.orderId));
-      setDone('Fiskalizacija je poslata. Ako PFR čeka, račun će biti izdat čim proradi.');
-      setRow(bill.orderId, { kind: 'idle' });
+      // The answer's status decides, as on the payment screen: a document the gateway gave up on
+      // is not a receipt, and "sent" would be false.
+      const outcome = resolveFiscalUiOutcome(
+        await getFiscalComplianceMode(getActiveTenantId(), locationId),
+        document
+      );
+      if (outcome.kind === 'success') {
+        // Issued: no warning about this bill is left to show.
+        useUnfiscalizedStore.getState().dismiss(bill.orderId);
+        setBills((list) => (list ?? []).filter((b) => b.orderId !== bill.orderId));
+        setDone(outcome.message);
+        setRow(bill.orderId, { kind: 'idle' });
+      } else if (outcome.kind === 'retry-later') {
+        // Waiting for the PFR: the gateway lists it no more, and sends it by itself when it can.
+        setBills((list) => (list ?? []).filter((b) => b.orderId !== bill.orderId));
+        setDone(outcome.message);
+        setRow(bill.orderId, { kind: 'idle' });
+      } else {
+        setRow(bill.orderId, {
+          kind: 'failed',
+          message: `${outcome.message} Otvorite ponovo „Nedavni računi“ da ga pošaljete ponovo.`,
+        });
+      }
     } catch (error) {
       // No answer or a server error: the receipt may exist. Sending again is how a second one would
       // be made, so the row waits for a fresh read of the list.
@@ -161,7 +187,9 @@ export function UnfiscalizedBills({ locationId, currency, employeeId }: Props) {
               <span>
                 Račun od {closedAtText(bill.closedAt)} · {formatMinor(bill.totalMinor, currency)}
               </span>
-              {row.kind === 'unknown' ? (
+              {row.kind === 'failed' ? (
+                <span role="alert">{row.message}</span>
+              ) : row.kind === 'unknown' ? (
                 <>
                   <span role="alert">
                     Nema odgovora: račun je možda izdat. Osvežite listu pre ponovnog pokušaja.
