@@ -111,6 +111,13 @@ function httpError(status: number, data: Record<string, unknown>) {
     headers: {},
   } as never);
 }
+const DRINK_LINE = {
+  ...PIZZA_LINE,
+  id: 'i2',
+  productId: 'p2',
+  productName: 'Sok',
+  unitPriceMinor: 30000,
+};
 const TECH_WORDS = /licen[cz]|pretplat|suspend|blokir|subscription|blocked|lizenz|gesperrt/i;
 
 describe.each(LANGS)(
@@ -166,6 +173,73 @@ describe.each(LANGS)(
       expect(useCartStore.getState().lastOrderId).toBeNull();
       expect(useCartStore.getState().items).toHaveLength(1);
       expect(document.body.textContent).not.toMatch(TECH_WORDS);
+
+      async function lostThen401(): Promise<{ sendKeys: () => Array<string | undefined> }> {
+        let sends = 0;
+        api.post.mockImplementation(async (url: string) => {
+          if (url === '/orders') return { id: 'o1' };
+          if (url.endsWith('/send-to-kitchen')) {
+            sends += 1;
+            if (sends === 1) throw new AxiosError('Network Error', 'ERR_NETWORK'); // went through, answer lost
+            if (sends === 2) throw httpError(401, { message: 'Unauthorized' }); // session ended on the retry
+          }
+          return {};
+        });
+        const host = await open('/t/qr-token');
+        await act(async () => useCartStore.setState({ items: [PIZZA_LINE] as never }));
+        await click(host.querySelector('.cart-pill'));
+        await click(document.querySelector('[role="dialog"] .guest-submit-button'));
+        await click(document.querySelector('[role="dialog"] .guest-submit-button'));
+        expect(window.location.pathname).toBe('/');
+        expect(useSessionStore.getState().session).toBeNull();
+        // Scan again: the page is rebuilt, the session comes back for the same table.
+        act(() => roots.splice(0).forEach((r) => r.unmount()));
+        document.body.innerHTML = '';
+        return {
+          sendKeys: () =>
+            api.post.mock.calls
+              .filter(([u]) => String(u).endsWith('/send-to-kitchen'))
+              .map(
+                ([, , c]) =>
+                  (c as { headers?: Record<string, string> } | undefined)?.headers?.[
+                    'Idempotency-Key'
+                  ]
+              ),
+        };
+      }
+
+      it('lost answer, then 401, then a new scan: the SAME keys finish the order, nothing is cooked twice', async () => {
+        const { sendKeys } = await lostThen401();
+        const host = await open('/t/qr-token');
+        expect(window.location.pathname).toBe('/meni');
+        expect(useCartStore.getState().items).toHaveLength(1); // the cart came back
+        await click(host.querySelector('.cart-pill'));
+        await click(document.querySelector('[role="dialog"] .guest-submit-button'));
+
+        const keys = sendKeys();
+        expect(keys).toHaveLength(3);
+        expect(new Set(keys).size).toBe(1);
+        expect(api.post.mock.calls.filter(([u]) => u === '/orders')).toHaveLength(1);
+        expect(useCartStore.getState().lastOrderId).toBe('o1');
+      });
+
+      it('after the re-scan the guest adds a drink: the earlier order is finished first, with its key', async () => {
+        const { sendKeys } = await lostThen401();
+        const host = await open('/t/qr-token');
+        await act(async () =>
+          useCartStore.setState({ items: [...useCartStore.getState().items, DRINK_LINE] as never })
+        );
+        await click(host.querySelector('.cart-pill'));
+        await click(document.querySelector('[role="dialog"] .guest-submit-button'));
+
+        const keys = sendKeys();
+        expect(new Set(keys.slice(0, 3)).size).toBe(1); // the pizza order, replayed
+        const pizzaAdds = api.post.mock.calls.filter(
+          ([u, b]) =>
+            String(u).endsWith('/items') && (b as { productId: string }).productId === 'p1'
+        );
+        expect(pizzaAdds).toHaveLength(1); // the pizza is on one order only
+      });
     });
   }
 );
