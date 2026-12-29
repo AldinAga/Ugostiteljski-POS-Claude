@@ -404,7 +404,7 @@ export const employeeRoles = pgTable(
   })
 );
 
-// A sale made at the till's price while the catalog price had changed (0069). The cloud keeps the
+// A sale made at the till's price while the catalog price had changed (0071). The cloud keeps the
 // catalog price; the gap stays an open item until a manager writes it off (who and when recorded).
 export const orderPriceDifferences = pgTable(
   'order_price_differences',
@@ -3527,7 +3527,7 @@ export const tenantLicenceState = pgTable('tenant_licence_state', {
   currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
   graceUntil: timestamp('grace_until', { withTimezone: true }),
   checkedAt: timestamp('checked_at', { withTimezone: true }),
-  // 0069: server time the cloud first saw this licence locked; NULL while not locked.
+  // 0070: server time the cloud first saw this licence locked; NULL while not locked.
   blockedSince: timestamp('blocked_since', { withTimezone: true }),
 });
 

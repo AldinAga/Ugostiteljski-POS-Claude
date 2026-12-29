@@ -182,9 +182,11 @@ describe('SyncService', () => {
       select: jest.fn(() => ({
         // unitPriceMinor: the catalog price the till price is compared with; equal here, so no price-difference row.
         from: () => ({
-          where: () => ({
-            limit: async () => [{ locationId: defaultLocation, unitPriceMinor: 25000 }],
-          }),
+          // where() is awaited directly by the modifier lookup (no rows) and limit()ed elsewhere.
+          where: () =>
+            Object.assign(Promise.resolve([]), {
+              limit: async () => [{ locationId: defaultLocation, unitPriceMinor: 25000 }],
+            }),
         }),
       })),
     };

@@ -1,3 +1,4 @@
+import { AuthModule } from '../auth/auth.module';
 import { Module } from '@nestjs/common';
 import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
@@ -22,7 +23,7 @@ import { RbacService } from '../auth/rbac.service';
 @Module({
   // InventoryModule (a DAG edge: it imports only NotificationsModule) so an item
   // void that fully pays the order can consume its stock when it closes it.
-  imports: [KdsModule, InventoryModule],
+  imports: [KdsModule, InventoryModule, AuthModule],
   controllers: [OrderController, GuestOrderStatusController, PriceDifferenceController],
   // RbacService is provided locally rather than by importing AuthModule: it is stateless and
   // needs only the global DRIZZLE_DB, while AuthModule registers JwtModule at import time and
