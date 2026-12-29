@@ -161,11 +161,7 @@ export function CashSessionDetailScreen({ route }: Props) {
           </Text>
         ) : null}
         {movements.data ? (
-          <DataFreshnessBar
-            lastUpdatedAt={movements.lastUpdatedAt}
-            offline={movements.offline}
-            licenceBanner={false}
-          />
+          <DataFreshnessBar lastUpdatedAt={movements.lastUpdatedAt} offline={movements.offline} />
         ) : null}
         {movements.error ? (
           <InlineErrorBanner message={movements.error} onRetry={() => void movements.reload()} />

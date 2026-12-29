@@ -3,6 +3,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AxiosError, type AxiosAdapter } from 'axios';
 import client from '@/api/client';
+import { Header } from '@/components/Header';
 import { Station } from '@/routes/Station';
 import { useAuthStore } from '@/stores/authStore';
 import { useKDSStore } from '@/stores/kdsStore';
@@ -21,6 +22,7 @@ vi.mock('@/utils/wsAuth', async (importOriginal) => ({
     throw new Error('Request failed with status code 503');
   }),
 }));
+vi.mock('@/components/AuthProvider', () => ({ useAuth: () => ({ logout: vi.fn() }) }));
 vi.mock('@/utils/sound', () => ({
   playNewOrderSound: vi.fn(),
   playAlertSound: vi.fn(),
@@ -113,6 +115,7 @@ describe('KDS outage cycle through the gateway local board', () => {
   it('goes not-live on the local board, keeps a queued bump, and confirms it when the cloud returns', async () => {
     render(
       <MemoryRouter initialEntries={['/station/s1']}>
+        <Header />
         <Routes>
           <Route path="/station/:stationId" element={<Station />} />
         </Routes>
@@ -126,6 +129,7 @@ describe('KDS outage cycle through the gateway local board', () => {
     boardReply = { status: 200, data: board('local', 'preparing') };
     await tick(3000);
     expect(useKDSStore.getState().boardSource).toBe('local');
+    expect(screen.getByText(/^Nije uživo/)).toBeInTheDocument();
     expect(screen.getByText('#O1')).toBeInTheDocument();
 
     // A bump on the local board is queued by the gateway (202), not lost and not claimed as done.
@@ -145,6 +149,7 @@ describe('KDS outage cycle through the gateway local board', () => {
     boardReply = { status: 200, data: board('cloud', 'ready') };
     await tick(3000);
     expect(useKDSStore.getState().boardSource).toBe('cloud');
+    expect(screen.queryByText(/Nije uživo/)).toBeNull();
     expect(itemStatus()).toBe('ready');
     expect(useKDSStore.getState().queuedBumps).toEqual({});
     expect(calls.filter((c) => c.startsWith('patch'))).toHaveLength(1);

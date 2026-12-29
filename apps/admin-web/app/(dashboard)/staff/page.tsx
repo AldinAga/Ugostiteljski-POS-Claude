@@ -18,6 +18,7 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { PermissionRequired, usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import type { Employee } from '@/types';
 
 function fullName(employee: Employee) {
@@ -199,15 +200,19 @@ function StaffView() {
       <PageHeader
         title="Zaposleni"
         actions={
-          <button
-            type="button"
-            onClick={() => (showForm ? setShowForm(false) : openCreate())}
-            className="btn-primary"
-          >
-            {showForm ? 'Zatvori' : 'Novi radnik'}
-          </button>
+          <WriteLock active={!showForm}>
+            <button
+              type="button"
+              onClick={() => (showForm ? setShowForm(false) : openCreate())}
+              className="btn-primary"
+            >
+              {showForm ? 'Zatvori' : 'Novi radnik'}
+            </button>
+          </WriteLock>
         }
       />
+
+      <WriteLockNotice />
 
       <div className="mb-4">
         <label className="flex min-h-11 items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
@@ -233,153 +238,160 @@ function StaffView() {
       )}
 
       {pinFor && (
-        <form
-          onSubmit={onSubmitPin}
-          className="mb-6 flex flex-wrap items-end gap-3 admin-card p-6"
-          aria-label={`Postavi PIN: ${fullName(pinFor)}`}
-        >
-          <div className="flex flex-col">
-            <label htmlFor="newPin" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              {`Novi PIN za ${fullName(pinFor)}`}
-            </label>
-            <input
-              id="newPin"
-              type="password"
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={6}
-              value={pinValue}
-              onChange={(e) => setPinValue(e.target.value)}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-            />
-            <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              4 do 6 cifara. Svaki zaposleni mora imati drugačiji PIN.
-            </span>
-          </div>
-          <button type="submit" disabled={setEmployeePin.isPending} className="btn-primary">
-            {setEmployeePin.isPending ? 'Čuvanje…' : 'Sačuvaj PIN'}
-          </button>
-          <button
-            type="button"
-            className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
-            onClick={() => openPin(pinFor)}
+        <>
+          <form
+            onSubmit={onSubmitPin}
+            className="mb-6 flex flex-wrap items-end gap-3 admin-card p-6"
+            aria-label={`Postavi PIN: ${fullName(pinFor)}`}
           >
-            Otkaži
-          </button>
-        </form>
-      )}
-
-      {showForm && (
-        <form
-          onSubmit={onSubmit}
-          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
-          aria-label={editing ? 'Uredi radnika' : 'Novi radnik'}
-        >
-          <div className="flex flex-col">
-            <label htmlFor="firstName" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Ime
-            </label>
-            <input
-              id="firstName"
-              name="firstName"
-              defaultValue={editing?.firstName ?? ''}
-              required
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="lastName" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Prezime
-            </label>
-            <input
-              id="lastName"
-              name="lastName"
-              defaultValue={editing?.lastName ?? ''}
-              required
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="email" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Email
-            </label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              defaultValue={editing?.email ?? ''}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="phone" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Telefon
-            </label>
-            <input
-              id="phone"
-              name="phone"
-              defaultValue={editing?.phone ?? ''}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="locationId" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-              Lokacija
-            </label>
-            <select
-              id="locationId"
-              name="locationId"
-              defaultValue={editing?.locationId ?? ''}
-              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-            >
-              <option value="">Bez lokacije</option>
-              {locations.map((location) => (
-                <option key={location.id} value={location.id}>
-                  {location.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {!editing && (
-            <>
+            <WriteLock>
               <div className="flex flex-col">
-                <label
-                  htmlFor="employeeCode"
-                  className="mb-1 text-xs text-gray-500 dark:text-gray-400"
-                >
-                  Šifra radnika
+                <label htmlFor="newPin" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                  {`Novi PIN za ${fullName(pinFor)}`}
                 </label>
                 <input
-                  id="employeeCode"
-                  name="employeeCode"
-                  required
-                  className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-                />
-              </div>
-              <div className="flex flex-col">
-                <label htmlFor="pin" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-                  PIN za POS terminal
-                </label>
-                <input
-                  id="pin"
-                  name="pin"
+                  id="newPin"
                   type="password"
                   inputMode="numeric"
                   autoComplete="off"
-                  required
+                  maxLength={6}
+                  value={pinValue}
+                  onChange={(e) => setPinValue(e.target.value)}
                   className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
                 />
+                <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  4 do 6 cifara. Svaki zaposleni mora imati drugačiji PIN.
+                </span>
               </div>
-            </>
-          )}
-
-          <div className="md:col-span-2">
-            <button type="submit" disabled={saving} className="btn-primary">
-              {saving ? 'Čuvanje…' : editing ? 'Sačuvaj izmene' : 'Kreiraj radnika'}
+              <button type="submit" disabled={setEmployeePin.isPending} className="btn-primary">
+                {setEmployeePin.isPending ? 'Čuvanje…' : 'Sačuvaj PIN'}
+              </button>
+            </WriteLock>
+            {/* Leaving the form must work even when the licence lapses while it is open. */}
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+              onClick={() => openPin(pinFor)}
+            >
+              Otkaži
             </button>
-          </div>
-        </form>
+          </form>
+        </>
+      )}
+
+      {showForm && (
+        <WriteLock>
+          <form
+            onSubmit={onSubmit}
+            className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
+            aria-label={editing ? 'Uredi radnika' : 'Novi radnik'}
+          >
+            <div className="flex flex-col">
+              <label htmlFor="firstName" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Ime
+              </label>
+              <input
+                id="firstName"
+                name="firstName"
+                defaultValue={editing?.firstName ?? ''}
+                required
+                className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="lastName" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Prezime
+              </label>
+              <input
+                id="lastName"
+                name="lastName"
+                defaultValue={editing?.lastName ?? ''}
+                required
+                className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="email" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Email
+              </label>
+              <input
+                id="email"
+                name="email"
+                type="email"
+                defaultValue={editing?.email ?? ''}
+                className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="phone" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Telefon
+              </label>
+              <input
+                id="phone"
+                name="phone"
+                defaultValue={editing?.phone ?? ''}
+                className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="locationId" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                Lokacija
+              </label>
+              <select
+                id="locationId"
+                name="locationId"
+                defaultValue={editing?.locationId ?? ''}
+                className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              >
+                <option value="">Bez lokacije</option>
+                {locations.map((location) => (
+                  <option key={location.id} value={location.id}>
+                    {location.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {!editing && (
+              <>
+                <div className="flex flex-col">
+                  <label
+                    htmlFor="employeeCode"
+                    className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                  >
+                    Šifra radnika
+                  </label>
+                  <input
+                    id="employeeCode"
+                    name="employeeCode"
+                    required
+                    className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                  />
+                </div>
+                <div className="flex flex-col">
+                  <label htmlFor="pin" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                    PIN za POS terminal
+                  </label>
+                  <input
+                    id="pin"
+                    name="pin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    required
+                    className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="md:col-span-2">
+              <button type="submit" disabled={saving} className="btn-primary">
+                {saving ? 'Čuvanje…' : editing ? 'Sačuvaj izmene' : 'Kreiraj radnika'}
+              </button>
+            </div>
+          </form>
+        </WriteLock>
       )}
 
       <div className="overflow-x-auto admin-card">
@@ -434,41 +446,43 @@ function StaffView() {
                   <td className="px-4 py-3">{employee.phone ?? '—'}</td>
                   <td className="px-4 py-3">{employee.isActive ? 'Aktivan' : 'Neaktivan'}</td>
                   <td className="px-4 py-3">
-                    <div className="flex justify-end gap-3">
-                      <button
-                        type="button"
-                        className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
-                        onClick={() => openEdit(employee)}
-                      >
-                        Uredi
-                      </button>
-                      <button
-                        type="button"
-                        className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
-                        onClick={() => openPin(employee)}
-                      >
-                        Postavi PIN
-                      </button>
-                      {canManageRoles && (
+                    <WriteLock>
+                      <div className="flex justify-end gap-3">
                         <button
                           type="button"
                           className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
-                          onClick={() =>
-                            setRolesFor(rolesFor?.id === employee.id ? null : employee)
-                          }
-                          aria-expanded={rolesFor?.id === employee.id}
+                          onClick={() => openEdit(employee)}
                         >
-                          Uloge
+                          Uredi
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-red-600 dark:text-red-400"
-                        onClick={() => onToggleActive(employee)}
-                      >
-                        {employee.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
-                      </button>
-                    </div>
+                        <button
+                          type="button"
+                          className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                          onClick={() => openPin(employee)}
+                        >
+                          Postavi PIN
+                        </button>
+                        {canManageRoles && (
+                          <button
+                            type="button"
+                            className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                            onClick={() =>
+                              setRolesFor(rolesFor?.id === employee.id ? null : employee)
+                            }
+                            aria-expanded={rolesFor?.id === employee.id}
+                          >
+                            Uloge
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-red-600 dark:text-red-400"
+                          onClick={() => onToggleActive(employee)}
+                        >
+                          {employee.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
+                        </button>
+                      </div>
+                    </WriteLock>
                   </td>
                 </tr>
               ))}
@@ -565,17 +579,19 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
                     </span>
                   )}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onToggle(role.id, isAssigned)}
-                  className={`min-h-11 rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
-                    isAssigned
-                      ? 'border-red-300 text-red-600 dark:border-red-700 dark:text-red-400'
-                      : 'border-gray-300 text-primary-600 dark:border-gray-600'
-                  }`}
-                >
-                  {isAssigned ? 'Ukloni' : 'Dodeli'}
-                </button>
+                <WriteLock>
+                  <button
+                    type="button"
+                    onClick={() => onToggle(role.id, isAssigned)}
+                    className={`min-h-11 rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 ${
+                      isAssigned
+                        ? 'border-red-300 text-red-600 dark:border-red-700 dark:text-red-400'
+                        : 'border-gray-300 text-primary-600 dark:border-gray-600'
+                    }`}
+                  >
+                    {isAssigned ? 'Ukloni' : 'Dodeli'}
+                  </button>
+                </WriteLock>
               </li>
             );
           })}

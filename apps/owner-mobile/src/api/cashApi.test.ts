@@ -114,7 +114,7 @@ describe('summaryLines', () => {
 
 describe('lastNDays', () => {
   it('returns an inclusive YYYY-MM-DD range ending today (local)', () => {
-    expect(lastNDays(7, new Date(2026, 8, 28, 12))).toEqual({
+    expect(lastNDays(7, new Date('2026-09-28T12:00:00.000+02:00'))).toEqual({
       from: '2026-09-22',
       to: '2026-09-28',
     });

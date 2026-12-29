@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { setLicenceLockLevel } from '@/lib/licenceLock';
+import { isOff } from '@/lib/__tests__/licenceStates';
 import { CASES_402, lockLike, preflight, serverError } from '@/lib/__tests__/licence402Cases';
 
 const save = vi.fn();
@@ -61,13 +62,16 @@ describe.each(CASES_402)('storno threshold, $name', (c) => {
     expect(screen.queryByText(/Operacija nije uspela/)).toBeNull();
   });
 
-  it('write, pre-flight under the lock: exactly once', async () => {
+  it('write under the lock: the button and the field are off, nothing is sent', () => {
     query.mockReturnValue({ data: row, isLoading: false, isError: false });
     lockLike(c);
     save.mockImplementation(preflight('/fiscal/storno-approval-threshold'));
     render(<StornoThresholdSection />);
+    expect(isOff(screen.getByRole('button', { name: 'Sačuvaj prag' }))).toBe(true);
+    expect((screen.getByLabelText('Prag u dinarima (din.)') as HTMLInputElement).readOnly).toBe(
+      true
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Sačuvaj prag' }));
-    expect(await screen.findAllByText(c.text)).toHaveLength(1);
-    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(save).not.toHaveBeenCalled();
   });
 });

@@ -114,6 +114,7 @@ export function MenuPage() {
     errorKey: cartErrorKey,
     orderLocked,
     rateLimited,
+    pendingSent,
     lastOrderId,
     addProduct,
     setNote,
@@ -274,6 +275,19 @@ export function MenuPage() {
         </div>
       )}
       {!cartOpen && cartBanner}
+      {pendingSent && itemCount === 0 && (
+        <div className="banner banner--error" role="status" data-testid="pending-order">
+          {t('order.pending')}
+          <button
+            type="button"
+            className="banner-dismiss"
+            disabled={isSubmitting}
+            onClick={() => void submitOrder()}
+          >
+            {t('order.pending.check')}
+          </button>
+        </div>
+      )}
 
       <div className="category-scroll" role="tablist" aria-label={t('menu.categories')}>
         {categories.map((category) => {

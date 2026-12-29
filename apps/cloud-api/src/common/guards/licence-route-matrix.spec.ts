@@ -79,6 +79,26 @@ const states: StateCase[] = [
     till: true,
   },
   {
+    name: 'trial VALID',
+    licence: resolveLicence(
+      row('active', {
+        subscriptionStatus: 'trialing',
+        graceUntil: FUTURE,
+        currentPeriodEnd: FUTURE,
+      }),
+      NOW
+    ),
+    till: true,
+  },
+  {
+    name: 'trial GRACE',
+    licence: resolveLicence(
+      row('active', { subscriptionStatus: 'trialing', graceUntil: FUTURE, currentPeriodEnd: PAST }),
+      NOW
+    ),
+    till: true,
+  },
+  {
     name: 'GRACE',
     licence: resolveLicence(row('active', { graceUntil: FUTURE, currentPeriodEnd: PAST }), NOW),
     till: true,

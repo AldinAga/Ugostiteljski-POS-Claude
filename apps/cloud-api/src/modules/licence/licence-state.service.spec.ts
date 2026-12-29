@@ -30,6 +30,65 @@ describe('resolveLicence', () => {
     expect(reason(null)).toBe('suspended');
   });
 
+  describe('trial subscriptions are an ordinary licence in their window', () => {
+    it.each(['trial', 'trialing', 'TRIALING'])('%s inside the paid period is VALID', (sub) => {
+      const l = resolveLicence(row({ subscriptionStatus: sub }), NOW);
+      expect(l.state).toBe('VALID');
+      expect(l.modules.has('orders')).toBe(true);
+    });
+
+    it.each(['trial', 'trialing'])(
+      '%s past the period but inside grace is GRACE, still entitled',
+      (sub) => {
+        const l = resolveLicence(
+          row({ subscriptionStatus: sub, currentPeriodEnd: iso(-HOUR), graceUntil: iso(HOUR) }),
+          NOW
+        );
+        expect(l.state).toBe('GRACE');
+        expect(l.modules.has('orders')).toBe(true);
+      }
+    );
+
+    it.each(['trial', 'trialing'])(
+      '%s after grace is a genuine expiry: readable, nothing entitled',
+      (sub) => {
+        const l = resolveLicence(
+          row({
+            subscriptionStatus: sub,
+            currentPeriodEnd: iso(-3 * HOUR),
+            graceUntil: iso(-HOUR),
+          }),
+          NOW
+        );
+        expect(l).toMatchObject({ state: 'EXPIRED', reason: 'expired', lapsedReadable: true });
+        expect(l.modules.size).toBe(0);
+      }
+    );
+  });
+
+  // Owner rule (28.12.): after a genuine expiry the restaurant can still read and finish what is
+  // already open. The parent's expiry_mode (hard_lock) is NOT consulted here by decision; the
+  // gateway is the one that decides what a till may still do. Pinned so that a future reader of
+  // that field in the cloud is a conscious change, not an accident.
+  it('an expiry_mode of hard_lock on the stored verdict does not change what the cloud allows', () => {
+    const expired = row({
+      status: 'expired',
+      subscriptionStatus: 'active',
+      expiryMode: 'hard_lock',
+    });
+    expect(resolveLicence(expired, NOW)).toMatchObject({
+      state: 'EXPIRED',
+      reason: 'expired',
+      lapsedReadable: true,
+    });
+    const withGrace = row({
+      expiryMode: 'hard_lock',
+      graceUntil: iso(-HOUR),
+      currentPeriodEnd: iso(-2 * HOUR),
+    });
+    expect(resolveLicence(withGrace, NOW).lapsedReadable).toBe(true);
+  });
+
   it('no row -> NONE with nothing entitled', () => {
     const l = resolveLicence(undefined, NOW);
     expect(l.state).toBe('NONE');

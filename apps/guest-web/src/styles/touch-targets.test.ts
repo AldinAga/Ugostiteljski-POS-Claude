@@ -31,6 +31,9 @@ const CONTROLS: Array<[string, string[], string[]]> = [
   ['.option-chip', [], ['min-height', 'height']],
   ['.allergen-filter-chip', [], ['min-height', 'height']],
   ['.guest-submit-button', [], ['min-height', 'height']],
+  ['.guest-request-button', [], ['min-height', 'height']],
+  ['.back-to-top', ['width', 'min-width'], ['height', 'min-height']],
+  ['.banner-dismiss', [], ['min-height', 'height']],
 ];
 
 // The loading placeholder must stop animating for guests who prefer reduced motion.
