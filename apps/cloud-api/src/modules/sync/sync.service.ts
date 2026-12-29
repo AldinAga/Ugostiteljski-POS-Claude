@@ -26,6 +26,8 @@ import {
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
 import { parseEventTime } from './event-time';
 import { FiscalMirrorService } from '../fiscal/fiscal-mirror.service';
+import { LicenceStateService, type RequestLicence } from '../licence/licence-state.service';
+import { licenceRefusal } from '../licence/licence-refusal';
 
 /** The acting-employee fields every offline void event carries. */
 interface OfflineVoidActor {
@@ -105,6 +107,8 @@ interface OrderCreatedOfflinePayload {
   businessDate?: string;
   /** fiscal (default), training or non_fiscal: set while the till is in training mode. */
   receiptKind?: string | null;
+  /** Gateway-stamped creation time (ISO, Z); used only to accept a late order made before a licence lock. */
+  createdAt?: string;
 }
 
 /** Shape of the payload sent for `order.item_added.offline` events (see Site Gateway's
@@ -217,7 +221,9 @@ export class SyncService {
     private readonly fiscalMirror: FiscalMirrorService,
     // Optional so the existing specs that build SyncService by hand keep compiling; a missing one
     // answers 503 (retried), never a silent accept.
-    @Optional() private readonly kdsOffline?: KdsOfflineSyncService
+    @Optional() private readonly kdsOffline?: KdsOfflineSyncService,
+    // Optional for the same reason; /sync/* is @SkipAuth, so LicenceGuard never sees a new order.
+    @Optional() private readonly licence?: LicenceStateService
   ) {}
 
   /**
@@ -742,6 +748,30 @@ export class SyncService {
   }
 
   /**
+   * Owner ruling: an order taken while the licence was valid is accepted when it arrives late.
+   * The gateway stamps payload.createdAt (ISO with Z, its trusted clock: when the order was made).
+   * It counts only when it is a real, past time and createdAt + 1 s lies before a time the cloud
+   * holds itself (lockedSince: first seen locked, or the end of grace). occurredAt is the till
+   * computer's clock and is not used here. No createdAt, no known lock time, a future or senseless
+   * createdAt: refuse (the gateway keeps the event queued). A gateway that lies about createdAt
+   * can still claim a time inside a lock window it was not offline for.
+   */
+  private madeBeforeTheLock(createdAt: unknown, licence: RequestLicence): boolean {
+    // EXPIRED, or the parent's own 'none' (a cancelled subscription) after a licence that was valid.
+    const locked = licence.state === 'EXPIRED' || (licence.state === 'NONE' && licence.parentNone);
+    if (!locked || !licence.lockedSince) return false;
+    if (
+      typeof createdAt !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(createdAt)
+    ) {
+      return false;
+    }
+    const at = Date.parse(createdAt);
+    if (Number.isNaN(at) || at < Date.UTC(2020, 0, 1) || at > Date.now()) return false;
+    return at + 1000 < licence.lockedSince.getTime();
+  }
+
+  /**
    * Creates the real `orders` row for an order that was created locally on the Site Gateway
    * while WAN was unavailable (Phase 2 offline slice — see
    * docs/superpowers/specs/2026-08-18-offline-order-creation.md). Delegates entirely to
@@ -757,6 +787,41 @@ export class SyncService {
   ): Promise<void> {
     const payload = dto.payload as unknown as OrderCreatedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+
+    // Owner ruling: what exists is finished, new work is locked. A NEW bill is refused with 402
+    // under an expiry or a block (the gateway keeps it queued and resends it once the licence is
+    // back); a replay of a bill the cloud already holds is not new and passes.
+    if (this.licence) {
+      const licence = await this.licence.getForTenant(tenantId);
+      if (licence.state === 'EXPIRED' || licence.state === 'NONE') {
+        const [known] = await this.db
+          .select({ id: schema.orders.id })
+          .from(schema.orders)
+          .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)))
+          .limit(1);
+        if (!known) {
+          if (!this.madeBeforeTheLock((dto.payload as any)?.createdAt, licence))
+            throw licenceRefusal(licence);
+          // The gateway supplies createdAt, so every order let in under a lock leaves a trace: who
+          // sent it, what it claimed and the lock time it was measured against.
+          await this.db.insert(schema.auditLogs).values({
+            tenantId,
+            actorType: 'device',
+            actorId: deviceId,
+            action: 'sync.order_accepted_late',
+            resourceType: 'order',
+            resourceId: clientOrderId,
+            metadata: {
+              eventId: dto.eventId,
+              createdAt: (dto.payload as any)?.createdAt,
+              lockedSince: licence.lockedSince?.toISOString() ?? null,
+              licenceState: licence.state,
+              reason: licence.reason ?? null,
+            },
+          });
+        }
+      }
+    }
 
     // A device bound to a location creates orders at THAT location only (review R1). Without
     // this, one device of the tenant could open a staff-managed bill at a sibling location's

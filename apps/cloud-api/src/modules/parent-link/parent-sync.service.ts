@@ -7,6 +7,7 @@ import {
   ParentRequestError,
   ParentUnavailableError,
 } from './parent-link.errors';
+import { resolveLicence } from '../licence/licence-state.service';
 import { TenantProvisioningService } from './tenant-provisioning.service';
 
 export const PARENT_PRODUCT = 'pos';
@@ -152,12 +153,30 @@ export class ParentSyncService {
       graceUntil: this.parseDate(tenantId, 'graceUntil', verdict.graceUntil),
       checkedAt: askedAt,
     };
+    // The server's own record of when the lock began: set the first time a check finds it locked,
+    // kept while it stays locked, cleared when it lifts. Never taken from the till.
+    // The parent's 'none' (cancelled subscription) is a lock too, but only counts as one when a
+    // licence that was valid came before it: a restaurant never licensed keeps a null time.
+    const locked =
+      resolveLicence(values as any, askedAt).state === 'EXPIRED' || verdict.status === 'none';
     await this.db
       .insert(schema.tenantLicenceState)
-      .values({ tenantId, ...values })
+      .values({
+        tenantId,
+        ...values,
+        blockedSince: locked && verdict.status !== 'none' ? askedAt : null,
+      })
       .onConflictDoUpdate({
         target: schema.tenantLicenceState.tenantId,
-        set: values,
+        set: {
+          ...values,
+          blockedSince: locked
+            ? // Stamped only on the step from a valid licence into the lock. A row that was already
+              // locked and has no time (locked before the column existed, or never licensed) stays
+              // NULL = unknown, so its old orders are refused rather than guessed in.
+              sql`coalesce(${schema.tenantLicenceState.blockedSince}, case when ${schema.tenantLicenceState.status} = 'active' then ${askedAt.toISOString()}::timestamptz end)`
+            : null,
+        },
         setWhere: sql`${schema.tenantLicenceState.checkedAt} is null or ${schema.tenantLicenceState.checkedAt} <= excluded.checked_at`,
       });
   }

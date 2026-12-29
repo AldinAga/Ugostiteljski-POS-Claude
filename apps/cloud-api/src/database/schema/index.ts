@@ -3486,6 +3486,8 @@ export const tenantLicenceState = pgTable('tenant_licence_state', {
   currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
   graceUntil: timestamp('grace_until', { withTimezone: true }),
   checkedAt: timestamp('checked_at', { withTimezone: true }),
+  // 0069: server time the cloud first saw this licence locked; NULL while not locked.
+  blockedSince: timestamp('blocked_since', { withTimezone: true }),
 });
 
 // First-run wizard progress (migration 0039). "Pending" is the absence of a row; the primary key
