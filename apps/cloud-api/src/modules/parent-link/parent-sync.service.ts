@@ -155,16 +155,26 @@ export class ParentSyncService {
     };
     // The server's own record of when the lock began: set the first time a check finds it locked,
     // kept while it stays locked, cleared when it lifts. Never taken from the till.
-    const locked = resolveLicence(values as any, askedAt).state === 'EXPIRED';
+    // The parent's 'none' (cancelled subscription) is a lock too, but only counts as one when a
+    // licence that was valid came before it: a restaurant never licensed keeps a null time.
+    const locked =
+      resolveLicence(values as any, askedAt).state === 'EXPIRED' || verdict.status === 'none';
     await this.db
       .insert(schema.tenantLicenceState)
-      .values({ tenantId, ...values, blockedSince: locked ? askedAt : null })
+      .values({
+        tenantId,
+        ...values,
+        blockedSince: locked && verdict.status !== 'none' ? askedAt : null,
+      })
       .onConflictDoUpdate({
         target: schema.tenantLicenceState.tenantId,
         set: {
           ...values,
           blockedSince: locked
-            ? sql`coalesce(${schema.tenantLicenceState.blockedSince}, ${askedAt.toISOString()}::timestamptz)`
+            ? // Stamped only on the step from a valid licence into the lock. A row that was already
+              // locked and has no time (locked before the column existed, or never licensed) stays
+              // NULL = unknown, so its old orders are refused rather than guessed in.
+              sql`coalesce(${schema.tenantLicenceState.blockedSince}, case when ${schema.tenantLicenceState.status} = 'active' then ${askedAt.toISOString()}::timestamptz end)`
             : null,
         },
         setWhere: sql`${schema.tenantLicenceState.checkedAt} is null or ${schema.tenantLicenceState.checkedAt} <= excluded.checked_at`,

@@ -757,7 +757,9 @@ export class SyncService {
    * can still claim a time inside a lock window it was not offline for.
    */
   private madeBeforeTheLock(createdAt: unknown, licence: RequestLicence): boolean {
-    if (licence.state !== 'EXPIRED' || !licence.lockedSince) return false;
+    // EXPIRED, or the parent's own 'none' (a cancelled subscription) after a licence that was valid.
+    const locked = licence.state === 'EXPIRED' || (licence.state === 'NONE' && licence.parentNone);
+    if (!locked || !licence.lockedSince) return false;
     if (
       typeof createdAt !== 'string' ||
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(createdAt)
@@ -797,8 +799,27 @@ export class SyncService {
           .from(schema.orders)
           .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)))
           .limit(1);
-        if (!known && !this.madeBeforeTheLock((dto.payload as any)?.createdAt, licence))
-          throw licenceRefusal(licence);
+        if (!known) {
+          if (!this.madeBeforeTheLock((dto.payload as any)?.createdAt, licence))
+            throw licenceRefusal(licence);
+          // The gateway supplies createdAt, so every order let in under a lock leaves a trace: who
+          // sent it, what it claimed and the lock time it was measured against.
+          await this.db.insert(schema.auditLogs).values({
+            tenantId,
+            actorType: 'device',
+            actorId: deviceId,
+            action: 'sync.order_accepted_late',
+            resourceType: 'order',
+            resourceId: clientOrderId,
+            metadata: {
+              eventId: dto.eventId,
+              createdAt: (dto.payload as any)?.createdAt,
+              lockedSince: licence.lockedSince?.toISOString() ?? null,
+              licenceState: licence.state,
+              reason: licence.reason ?? null,
+            },
+          });
+        }
       }
     }
 

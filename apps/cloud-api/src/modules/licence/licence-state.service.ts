@@ -81,7 +81,11 @@ function earliest(...dates: Array<Date | null | undefined>): Date | undefined {
 
 export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestLicence {
   // No row, never checked (status NULL) and the parent's own 'none' all mean "not licensed".
-  if (row?.status === 'none') return { ...EMPTY, parentNone: true };
+  // A cancelled subscription arrives as 'none'; blockedSince (set when it was first seen after a
+  // licence that was valid) lets a bill made before the cancellation still be accepted late.
+  if (row?.status === 'none') {
+    return { ...EMPTY, parentNone: true, lockedSince: row.blockedSince ?? undefined };
+  }
   if (!row || !row.status) return EMPTY;
 
   // The lapsed states keep their name but carry no modules, so nothing can be entitled by accident.
