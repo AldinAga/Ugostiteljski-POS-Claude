@@ -1122,6 +1122,17 @@ export class OrderService {
         if (!again) throw new OrderItemNotFoundError();
         throw new NotFoundException('Stavka nije pronađena');
       }
+      // A voided item cancels the price gap recorded for it (same transaction).
+      await tx
+        .update(schema.orderPriceDifferences)
+        .set({ status: 'written_off', resolvedAt: now, resolutionNote: 'Stavka stornirana' })
+        .where(
+          and(
+            eq(schema.orderPriceDifferences.orderItemId, item.id),
+            eq(schema.orderPriceDifferences.tenantId, tenantId),
+            eq(schema.orderPriceDifferences.status, 'open')
+          )
+        );
       // Zabeleži ko je poništio stavku kroz postojeći history slog narudžbe.
       await this.recordStatus(
         tx,

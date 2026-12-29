@@ -130,6 +130,9 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   stock_receipt_lines: reset(child('stock_receipt_id', 'stock_receipts')),
   stock_count_lines: reset(child('stock_count_id', 'stock_counts')),
   // COGS snapshot (migration 0058): business data derived from demo sales, regenerated with them.
+  // Gap between an offline sale price and the catalog price (migration 0069): derived from demo
+  // sales, reset with them. Written before order_items in the delete order below.
+  order_price_differences: reset(),
   order_item_cogs: reset(),
   order_item_cogs_lines: reset(),
 };
@@ -154,6 +157,7 @@ export const DEMO_RESET_DELETE_ORDER: readonly string[] = [
   'order_item_cogs',
   'order_item_modifiers',
   'order_status_history',
+  'order_price_differences',
   'order_items',
   'orders',
   'notification_deliveries',

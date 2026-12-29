@@ -890,6 +890,65 @@ export class SyncService {
    * them wait (and show as stuck on the gateway) until the order is requeued and lands, rather
    * than being lost or applied against a nonexistent order.
    */
+  /**
+   * The till sold at its own price; the cloud re-derived the catalog price (owner decision: the new
+   * price stands). When they differ the gap is kept as an open item for a manager to write off, and
+   * nothing else changes. Idempotent on the item (a redelivery inserts nothing).
+   */
+  private async recordPriceDifference(
+    tenantId: string,
+    orderId: string,
+    itemId: string,
+    payload: OrderItemAddedOfflinePayload
+  ): Promise<void> {
+    if (!Number.isInteger(payload.unitPriceMinor)) return;
+    const [item] = await this.db
+      .select({
+        id: schema.orderItems.id,
+        productName: schema.orderItems.productName,
+        quantity: schema.orderItems.quantity,
+        unitPriceMinor: schema.orderItems.unitPriceMinor,
+      })
+      .from(schema.orderItems)
+      .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)))
+      .limit(1);
+    if (!item) return;
+    // Compare the whole price of one unit: the item price plus its modifiers, both sides.
+    const cloudMods = await this.db
+      .select()
+      .from(schema.orderItemModifiers)
+      .where(eq(schema.orderItemModifiers.orderItemId, itemId));
+    const cloudModTotal = cloudMods.reduce(
+      (s: number, m: any) => s + m.priceDeltaMinor * m.quantity,
+      0
+    );
+    // Only modifiers the cloud holds count; the till's number replaces the cloud's for that one.
+    const tillModTotal = (payload.modifiers ?? []).reduce((sum, m) => {
+      const cloud = cloudMods.find((c: any) => c.modifierId === m.modifierId);
+      if (!cloud) return sum;
+      const delta = Number.isInteger(m.priceDeltaMinor)
+        ? m.priceDeltaMinor!
+        : cloud.priceDeltaMinor;
+      return sum + delta * (m.quantity ?? 1);
+    }, 0);
+    const tillUnit = payload.unitPriceMinor + tillModTotal;
+    const cloudUnit = item.unitPriceMinor + cloudModTotal;
+    if (tillUnit === cloudUnit) return;
+    await this.db
+      .insert(schema.orderPriceDifferences)
+      .values({
+        tenantId,
+        orderId,
+        orderItemId: item.id,
+        productName: item.productName,
+        quantity: item.quantity,
+        tillUnitPriceMinor: tillUnit,
+        catalogUnitPriceMinor: cloudUnit,
+        differenceMinor: (cloudUnit - tillUnit) * item.quantity,
+      })
+      .onConflictDoNothing();
+  }
+
   private async applyOrderItemAddedOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
     const payload = dto.payload as unknown as OrderItemAddedOfflinePayload;
     const clientOrderId = payload.clientOrderId;
@@ -927,6 +986,7 @@ export class SyncService {
           discountAllowed: false,
         }
       );
+      await this.recordPriceDifference(tenantId, clientOrderId, clientItemId, payload);
     } catch (error) {
       this.logger.error(
         `Failed to apply order.item_added.offline for clientOrderId=${clientOrderId} clientItemId=${clientItemId}: ${

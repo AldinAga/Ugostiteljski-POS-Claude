@@ -498,6 +498,13 @@
       "when": 1791700100000,
       "tag": "0070_licence_blocked_since",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1791700200000,
+      "tag": "0071_order_price_differences",
+      "breakpoints": true
     }
   ]
 }
