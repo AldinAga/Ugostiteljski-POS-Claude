@@ -19,6 +19,7 @@ import {
   PaymentPage,
   RecentReceiptsPage,
   TablesPage,
+  TestModePage,
 } from '@/routes';
 
 /**
@@ -163,6 +164,16 @@ export function App() {
               <PairingGuard>
                 <AuthGuard>
                   <RecentReceiptsPage />
+                </AuthGuard>
+              </PairingGuard>
+            }
+          />
+          <Route
+            path="/fiscal/test-mode"
+            element={
+              <PairingGuard>
+                <AuthGuard>
+                  <TestModePage />
                 </AuthGuard>
               </PairingGuard>
             }
