@@ -2,6 +2,7 @@ import { createGateway } from './core/gateway.js';
 import { loadConfig, parseFiscalProduction, parseSplitByItem } from './config/index.js';
 import { resolveGatewaySecrets } from './bootstrap/resolve-secrets.js';
 import { createLogger } from './core/logger.js';
+import path from 'node:path';
 import { createDatabase } from './database/connection.js';
 import { registerHealthRoutes } from './api/health.js';
 import { registerBackupRoutes } from './api/backup-routes.js';
@@ -150,7 +151,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
           { logger, restart: () => process.exit(RESTART_EXIT_CODE) }
         );
 
-  const db = createDatabase(config.database);
+  const db = createDatabase(config.database, {
+    backupDir: path.join(config.dataDir, 'pre-upgrade'),
+  });
   logger.info('Database connected');
   // Settled once per start, from the decryption applyCloudLink already did: a credential this
   // machine cannot open makes the gateway "relink" (not linked, takes a new code) instead of a
