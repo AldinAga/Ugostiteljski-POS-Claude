@@ -26,7 +26,7 @@ import { HttpFiscalizationProvider, type FetchLike } from './http-provider.js';
 
 const ENV_NAME = 'TEST_PFR_API_KEY_RETRY';
 
-type Step = 'network-error' | 'abort' | 'http-500' | 'ok';
+type Step = 'network-error' | 'abort' | 'http-500' | 'http-400' | 'ok';
 
 function seedPaidOrder(db: Database.Database, id: string): void {
   db.prepare(
@@ -73,6 +73,7 @@ function build(script: Step[]) {
     if (step === 'abort')
       throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
     if (step === 'http-500') return new Response('{"messages":"device busy"}', { status: 500 });
+    if (step === 'http-400') return new Response('{"messages":"rejected"}', { status: 400 });
     return new Response(JSON.stringify({ invoiceNumber: `REAL-${n}` }), { status: 200 });
   });
 
@@ -176,6 +177,49 @@ describe('re-sending a receipt to the PFR carries the same RequestId and the sam
     expect(g.calls).toHaveLength(2);
     expect(g.calls[0]!.requestId).not.toBe(g.calls[1]!.requestId);
   });
+
+  // The same fake device the planned live trial would use (it answers 400, then success), but in
+  // process: a receipt the PFR rejects is given up at once, and the supervisor's resend puts the
+  // SAME document back, which then goes out as the same request.
+  const SCOPE = { tenantId: 't', locationId: 'l' };
+  const SUPERVISED = {
+    employeeId: 'emp-1',
+    assertion: 'a',
+    approval: { approverId: 'sup-1', assertion: 'ap' },
+  };
+
+  it.each<[string, Step[]]>([
+    ['the PFR rejects it (4xx), at once', ['http-400', 'ok']],
+    [
+      'the PFR was unreachable for all 5 attempts',
+      ['http-500', 'http-500', 'http-500', 'http-500', 'http-500', 'ok'],
+    ],
+  ])(
+    'after the receipt is given up because %s, a resend sends the same RequestId and body',
+    async (_name, script) => {
+      const g = build(script);
+      const service = g.makeService();
+      seedPaidOrder(g.db, 'o-1');
+      const doc = await service.issue(sale('o-1'));
+      for (let i = 0; i < 5; i += 1) await g.tickDue(service);
+      expect(service.getById(doc.id)!.status).toBe('failed_terminal');
+      const attempts = g.calls.length;
+
+      const res = service.resend(SCOPE, doc.id, SUPERVISED);
+      expect(res.kind).toBe('document');
+      // The resend itself sends nothing; the worker does.
+      expect(g.calls).toHaveLength(attempts);
+      await g.tickDue(service);
+
+      expect(g.calls).toHaveLength(attempts + 1);
+      expect(new Set(g.calls.map((c) => c.requestId))).toEqual(new Set([doc.id]));
+      expect(new Set(g.calls.map((c) => c.body)).size).toBe(1);
+      expect(service.getById(doc.id)!.status).toBe('succeeded');
+      expect(
+        (g.db.prepare('SELECT COUNT(*) AS c FROM fiscal_documents').get() as { c: number }).c
+      ).toBe(1);
+    }
+  );
 
   it('the gateway never asks the PFR whether a request was already issued: it only POSTs the invoice again', async () => {
     // Characterisation of a GAP, not a wish: there is no status lookup before a re-send, so the
