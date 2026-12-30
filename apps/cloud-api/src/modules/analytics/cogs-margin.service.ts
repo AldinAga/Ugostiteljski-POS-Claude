@@ -250,6 +250,7 @@ export class CogsMarginService {
     const currencies = await this.db.execute(sql`
       select distinct o.currency from orders o
       where o.tenant_id = ${tenantId} and o.location_id = ${locationId} and o.status = 'closed'
+        and o.receipt_kind <> 'training'
         ${dateFrom} ${dateTo}
     `);
     const found = (currencies.rows as Array<{ currency: string }>).map((r) => r.currency);
@@ -283,6 +284,7 @@ export class CogsMarginService {
       where o.tenant_id = ${tenantId}
         and o.location_id = ${locationId}
         and o.status = 'closed'
+        and o.receipt_kind <> 'training'
         and oi.status <> 'voided'
         ${dateFrom} ${dateTo}
       group by 1, 3

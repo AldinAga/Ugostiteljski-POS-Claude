@@ -27,7 +27,7 @@ function chunks(node: any, out: { text: string[]; params: string[] }) {
   return out;
 }
 
-function fakeDb(store: Row[], opts: { fail?: boolean } = {}) {
+function fakeDb(store: Row[], opts: { fail?: boolean; closedAt?: Date } = {}) {
   const calls = { selects: 0 };
   const db = {
     select: () => {
@@ -37,6 +37,9 @@ function fakeDb(store: Row[], opts: { fail?: boolean } = {}) {
           where: (cond?: unknown) => ({
             limit: async () => {
               if (opts.fail) throw new Error('db down');
+              if (table === schema.fiscalLocationSettings) {
+                return opts.closedAt ? [{ fiscalTrainingClosedAt: opts.closedAt }] : [];
+              }
               expect(table).toBe(schema.tenants);
               if (!cond) return store.slice(0, 1);
               const { text, params } = chunks(cond, { text: [], params: [] });
@@ -63,13 +66,30 @@ describe('FiscalSettingsService.providerModeForGateway', () => {
   it('demo gateway gets mock / isDemo true even when a real tenant is also stored', async () => {
     await expect(
       svc(fakeDb(both).db).providerModeForGateway({ tenantId: DEMO, locationId: LOC })
-    ).resolves.toEqual({ locationId: LOC, isDemo: true, fiscalProvider: 'mock' });
+    ).resolves.toEqual({
+      locationId: LOC,
+      isDemo: true,
+      fiscalProvider: 'mock',
+      trainingClosedAt: null,
+    });
   });
 
   it('ordinary gateway gets live / isDemo false even when a demo tenant is also stored', async () => {
     await expect(
       svc(fakeDb(both).db).providerModeForGateway({ tenantId: REAL, locationId: LOC })
-    ).resolves.toEqual({ locationId: LOC, isDemo: false, fiscalProvider: 'live' });
+    ).resolves.toEqual({
+      locationId: LOC,
+      isDemo: false,
+      fiscalProvider: 'live',
+      trainingClosedAt: null,
+    });
+  });
+
+  it('hands back the permanent first-real-receipt time of the location', async () => {
+    const closedAt = new Date('2026-12-20T10:00:00Z');
+    await expect(
+      svc(fakeDb(both, { closedAt }).db).providerModeForGateway({ tenantId: REAL, locationId: LOC })
+    ).resolves.toMatchObject({ fiscalProvider: 'live', trainingClosedAt: closedAt });
   });
 
   it.each([null, undefined])('is_demo %s is mock, never live', async (isDemo) => {
@@ -78,7 +98,7 @@ describe('FiscalSettingsService.providerModeForGateway', () => {
         tenantId: REAL,
         locationId: LOC,
       })
-    ).resolves.toMatchObject({ isDemo: true, fiscalProvider: 'mock' });
+    ).resolves.toMatchObject({ isDemo: true, fiscalProvider: 'mock', trainingClosedAt: null });
   });
 
   it('missing tenant row is mock', async () => {
@@ -87,14 +107,19 @@ describe('FiscalSettingsService.providerModeForGateway', () => {
         tenantId: REAL,
         locationId: LOC,
       })
-    ).resolves.toMatchObject({ isDemo: true, fiscalProvider: 'mock' });
+    ).resolves.toMatchObject({ isDemo: true, fiscalProvider: 'mock', trainingClosedAt: null });
   });
 
   it('gateway without a location is mock and reads no database', async () => {
     const { db, calls } = fakeDb(both);
     await expect(
       svc(db).providerModeForGateway({ tenantId: REAL, locationId: null })
-    ).resolves.toEqual({ locationId: null, isDemo: true, fiscalProvider: 'mock' });
+    ).resolves.toEqual({
+      locationId: null,
+      isDemo: true,
+      fiscalProvider: 'mock',
+      trainingClosedAt: null,
+    });
     expect(calls.selects).toBe(0);
   });
 
