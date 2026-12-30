@@ -7,7 +7,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 /** Exported so restore.ts can refuse a backup written by a newer gateway than this one. */
-export const SCHEMA_VERSION = 34;
+export const SCHEMA_VERSION = 36;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -301,6 +301,36 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
 
   // v33 -> v34: fiscal_profile_changes is a new table (schema.sql creates it with IF NOT EXISTS), so
   // there is no ALTER step. A profile changed before this version has no record, and none is invented.
+
+  // v34 -> v35: fiscal / non-fiscal receipt choice and the per-location training mode.
+  // receipt_kind says what a closed bill or a fiscal document IS: 'fiscal' (a real receipt),
+  // 'training' (a marked test document, never sent to a real PFR) or 'non_fiscal' (a bill closed
+  // with a slip, nothing fiscalised). Every document and bill that exists was made before the
+  // choice existed and went down the fiscal path, so 'fiscal' is its true value; a closed bill
+  // keeps NULL (it carries a kind only when it was closed through the choice). The three audit and
+  // state tables are new (schema.sql creates them with IF NOT EXISTS).
+  if (fromVersion > 0 && fromVersion < 35) {
+    if (tableExistsSync(db, 'fiscal_documents')) {
+      addColumnIfMissing(
+        db,
+        'fiscal_documents',
+        'receipt_kind',
+        `receipt_kind TEXT NOT NULL DEFAULT 'fiscal'`
+      );
+    }
+    if (tableExistsSync(db, 'local_orders')) {
+      addColumnIfMissing(db, 'local_orders', 'receipt_kind', 'receipt_kind TEXT');
+    }
+  }
+
+  // v35 -> v36: the once-per-order index now includes receipt_kind. A training document made while
+  // the bill was still open must not hold the slot of the real receipt of the same bill (it was
+  // swallowing it: the second POST returned the old MOCK document and the real PFR was never
+  // called). Every existing row has one kind per order, so no existing row can now collide. The
+  // predicate changed, so the old index is dropped here and schema.sql recreates it right after.
+  if (fromVersion > 0 && fromVersion < 36 && tableExistsSync(db, 'fiscal_documents')) {
+    db.exec('DROP INDEX IF EXISTS idx_fiscal_documents_original_unique');
+  }
 }
 
 function tableExistsSync(db: Database.Database, table: string): boolean {
