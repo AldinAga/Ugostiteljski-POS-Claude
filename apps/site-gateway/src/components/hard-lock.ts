@@ -280,8 +280,8 @@ const EXEMPT_ROUTES: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: 'POST', path: /^\/api\/pairing\/adopt$/ },
   { method: 'POST', path: /^\/api\/pairing\/requests$/ },
   // POST /api/pairing/requests/:id/approve-local is NOT here: it mints a new terminal credential,
-  // and a licence that has expired, is suspended or was revoked does not get new devices (owner
-  // asked 2026-12-28 after review of #673). Paired terminals keep working, and a new device may
+  // and a licence that has expired, is suspended or was revoked does not get new devices
+  // (orchestrator decision 2026-12-28 after review of #673, owner informed). Paired terminals keep working, and a new device may
   // still ask (POST /api/pairing/requests) so it is waiting once the licence is back.
   // The assertion route below stays open: the storno door needs a manager's assertion from it.
   { method: 'POST', path: /^\/api\/backend\/auth\/gateway-assertion$/ },
