@@ -1,12 +1,12 @@
 # Long-running build container for the POS NAS staging (project claude-pos-ci).
 #
 # Why not the shared ci-runner-claude (Admin Panel repo, ci-compose.yml): it is
-# node:20-bookworm-slim, which has no python3/make/g++, and this repo needs a
+# node:22-bookworm-slim, which has no python3/make/g++, and this repo needs a
 # native compile. argon2@0.45.1's bundled linux-x64 glibc prebuild segfaults
 # the moment it is loaded on this NAS (`require()` of the .node file alone dies
 # with SIGSEGV), so node-gyp-build falls back to building from source and fails
-# for lack of a toolchain. node:20-bookworm (not -slim) ships that toolchain and
-# the same glibc 2.36 as the node:20-bookworm-slim runtime image, so addons
+# for lack of a toolchain. node:22-bookworm (not -slim) ships that toolchain and
+# the same glibc 2.36 as the node:22-bookworm-slim runtime image, so addons
 # compiled here load there.
 #
 # It never exits (sleep infinity): Synology's Container Manager mails "stopped
@@ -20,7 +20,7 @@ name: claude-pos-ci
 
 services:
   pos-builder-claude:
-    image: node:20-bookworm
+    image: node:22-bookworm
     container_name: pos-builder-claude
     restart: unless-stopped
     init: true

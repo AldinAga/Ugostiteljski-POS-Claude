@@ -11,9 +11,9 @@ integration testing (see the `full-stack-dev` Compose profile).
 
 | Dockerfile                | Service                                                                                          | Runtime              | Port                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------ | -------------------- | ---------------------------------------------------------------------------------------------------- |
-| `Dockerfile.cloud-api`    | `apps/cloud-api` — NestJS API                                                                    | Node 20              | 3000                                                                                                 |
-| `Dockerfile.cloud-worker` | `apps/cloud-worker` — BullMQ background job worker                                               | Node 20              | 8081 (health only)                                                                                   |
-| `Dockerfile.admin-web`    | `apps/admin-web` — location-level admin (Next.js 14)                                             | Node 20 (standalone) | 3000                                                                                                 |
+| `Dockerfile.cloud-api`    | `apps/cloud-api` — NestJS API                                                                    | Node 22              | 3000                                                                                                 |
+| `Dockerfile.cloud-worker` | `apps/cloud-worker` — BullMQ background job worker                                               | Node 22              | 8081 (health only)                                                                                   |
+| `Dockerfile.admin-web`    | `apps/admin-web` — location-level admin (Next.js 14)                                             | Node 22 (standalone) | 3000                                                                                                 |
 | `Dockerfile.pos-web`      | `apps/pos-web` — POS Touch PWA (Vite SPA)                                                        | nginx:alpine         | 80                                                                                                   |
 | `Dockerfile.kds-web`      | `apps/kds-web` — Kitchen Display PWA (Vite SPA)                                                  | nginx:alpine         | 80                                                                                                   |
 | `Dockerfile.site-gateway` | `apps/site-gateway`                                                                              | Node 24              | 3100 — dev/test only, real deployments run it as an OS service at the restaurant, not in a container |
@@ -84,13 +84,13 @@ the Linux image.
 
 ### Build pattern (all Node-based Dockerfiles: cloud-api, cloud-worker, admin-web, site-gateway, pos-web, kds-web)
 
-1. **`base`** — `node:20-alpine` + `corepack enable && corepack prepare pnpm@9.6.0`, with `PNPM_HOME`/store-dir configured.
+1. **`base`** — `node:22-alpine` + `corepack enable && corepack prepare pnpm@9.6.0`, with `PNPM_HOME`/store-dir configured.
 2. **`fetch`** — copies only `pnpm-lock.yaml` and runs `pnpm fetch`, populating pnpm's content-addressable store. This layer is cache-keyed on the lockfile alone, so it survives app source changes.
 3. **`build`** — copies the whole repo (`COPY . .`), strips stale host artifacts, runs `pnpm install --offline --frozen-lockfile` (offline because the fetch stage already primed the store), then `pnpm --filter "<pkg>..." run build` (topological: builds the target's workspace-package dependencies first, then the target itself).
    - **cloud-api / cloud-worker / site-gateway**: finish with `pnpm --filter <pkg> --prod deploy /out`, producing a pruned, symlink-free, production-only bundle (`pnpm deploy`: https://pnpm.io/cli/deploy) that the production stage copies wholesale.
    - **admin-web**: `next build` (with `output: 'standalone'`) directly produces `.next/standalone` + `.next/static`, which already contain a minimal traced `node_modules` — no `pnpm deploy` step needed.
    - **pos-web / kds-web**: `vite build` produces a plain static `dist/` — no `node_modules` at all needed in the production stage.
-4. **`production`** — a fresh minimal base (`node:20-alpine` for server processes, `nginx:1.27-alpine` for the two static SPAs) with only the built artifacts copied in, running as a non-root `ugpos` user (server images) or the stock nginx image's own non-root worker user (nginx images — the master process itself must stay root to bind port 80).
+4. **`production`** — a fresh minimal base (`node:22-alpine` for server processes, `nginx:1.27-alpine` for the two static SPAs) with only the built artifacts copied in, running as a non-root `ugpos` user (server images) or the stock nginx image's own non-root worker user (nginx images — the master process itself must stay root to bind port 80).
 
 ## Workspace package dependencies per service
 

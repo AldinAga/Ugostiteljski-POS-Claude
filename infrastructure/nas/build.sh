@@ -14,8 +14,8 @@
 # "stopped unexpectedly" for every container that exits, and the legacy builder
 # (the NAS has no buildx) runs every Dockerfile RUN step in a temporary
 # container. The Dockerfiles in this directory therefore only COPY what this
-# script produced. The builder is node:20-bookworm, the same glibc as the
-# node:20-bookworm-slim runtime image, so native addons (argon2,
+# script produced. The builder is node:22-bookworm, the same glibc as the
+# node:22-bookworm-slim runtime image, so native addons (argon2,
 # better-sqlite3) compiled here load there.
 set -eu
 

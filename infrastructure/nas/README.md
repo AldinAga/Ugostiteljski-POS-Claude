@@ -238,7 +238,7 @@ purpose:
   has no buildx) runs every `RUN` step in a temporary container;
 - migrations run inside the cloud-api container at start, not as a one-shot.
 
-The builder is our own `node:20-bookworm` container rather than the shared
+The builder is our own `node:22-bookworm` container rather than the shared
 `ci-runner-claude` because a native compile is needed: argon2's bundled glibc
 prebuild segfaults when loaded on this NAS, and the slim runner has no
 toolchain. `builder-compose.yml` has the details.
