@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { ErrorBoundary, OrderReadyToast } from '@/components';
 import { Footer } from '@/components/Footer';
 import { LicenceExpiryBanner } from '@/components/LicenceExpiryBanner';
+import { TrialBadge } from '@/components/TrialBadge';
 import { MigrationBanner } from '@/components/MigrationBanner';
 import { UnfiscalizedSaleBanner } from '@/components/UnfiscalizedSaleBanner';
 import { PfrOutageBanner } from '@/features/fiscal/PfrOutageBanner';
@@ -19,6 +20,7 @@ import {
   PaymentPage,
   RecentReceiptsPage,
   TablesPage,
+  TestModePage,
 } from '@/routes';
 
 /**
@@ -85,7 +87,10 @@ function MigrationBannerSlot() {
 function LicenceExpiryBannerSlot() {
   const { pathname } = useLocation();
   return pathname === '/customer-display' || pathname === '/pairing' ? null : (
-    <LicenceExpiryBanner />
+    <>
+      <LicenceExpiryBanner />
+      <TrialBadge />
+    </>
   );
 }
 
@@ -170,6 +175,16 @@ export function App() {
               <PairingGuard>
                 <AuthGuard>
                   <FiscalProfilePage />
+                </AuthGuard>
+              </PairingGuard>
+            }
+          />
+          <Route
+            path="/fiscal/test-mode"
+            element={
+              <PairingGuard>
+                <AuthGuard>
+                  <TestModePage />
                 </AuthGuard>
               </PairingGuard>
             }

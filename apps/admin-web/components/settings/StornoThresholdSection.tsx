@@ -15,6 +15,8 @@ import {
   thresholdStatus,
 } from '@/lib/stornoThreshold';
 import type { StornoThreshold } from '@/types/storno';
+import { WriteLock } from '@/components/licence/WriteLock';
+import { useLicenceLocked } from '@/hooks/useLicenceLocked';
 
 /**
  * Lives in Postavke (not on the location record): the threshold is a fiscal/till
@@ -117,6 +119,8 @@ function StatusLine({ data }: { data: StornoThreshold }) {
 
 function ThresholdForm({ data }: { data: StornoThreshold }) {
   const canEdit = useAnyPermission(STORNO_THRESHOLD_MANAGE_KEYS);
+  // The reason is printed once at the top of the settings page; here the controls are only switched off.
+  const locked = useLicenceLocked();
   const save = useSaveStornoThreshold();
   const [text, setText] = useState(minorToInputText(data.thresholdMinor));
   const [error, setError] = useState<string | null>(null);
@@ -155,7 +159,7 @@ function ThresholdForm({ data }: { data: StornoThreshold }) {
           inputMode="decimal"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          readOnly={!canEdit}
+          readOnly={!canEdit || locked}
           aria-describedby={
             error ? 'storno-threshold-error storno-threshold-hint' : 'storno-threshold-hint'
           }
@@ -178,11 +182,13 @@ function ThresholdForm({ data }: { data: StornoThreshold }) {
       )}
 
       {canEdit ? (
-        <div>
-          <button type="submit" disabled={save.isPending} className="btn-primary min-h-11">
-            {save.isPending ? 'Slanje…' : 'Sačuvaj prag'}
-          </button>
-        </div>
+        <WriteLock>
+          <div>
+            <button type="submit" disabled={save.isPending} className="btn-primary min-h-11">
+              {save.isPending ? 'Slanje…' : 'Sačuvaj prag'}
+            </button>
+          </div>
+        </WriteLock>
       ) : (
         <p className="text-sm text-gray-600 dark:text-gray-300">
           Za izmenu je potrebno ovlašćenje <code>settings.manage</code>.

@@ -140,8 +140,8 @@ describe('describeFreshness under a licence lock', () => {
 });
 
 describe('describeFreshness with data from an earlier day', () => {
-  const today = new Date(2026, 11, 23, 9, 5).getTime();
-  const earlier = new Date(2026, 11, 20, 14, 20).getTime();
+  const today = new Date('2026-12-23T09:05:00.000+01:00').getTime();
+  const earlier = new Date('2026-12-20T14:20:00.000+01:00').getTime();
 
   it('offline label carries the date, so Podaci od 14:20 is not read as today', () => {
     const r = describeFreshness({ lastUpdatedAt: earlier, now: today, offline: true });
@@ -155,7 +155,7 @@ describe('describeFreshness with data from an earlier day', () => {
   });
 
   it('data from today shows the time only', () => {
-    const at = new Date(2026, 11, 23, 1, 2).getTime();
+    const at = new Date('2026-12-23T01:02:00.000+01:00').getTime();
     expect(describeFreshness({ lastUpdatedAt: at, now: today, offline: true }).label).toBe(
       'Podaci od 01:02'
     );

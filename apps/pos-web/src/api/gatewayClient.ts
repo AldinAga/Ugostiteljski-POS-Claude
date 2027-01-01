@@ -65,6 +65,8 @@ function needsEmployeeAssertion(url: string | undefined, method?: string): boole
     /^\/?orders\/[^/]+\/(payments|items)\/[^/]+\/void$/.test(path) ||
     // Till fiscal flows: storno and copy name the employee like a void does.
     /^\/?fiscal\/invoices\/[^/]+\/(refund|copy|resend)$/.test(path) ||
+    // Switching the test mode: the owner's act, named by the signed assertion.
+    /^\/?fiscal\/training-mode$/.test(path) ||
     /^\/?api\/pairing\/requests(\/[^/]+\/approve-local)?$/.test(path) ||
     // Writing the fiscal profile is a manager's act; READING it (every payment does) carries none.
     (/^\/?fiscal\/profiles$/.test(path) && (method ?? 'get').toLowerCase() === 'post')

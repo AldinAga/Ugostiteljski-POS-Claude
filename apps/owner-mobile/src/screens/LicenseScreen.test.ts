@@ -117,33 +117,30 @@ describe('LicenseScreen, cached VALID that expires tomorrow', () => {
 });
 
 describe('LicenseScreen, minute tick', () => {
-  it('re-renders with a new time after one minute (warning moves from days to tomorrow)', () => {
-    try {
-      const t0 = Date.now();
-      resource.mockReturnValue({
-        data: {
-          state: 'VALID',
-          currentPeriodEnd: new Date(t0 + 86_400_000 + 30_000).toISOString(),
-          modules: [],
-          limits: {},
-        },
-        loading: false,
-        refreshing: false,
-        error: null,
-        offline: false,
-        lastUpdatedAt: t0,
-        reload: vi.fn(),
-        refresh: vi.fn(),
-      });
-      expect(texts(LicenseScreen() as El)).toContain('Licenca ističe za 2 dana');
-      ui.effects.forEach((f) => f());
-      vi.advanceTimersByTime(59_000);
-      expect(texts(LicenseScreen() as El)).toContain('Licenca ističe za 2 dana');
-      vi.advanceTimersByTime(1_000);
-      expect(texts(LicenseScreen() as El)).toContain('Licenca ističe sutra');
-    } finally {
-      vi.useRealTimers();
-    }
+  it('re-renders with a new time after one minute (warning moves from date to tomorrow)', () => {
+    // 23:59:30 in Belgrade on the 20th; the licence ends at 00:00:10 on the 22nd.
+    vi.setSystemTime(Date.parse('2026-12-20T22:59:30Z'));
+    resource.mockReturnValue({
+      data: {
+        state: 'VALID',
+        currentPeriodEnd: '2026-12-21T23:00:10Z',
+        modules: [],
+        limits: {},
+      },
+      loading: false,
+      refreshing: false,
+      error: null,
+      offline: false,
+      lastUpdatedAt: Date.now(),
+      reload: vi.fn(),
+      refresh: vi.fn(),
+    });
+    expect(texts(LicenseScreen() as El)).toContain('Licenca ističe 22.12.2026.');
+    ui.effects.forEach((f) => f());
+    vi.advanceTimersByTime(59_000);
+    expect(texts(LicenseScreen() as El)).toContain('Licenca ističe 22.12.2026.');
+    vi.advanceTimersByTime(1_000);
+    expect(texts(LicenseScreen() as El)).toContain('Licenca ističe sutra');
   });
 });
 

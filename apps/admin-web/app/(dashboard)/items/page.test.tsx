@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { state } = vi.hoisted(() => ({ state: { error: false } }));
@@ -77,6 +77,20 @@ describe('ItemsPage', () => {
       expect(el.className).toMatch(/\bmin-h-11\b/);
     }
     expect((within(form).getByLabelText('Nabavna cena') as HTMLInputElement).value).toBe('1234.50');
+  });
+
+  it('posle uspešnog čuvanja zatvara formu i ne prikazuje lažnu grešku', async () => {
+    render(<ItemsPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Uredi Brašno' }));
+    // The reset after the await used event.currentTarget, which React nulls by then: a saved
+    // article looked like a failed save and the owner would retry it.
+    await act(async () => {
+      fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+    });
+    expect(document.querySelector('form')).toBeNull();
+    // The error sits inside the form, so it only shows when the form is opened again.
+    fireEvent.click(screen.getByRole('button', { name: 'Novi artikal' }));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('greška učitavanja je role=alert, ne „nema artikala“', () => {

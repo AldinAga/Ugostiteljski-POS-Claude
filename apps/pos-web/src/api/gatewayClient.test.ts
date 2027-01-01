@@ -65,6 +65,7 @@ describe('withDeviceAuthHeaders — employee assertion', () => {
     '/fiscal/invoices/d-1/refund',
     '/fiscal/invoices/d-1/copy',
     '/fiscal/invoices/d-1/resend',
+    '/fiscal/training-mode',
   ])('sends it on the fiscal till route %s', (url) => {
     setEmployeeAssertion('signed-assertion-1');
     expect(withDeviceAuthHeaders(requestConfig(url)).headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe(

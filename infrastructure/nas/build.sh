@@ -126,10 +126,11 @@ stage_next() {
 stage_spa() {
   app="$1"
   dist="$2"
+  conf="${3:-infrastructure/docker/nginx-spa.conf}"
   mkdir -p "$STAGE/spa/html/$app" "$STAGE/spa/templates/$app"
   cp -a "$dist/." "$STAGE/spa/html/$app/"
   sed "s#root /usr/share/nginx/html;#root /usr/share/nginx/$app;#" \
-    infrastructure/docker/nginx-spa.conf > "$STAGE/spa/templates/$app/default.conf.template"
+    "$conf" > "$STAGE/spa/templates/$app/default.conf.template"
   grep -q "root /usr/share/nginx/$app;" "$STAGE/spa/templates/$app/default.conf.template"
 }
 
@@ -177,7 +178,7 @@ frontends() {
   rm -rf apps/owner-mobile/dist-web
   (cd apps/owner-mobile && env EXPO_PUBLIC_API_URL=/api/backend EXPO_NO_TELEMETRY=1 \
     node node_modules/expo/bin/cli export --platform web --output-dir dist-web)
-  stage_spa owner-mobile-web apps/owner-mobile/dist-web
+  stage_spa owner-mobile-web apps/owner-mobile/dist-web infrastructure/docker/nginx-spa-owner.conf
 }
 
 case "$PHASE" in

@@ -6,6 +6,7 @@ import { useCreateStockCount, useStockCounts } from '@/hooks';
 import { licenceErrorText } from '@/lib/licenceError';
 import type { StockCount, Warehouse } from '@/types';
 import StockCountScreen from './StockCountScreen';
+import { WriteLock } from '@/components/licence/WriteLock';
 
 const STATUS_LABEL: Record<StockCount['status'], string> = {
   draft: 'Nacrt',
@@ -48,42 +49,46 @@ export default function StockCountsTab({
   return (
     <div className="space-y-4 admin-card p-6">
       {canEdit && (
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (!warehouseId) return;
-            setError(null);
-            try {
-              setOpen(await create.mutateAsync({ tenantId, warehouseId }));
-            } catch (e) {
-              setError(e instanceof Error && e.message ? e.message : 'Popis nije pokrenut.');
-            }
-          }}
-        >
-          <label className="text-sm">
-            <span className="mb-1 block text-gray-600 dark:text-gray-300">Skladište za popis</span>
-            <select
-              value={warehouseId}
-              onChange={(e) => setWarehouseId(e.target.value)}
-              className="min-h-11 rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-            >
-              <option value="">Izaberite skladište</option>
-              {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="submit"
-            className="btn-primary min-h-11"
-            disabled={!warehouseId || create.isPending}
+        <WriteLock>
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!warehouseId) return;
+              setError(null);
+              try {
+                setOpen(await create.mutateAsync({ tenantId, warehouseId }));
+              } catch (e) {
+                setError(e instanceof Error && e.message ? e.message : 'Popis nije pokrenut.');
+              }
+            }}
           >
-            Pokreni popis
-          </button>
-        </form>
+            <label className="text-sm">
+              <span className="mb-1 block text-gray-600 dark:text-gray-300">
+                Skladište za popis
+              </span>
+              <select
+                value={warehouseId}
+                onChange={(e) => setWarehouseId(e.target.value)}
+                className="min-h-11 rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+              >
+                <option value="">Izaberite skladište</option>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="submit"
+              className="btn-primary min-h-11"
+              disabled={!warehouseId || create.isPending}
+            >
+              Pokreni popis
+            </button>
+          </form>
+        </WriteLock>
       )}
       {/* A refused list read and a refused start carry the same licence text: show it once. */}
       {error && error !== (counts.isError ? licenceErrorText(counts.error, null) : null) && (

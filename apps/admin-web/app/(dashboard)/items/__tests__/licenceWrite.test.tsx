@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { WRITE_STATES, applyLicenceState, resetLicenceState } from '@/lib/__tests__/licenceStates';
+import {
+  WRITE_STATES,
+  applyLicenceState,
+  resetLicenceState,
+  isOff,
+} from '@/lib/__tests__/licenceStates';
 
 // The mutation runs the real pre-flight of api/client.ts (assertWritable) against the lock store.
 const create = vi.fn(async () => {
@@ -33,19 +38,33 @@ describe('items: saving a product per licence state', () => {
   it.each(WRITE_STATES)('$name', async ({ status, text }) => {
     applyLicenceState(status);
     render(<ItemsPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Novi artikal' }));
+    const open = screen.getByRole('button', { name: 'Novi artikal' });
+    if (text) {
+      // Locked: the button is off and the reason is on screen before any click.
+      expect(isOff(open)).toBe(true);
+      expect(screen.getByTestId('write-lock-notice').textContent).toMatch(text);
+      return;
+    }
+    fireEvent.click(open);
     fireEvent.change(screen.getByLabelText('Naziv'), { target: { value: 'Brašno' } });
     fireEvent.change(screen.getByLabelText('Jedinica mere'), { target: { value: 'u1' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Kreiraj artikal' }));
     });
-    if (text) {
-      expect(screen.getByRole('alert').textContent).toMatch(text);
-      expect(screen.getByRole('button', { name: 'Kreiraj artikal' })).toBeTruthy();
-    } else {
-      // GRACE and VALID lock nothing: no refusal, the form closes after the save.
-      expect(screen.queryByRole('alert')).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Kreiraj artikal' })).toBeNull();
-    }
+    // GRACE and VALID lock nothing: no refusal, the form closes after the save.
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Kreiraj artikal' })).toBeNull();
+    expect(screen.queryByTestId('write-lock-notice')).toBeNull();
+  });
+
+  it('the open form can still be closed after the licence lapses', () => {
+    render(<ItemsPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Novi artikal' }));
+    act(() => applyLicenceState({ state: 'EXPIRED', reason: 'expired' }));
+    expect(isOff(screen.getByLabelText('Naziv'))).toBe(true);
+    const close = screen.getByRole('button', { name: 'Zatvori' });
+    expect(isOff(close)).toBe(false);
+    fireEvent.click(close);
+    expect(screen.queryByLabelText('Naziv')).toBeNull();
   });
 });

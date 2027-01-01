@@ -19,6 +19,7 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { ModuleTogglesSection } from './ModulesSection';
 import { StornoThresholdSection } from '@/components/settings/StornoThresholdSection';
 import type { DeliverySettings, WebhookEndpoint } from '@/types';
@@ -46,8 +47,11 @@ export default function SettingsPage() {
   return (
     <div>
       <PageHeader title="Postavke" />
-      <TenantProfileSection canEdit={canManageSettings} />
-      <BrandingSection canEdit={canManageSettings} />
+      <WriteLockNotice />
+      <WriteLock>
+        <TenantProfileSection canEdit={canManageSettings} />
+        <BrandingSection canEdit={canManageSettings} />
+      </WriteLock>
       {canManageModules ? (
         <ModuleTogglesSection copy={MODULE_COPY} />
       ) : (
@@ -447,17 +451,19 @@ function DeliverySettingsSection() {
       ) : !activeLocationId ? (
         <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">Nema lokacija.</p>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {PLATFORMS.map((platform) => (
-            <DeliveryPlatformForm
-              key={platform.key}
-              locationId={activeLocationId}
-              platform={platform.key}
-              platformName={platform.name}
-              existing={settingsForLocation.find((s) => s.platform === platform.key)}
-            />
-          ))}
-        </div>
+        <WriteLock>
+          <div className="grid gap-4 md:grid-cols-2">
+            {PLATFORMS.map((platform) => (
+              <DeliveryPlatformForm
+                key={platform.key}
+                locationId={activeLocationId}
+                platform={platform.key}
+                platformName={platform.name}
+                existing={settingsForLocation.find((s) => s.platform === platform.key)}
+              />
+            ))}
+          </div>
+        </WriteLock>
       )}
     </section>
   );
@@ -756,39 +762,43 @@ function WebhookEndpointsSection() {
                     {endpoint.description ?? '—'}
                   </td>
                   <td className="px-3 py-2">
-                    <button
-                      type="button"
-                      onClick={() => onToggleEnabled(endpoint)}
-                      aria-label={`Endpoint ${endpoint.url}: ${endpoint.enabled ? 'uključen' : 'isključen'}`}
-                      disabled={updateEndpoint.isPending}
-                      className={`min-h-11 rounded px-3 py-1 text-xs font-medium ${
-                        endpoint.enabled
-                          ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-200'
-                          : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
-                      }`}
-                    >
-                      {endpoint.enabled ? 'Uključen' : 'Isključen'}
-                    </button>
+                    <WriteLock>
+                      <button
+                        type="button"
+                        onClick={() => onToggleEnabled(endpoint)}
+                        aria-label={`Endpoint ${endpoint.url}: ${endpoint.enabled ? 'uključen' : 'isključen'}`}
+                        disabled={updateEndpoint.isPending}
+                        className={`min-h-11 rounded px-3 py-1 text-xs font-medium ${
+                          endpoint.enabled
+                            ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-200'
+                            : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
+                        }`}
+                      >
+                        {endpoint.enabled ? 'Uključen' : 'Isključen'}
+                      </button>
+                    </WriteLock>
                   </td>
                   <td className="px-3 py-2 space-x-2 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => onRegenerateSecret(endpoint)}
-                      aria-label={`Regeneriši secret za ${endpoint.url}`}
-                      disabled={updateEndpoint.isPending}
-                      className="inline-flex min-h-11 items-center text-xs text-primary-600 hover:underline dark:text-primary-400"
-                    >
-                      Regeneriši secret
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDelete(endpoint)}
-                      aria-label={`Ukloni endpoint ${endpoint.url}`}
-                      disabled={deleteEndpoint.isPending}
-                      className="inline-flex min-h-11 items-center text-xs text-red-600 hover:underline dark:text-red-400"
-                    >
-                      Ukloni
-                    </button>
+                    <WriteLock>
+                      <button
+                        type="button"
+                        onClick={() => onRegenerateSecret(endpoint)}
+                        aria-label={`Regeneriši secret za ${endpoint.url}`}
+                        disabled={updateEndpoint.isPending}
+                        className="inline-flex min-h-11 items-center text-xs text-primary-600 hover:underline dark:text-primary-400"
+                      >
+                        Regeneriši secret
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDelete(endpoint)}
+                        aria-label={`Ukloni endpoint ${endpoint.url}`}
+                        disabled={deleteEndpoint.isPending}
+                        className="inline-flex min-h-11 items-center text-xs text-red-600 hover:underline dark:text-red-400"
+                      >
+                        Ukloni
+                      </button>
+                    </WriteLock>
                   </td>
                 </tr>
               ))}
@@ -797,40 +807,42 @@ function WebhookEndpointsSection() {
         </div>
       )}
 
-      <form ref={formRef} onSubmit={onCreate} className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-1 min-w-[220px] flex-col">
-          <label htmlFor="webhook-url" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
-            URL
-          </label>
-          <input
-            id="webhook-url"
-            name="url"
-            type="url"
-            required
-            placeholder="https://vas-server.rs/hooks/pos"
-            className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
-          />
-        </div>
-        <div className="flex flex-1 min-w-[180px] flex-col">
-          <label
-            htmlFor="webhook-description"
-            className="mb-1 text-xs text-gray-500 dark:text-gray-400"
-          >
-            Opis (opciono)
-          </label>
-          <input
-            id="webhook-description"
-            name="description"
-            type="text"
-            maxLength={255}
-            placeholder="npr. ERP integracija"
-            className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
-          />
-        </div>
-        <button type="submit" disabled={createEndpoint.isPending} className="btn-primary press">
-          {createEndpoint.isPending ? 'Dodavanje…' : 'Dodaj endpoint'}
-        </button>
-      </form>
+      <WriteLock>
+        <form ref={formRef} onSubmit={onCreate} className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-1 min-w-[220px] flex-col">
+            <label htmlFor="webhook-url" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              URL
+            </label>
+            <input
+              id="webhook-url"
+              name="url"
+              type="url"
+              required
+              placeholder="https://vas-server.rs/hooks/pos"
+              className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            />
+          </div>
+          <div className="flex flex-1 min-w-[180px] flex-col">
+            <label
+              htmlFor="webhook-description"
+              className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+            >
+              Opis (opciono)
+            </label>
+            <input
+              id="webhook-description"
+              name="description"
+              type="text"
+              maxLength={255}
+              placeholder="npr. ERP integracija"
+              className="min-h-11 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            />
+          </div>
+          <button type="submit" disabled={createEndpoint.isPending} className="btn-primary press">
+            {createEndpoint.isPending ? 'Dodavanje…' : 'Dodaj endpoint'}
+          </button>
+        </form>
+      </WriteLock>
       {formError && (
         <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
           {formError}

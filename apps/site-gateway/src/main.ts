@@ -94,6 +94,8 @@ import { FiscalizationService } from './components/fiscal/fiscalization.service.
 import { HttpStornoThresholdClient } from './components/fiscal/storno-threshold-client.js';
 import { StornoThresholdPuller } from './components/fiscal/storno-threshold-puller.js';
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
+import { ReceiptModeService } from './components/fiscal/receipt-mode.service.js';
+import { registerReceiptRoutes } from './components/fiscal/receipt-routes.js';
 import { fiscalServiceOptions } from './components/fiscal/fiscal-lock-wiring.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
@@ -245,11 +247,11 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
       'Zaštita od mock profila ISKLJUČENA (FISCAL_PRODUCTION nije 1): mock fiskalni profil može da izdaje MOCK- račune. Na produkcionom serveru ovo mora biti uključeno.'
     );
   }
-  const fiscalService = new FiscalizationService(
-    db,
-    logger,
-    fiscalServiceOptions(hardLockManager, fiscalProduction, () => trustedClock.getTrustedNow())
-  );
+  const receiptMode = new ReceiptModeService(db);
+  const fiscalService = new FiscalizationService(db, logger, {
+    ...fiscalServiceOptions(hardLockManager, fiscalProduction, () => trustedClock.getTrustedNow()),
+    isTraining: (tenantId, locationId) => receiptMode.isTraining({ tenantId, locationId }),
+  });
   const localOrderService = new LocalOrderService(db, logger, {
     timeZone: config.LOCATION_TIMEZONE,
     // The trusted clock never runs behind what Centralni admin or the cloud last vouched for, so a
@@ -307,7 +309,9 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   // the print body on preHandler. One function, shared with the tests.
   installHardLock(gateway, hardLockManager);
 
-  // After the hard lock, so a locked gateway also stops handing out kitchen-socket tickets.
+  // After the hard lock, which decides per licence state whether a ticket is handed out: a plain
+  // expiry still gets one (the board stays readable), a blocked or unactivated licence gets the
+  // kitchen gate's 402/423 (components/hard-lock.ts, hard-lock-route-inventory.test.ts).
   registerWsTicketRoute(gateway, wsTickets);
   registerDeviceSelfRoute(gateway);
 
@@ -395,8 +399,17 @@ export async function bootstrap(pending?: PendingUpdate | null, guardInstallsRoo
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger, employeeVerifier, {
     splitByItem: parseSplitByItem(config.FISCAL_SPLIT_BY_ITEM),
+    receiptMode,
   });
-  registerOrderRoutes(gateway, localOrderService, logger, employeeVerifier, cloudOrders);
+  registerReceiptRoutes(gateway, receiptMode, localOrderService, employeeVerifier);
+  registerOrderRoutes(
+    gateway,
+    localOrderService,
+    logger,
+    employeeVerifier,
+    cloudOrders,
+    receiptMode
+  );
   registerMetricsRoutes(gateway, metricsService);
 
   // The till and kitchen apps, and their cloud calls, from this gateway's own LAN origin.

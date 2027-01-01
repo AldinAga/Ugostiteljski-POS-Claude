@@ -85,11 +85,17 @@ export const notifyLicenceRefused = () => refusedHandlers.forEach((h) => h());
 // Login, activation and logout must keep working with an expired licence.
 const ALWAYS_ALLOWED = new Set(['/auth/login', '/auth/owner-activation', '/auth/logout']);
 
+const lockCode = () => info.code ?? (level === 'full' ? 'licence_blocked' : 'subscription_expired');
+
+/** Why changes are refused right now, in the sentence a refused write would carry; null when open. */
+export const licenceRefusalText = (): string | null =>
+  level === 'none' ? null : (licenceErrorMessage(402, lockCode(), info.reason) ?? null);
+
 /** Same error shape as a server 402, but thrown before any network call. */
 export function assertWritable(endpoint: string): void {
   if (level === 'none' || ALWAYS_ALLOWED.has(endpoint)) return;
   notifyLicenceRefused();
-  const code = info.code ?? (level === 'full' ? 'licence_blocked' : 'subscription_expired');
+  const code = lockCode();
   const reason = info.reason;
   throw Object.assign(new Error(licenceErrorMessage(402, code, reason)), {
     code,

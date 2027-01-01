@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { QueryErrorNotice } from '@/components/QueryErrorNotice';
+import { WriteLock } from '@/components/licence/WriteLock';
 import { useSetTenantModuleEnabled } from '@/hooks';
 import { useInvalidateModules, useModuleAudit, useModules } from '@/hooks/useModules';
 import type { ModuleEffectiveReason, TenantModuleState } from '@/types/modules';
@@ -283,7 +284,7 @@ export function ModuleTogglesSection({ copy }: { copy: { intro: string; errorFal
                     ZAKLJUČANO
                   </button>
                 ) : (
-                  <>
+                  <WriteLock>
                     <button
                       type="button"
                       disabled={busy}
@@ -302,7 +303,7 @@ export function ModuleTogglesSection({ copy }: { copy: { intro: string; errorFal
                     >
                       Isključi
                     </button>
-                  </>
+                  </WriteLock>
                 )}
                 <button
                   type="button"
