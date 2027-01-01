@@ -1,28 +1,73 @@
-// Fails the web build when dist-web/index.html would ship a blank page: the app starts only from
-// an external <script src> entry bundle, and a bundle tag that ended up inside an HTML comment
-// (Expo inserts it at the first closing body tag, even one written in a comment) never runs.
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+// Expo single-page exports load their entry from the same origin under /_expo/static/js/web/.
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
-export function entryScriptProblem(html) {
-  const outsideComments = html.replace(/<!--[\s\S]*?-->/g, '');
-  if (
-    !/<script\b[^>]*\bsrc="[^"]*\/_expo\/static\/js\/web\/[^"]+\.js"[^>]*>/.test(outsideComments)
-  ) {
-    return 'dist-web/index.html has no entry script outside HTML comments (blank page).';
+const PAGE_URL = new URL('https://expo-export.invalid/');
+const BUNDLE_PATH = /^\/_expo\/static\/js\/web\/[\w.-]+\.js$/;
+const TEXT_ELEMENTS = new Set(['script', 'noscript', 'style', 'title', 'textarea', 'iframe']);
+
+function entryScriptProblem(html, dist) {
+  // Scan the generated template's tags without treating comments, quoted attributes,
+  // text elements, or nested template contents as executable markup.
+  const tags =
+    /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:-]*)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
+  let templateDepth = 0;
+  let hasEntry = false;
+
+  for (let tag; (tag = tags.exec(html));) {
+    const [, closing, name, attributes] = tag;
+    const element = name?.toLowerCase();
+    if (element === 'template') {
+      templateDepth = Math.max(0, templateDepth + (closing ? -1 : 1));
+    }
+    if (closing || !element) continue;
+    if (TEXT_ELEMENTS.has(element)) {
+      const end = new RegExp(`</${element}(?=[\\s/>])`, 'gi');
+      end.lastIndex = tags.lastIndex;
+      tags.lastIndex = end.exec(html)?.index ?? html.length;
+    }
+    if (templateDepth || element !== 'script') continue;
+
+    const attrs = new Map();
+    for (const [, key, double, single, bare] of attributes.matchAll(
+      /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g
+    )) {
+      const attr = key.toLowerCase();
+      if (!attrs.has(attr)) attrs.set(attr, double ?? single ?? bare ?? '');
+    }
+    const type = attrs.get('type')?.trim().toLowerCase();
+    if (
+      attrs.has('nomodule') ||
+      (type && !/^(module|(?:text|application)\/javascript)$/.test(type))
+    ) {
+      continue;
+    }
+    if (!attrs.has('src')) {
+      return "dist-web/index.html sadrži inline skriptu koju CSP script-src 'self' blokira.";
+    }
+
+    const src = attrs.get('src').trim();
+    if (!src || !URL.canParse(src, PAGE_URL)) continue;
+    const url = new URL(src, PAGE_URL);
+    if (!BUNDLE_PATH.test(url.pathname)) continue;
+    // The deployment host varies, so the export must reference its own files by path.
+    if (url.origin !== PAGE_URL.origin || /^(?:[\w+.-]+:|[/\\]{2})/.test(src)) {
+      return `CSP script-src 'self' blokira ulaznu skriptu sa druge adrese (${src}).`;
+    }
+    if (!statSync(join(dist, url.pathname.slice(1)), { throwIfNoEntry: false })?.isFile()) {
+      return `U web izvozu nedostaje datoteka ulazne skripte ${url.pathname}.`;
+    }
+    hasEntry = true;
   }
-  if (/<script\b(?![^>]*\bsrc=)[^>]*>/.test(outsideComments)) {
-    return 'dist-web/index.html has an inline script (CSP script-src self would block it).';
-  }
-  return null;
+  return hasEntry
+    ? null
+    : 'dist-web/index.html nema ulazne skripte koju pregledač može da pokrene.';
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const file = process.argv[2] ?? 'dist-web/index.html';
-  const problem = entryScriptProblem(readFileSync(file, 'utf8'));
-  if (problem) {
-    console.error(problem);
-    process.exit(1);
-  }
-  console.log('web dist ok: entry script present outside comments');
+const file = process.argv[2] ?? 'dist-web/index.html';
+const problem = entryScriptProblem(readFileSync(file, 'utf8'), dirname(file));
+if (problem) {
+  console.error(problem);
+  process.exit(1);
 }
+console.log('Provera web izvoza je uspešna. Ulazna skripta je dostupna.');

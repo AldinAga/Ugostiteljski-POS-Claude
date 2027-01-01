@@ -1,34 +1,83 @@
-import { describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-// Variable specifier: the checker is a plain .mjs run by node in the Docker build, not part of the TS program.
-const checkerPath = '../scripts/check-web-dist.mjs';
-const load = async (): Promise<{ entryScriptProblem: (html: string) => string | null }> =>
-  import(/* @vite-ignore */ checkerPath);
+const CHECKER = fileURLToPath(new URL('../scripts/check-web-dist.mjs', import.meta.url));
+const BUNDLE = '_expo/static/js/web/index-abc123.js';
+const ENTRY = `<script src="/${BUNDLE}" defer></script>`;
 
-const ENTRY = '<script src="/_expo/static/js/web/index-abc123.js" defer></script>';
-
-describe('check-web-dist: entryScriptProblem', () => {
-  it('accepts a page whose entry script is a real tag', async () => {
-    const { entryScriptProblem } = await load();
-    expect(
-      entryScriptProblem(`<html><body><div id="root"></div>${ENTRY}</body></html>`)
-    ).toBeNull();
+describe('check-web-dist', () => {
+  let dist: string;
+  beforeEach(() => {
+    dist = mkdtempSync(join(tmpdir(), 'owner-web-dist-'));
   });
-  it('rejects the staging regression: entry script swallowed by a comment', async () => {
-    const { entryScriptProblem } = await load();
+  afterEach(() => {
+    rmSync(dist, { recursive: true, force: true });
+  });
+
+  function check(html: string, withBundle = true) {
+    const index = join(dist, 'index.html');
+    writeFileSync(index, html);
+    if (withBundle) {
+      const bundle = join(dist, BUNDLE);
+      mkdirSync(dirname(bundle), { recursive: true });
+      writeFileSync(bundle, 'globalThis.appStarted = true;');
+    }
+    return spawnSync(process.execPath, [CHECKER, index], { encoding: 'utf8' });
+  }
+
+  it('prihvata stranicu sa postojećom ulaznom skriptom', () => {
+    const result = check(`<html><body><div id="root"></div>${ENTRY}</body></html>`);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+  it('prihvata src u jednostrukim navodnicima', () => {
+    const result = check(`<body><script defer src='/${BUNDLE}'></script></body>`);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+  it('odbija izvoz bez datoteke ulazne skripte', () => {
+    const result = check(`<body>${ENTRY}</body>`, false);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/nedostaje.*index-abc123\.js/i);
+  });
+  it('odbija ulaznu skriptu unutar ugnježdenih template tagova', () => {
+    const result = check(`<body><template><template></template>${ENTRY}</template></body>`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/nema ulazne skripte/i);
+  });
+  it('odbija stranicu u kojoj je ulazna skripta samo tekst unutar noscript taga', () => {
+    const result = check(`<body><noscript>${ENTRY}</noscript></body>`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/nema ulazne skripte/i);
+  });
+  it('odbija stranicu kada putanja postoji samo u data-src atributu', () => {
+    const result = check(`<body><script data-src="/${BUNDLE}"></script></body>`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/inline skriptu/i);
+  });
+  it.each(['https://example.com', '//example.com'])('odbija ulaznu skriptu sa %s', (origin) => {
+    const result = check(`<body><script src="${origin}/${BUNDLE}" defer></script></body>`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/script-src 'self'/);
+  });
+  it('odbija ulaznu skriptu skrivenu u komentaru', () => {
     const html = `<html><head><!-- note ${ENTRY}\n</body>; --></head><body><div id="root"></div></body></html>`;
-    expect(entryScriptProblem(html)).toMatch(/no entry script/);
+    const result = check(html);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/nema ulazne skripte/i);
   });
-  it('rejects a page without any entry script', async () => {
-    const { entryScriptProblem } = await load();
-    expect(entryScriptProblem('<html><body><div id="root"></div></body></html>')).toMatch(
-      /no entry script/
-    );
+  it('odbija stranicu bez ulazne skripte', () => {
+    const result = check('<html><body><div id="root"></div></body></html>');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/nema ulazne skripte/i);
   });
-  it('rejects an inline script (CSP)', async () => {
-    const { entryScriptProblem } = await load();
-    expect(entryScriptProblem(`<body>${ENTRY}<script>alert(1)</script></body>`)).toMatch(
-      /inline script/
-    );
+  it('odbija inline skriptu koju CSP blokira', () => {
+    const result = check(`<body>${ENTRY}<script>alert(1)</script></body>`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/inline skriptu/i);
   });
 });
