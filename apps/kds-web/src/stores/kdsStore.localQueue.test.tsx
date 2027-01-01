@@ -13,6 +13,7 @@ import {
   useKDSStore,
 } from '@/stores/kdsStore';
 import { clearBoardCaches } from '@/utils/clearBoardCaches';
+import { useAuthStore } from '@/stores/authStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { boardApi } from '@/api/endpoints';
 import type { BoardItem, BoardOrder, BoardResponse, BumpResponse, ItemStatus } from '@/types/kds';
@@ -431,6 +432,29 @@ describe('an order the server says is no longer actionable', () => {
       expect(screen.getByRole('button', { name: 'Start stavku Jelo i3' })).toBeEnabled();
     }
   );
+
+  it('restores other tickets after an offline restart without reviving the closed ticket', async () => {
+    useAuthStore.setState({ user: { tenantId: 'closed-order-test' } as never });
+    const now = vi.spyOn(Date, 'now').mockReturnValue(5_000_000);
+    useKDSStore
+      .getState()
+      .setBoard(board(order('o1', [item('i1', 'sent')]), order('o2', [item('i2', 'sent')])));
+    now.mockReturnValue(5_001_000);
+    bump.mockRejectedValueOnce({ response: { status: 409, data: { code: 'KDS_ORDER_CLOSED' } } });
+
+    try {
+      await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+      // There was no successful reread. Simulate a browser restart and an offline cache restore.
+      useKDSStore.setState({ orders: [], unavailableOrderIds: new Set(), lastUpdatedAt: null });
+      useKDSStore.getState().restoreCachedBoard();
+
+      expect(useKDSStore.getState().orders.map((o) => o.orderId)).toEqual(['o2']);
+      expect(useKDSStore.getState().cachedAt).toBe(5_000_000);
+    } finally {
+      clearBoardCaches();
+      useAuthStore.setState({ user: null });
+    }
+  });
 });
 
 describe('504 KDS_BUMP_RESULT_UNKNOWN (sent, no answer from the cloud)', () => {
@@ -500,8 +524,8 @@ it.each(['success', 'refusal', 'lost response', 'gateway timeout'])(
     });
     act(() => {
       button.click();
-      // The second tap arrives before the disabled state renders.
-      button.click();
+      // A different transition bypasses the same-status check on the optimistic item.
+      void useKDSStore.getState().bumpItem('o1', 'i1', finishing ? 'preparing' : 'ready');
     });
     expect(bump).toHaveBeenCalledTimes(1);
     expect(button).toBeDisabled();

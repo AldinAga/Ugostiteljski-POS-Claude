@@ -2,7 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const post = vi.fn();
-vi.mock('@/api/client', () => ({ apiClient: { post: (...a: unknown[]) => post(...a) } }));
+const get = vi.fn();
+vi.mock('@/api/client', () => ({
+  apiClient: { post: (...a: unknown[]) => post(...a), get: (...a: unknown[]) => get(...a) },
+}));
 
 const { useCartStore } = await import('./cart');
 const { useSessionStore } = await import('./session');
@@ -251,10 +254,11 @@ describe.each([
   });
 });
 
-// 400 is also what a voided, cancelled or closed order answers; the server's own status decides.
+// The order-status read distinguishes a paid bill from other write refusals.
 describe('the earlier order is dead (voided, cancelled or closed)', () => {
   beforeEach(() => {
     post.mockReset();
+    get.mockReset();
     setLang('sr');
     useCartStore.getState().reset();
     useCartStore.setState({
@@ -270,11 +274,7 @@ describe('the earlier order is dead (voided, cancelled or closed)', () => {
   it.each(['voided', 'cancelled'])(
     '%s: the attempt is dropped and a new cart goes through',
     async (state) => {
-      const { apiClient } = await import('@/api/client');
-      (apiClient as unknown as { get: unknown }).get = vi.fn(async () => ({
-        orderStatus: state,
-        itemCounts: {},
-      }));
+      get.mockResolvedValue({ orderStatus: state, itemCounts: {} });
       let orders = 0;
       let drinkTries = 0;
       post.mockImplementation(async (url: string, body: { productId?: string }) => {
@@ -301,32 +301,55 @@ describe('the earlier order is dead (voided, cancelled or closed)', () => {
     }
   );
 
-  it('closed: written lines are NOT repeated, the guest is sent to the waiter', async () => {
-    const { apiClient } = await import('@/api/client');
-    (apiClient as unknown as { get: unknown }).get = vi.fn(async () => ({
-      orderStatus: 'closed',
-      itemCounts: {},
-    }));
-    let orders = 0;
-    let drinkTries = 0;
-    post.mockImplementation(async (url: string, body: { productId?: string }) => {
-      if (url === '/orders') return { id: `o${++orders}` };
-      if (body?.productId === 'drink' && ++drinkTries === 1) throw refuse(503);
-      if (url.startsWith('/orders/o1/')) throw refuse(400); // closed order refuses everything
-      return {};
-    });
+  it.each([
+    [400, true],
+    [409, true],
+    [409, false],
+  ])(
+    'closed order refusing a write with %i leaves only new lines in the cart (edited: %s)',
+    async (status, edited) => {
+      get.mockResolvedValue({ orderStatus: 'closed', itemCounts: {} });
+      let orders = 0;
+      let drinkTries = 0;
+      post.mockImplementation(async (url: string, body: { productId?: string }) => {
+        if (url === '/orders') return { id: `o${++orders}` };
+        if (body?.productId === 'drink' && ++drinkTries === 1) throw refuse(503);
+        if (url.startsWith('/orders/o1/') && drinkTries > 1) throw refuse(status);
+        return {};
+      });
+      useCartStore.getState().addProduct(PIZZA as never);
+      useCartStore.getState().addProduct(DRINK as never);
+      await useCartStore.getState().submitOrder(); // Pizza written; the drink's answer was lost.
+      if (edited) useCartStore.getState().addProduct(FRIES as never);
+      await useCartStore.getState().submitOrder();
+
+      expect(get).toHaveBeenCalledWith('/guest/orders/o1/status');
+      const { errorKey, items } = useCartStore.getState();
+      const newProducts = edited ? ['fries'] : [];
+      expect(errorKey).toBe('order.earlierClosedWaiter');
+      expect(items.map((l) => l.productId)).toEqual(newProducts);
+      await useCartStore.getState().submitOrder();
+      expect(productsOn('o2')).toEqual(newProducts);
+      expect(orders).toBe(edited ? 2 : 1);
+    }
+  );
+
+  it('keeps the started attempt when the status check after a conflict fails', async () => {
+    get.mockRejectedValueOnce(refuse(504)).mockResolvedValueOnce({ orderStatus: 'closed' });
+    post
+      .mockResolvedValueOnce({ id: 'o1' })
+      .mockResolvedValueOnce({}) // Pizza was written.
+      .mockRejectedValueOnce(refuse(503)) // The drink may have been written.
+      .mockRejectedValue(refuse(409));
     useCartStore.getState().addProduct(PIZZA as never);
     useCartStore.getState().addProduct(DRINK as never);
-    await useCartStore.getState().submitOrder(); // pizza written, drink: no clear answer
-    useCartStore.getState().addProduct(FRIES as never);
-    await useCartStore.getState().submitOrder(); // o1 is closed
+    await useCartStore.getState().submitOrder();
+    await useCartStore.getState().submitOrder();
+    await useCartStore.getState().submitOrder();
 
-    const { errorKey, items } = useCartStore.getState();
-    expect(errorKey).toBe('order.earlierClosedWaiter');
-    expect(items.map((l) => l.productId)).toEqual(['fries']); // pizza and drink left the cart
-    await useCartStore.getState().submitOrder(); // only the new line can go
-    const onNew = calls('/items').filter(([u]) => String(u).startsWith('/orders/o2/'));
-    expect(onNew.map(([, b]) => (b as { productId: string }).productId)).toEqual(['fries']);
+    expect(calls('/orders')).toHaveLength(1);
+    expect(useCartStore.getState().items).toEqual([]);
+    expect(useCartStore.getState().errorKey).toBe('order.earlierClosedWaiter');
   });
 });
 

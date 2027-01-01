@@ -215,10 +215,25 @@ function unavailableOrderReason(err: unknown): 'zatvorena' | 'otkazana' | null {
   return status ? (status === 'closed' ? 'zatvorena' : 'otkazana') : null;
 }
 
-function dismissUnavailableOrder(s: KDSState, order: BoardOrder, reason: 'zatvorena' | 'otkazana') {
+function dismissUnavailableOrder(
+  s: KDSState,
+  order: BoardOrder,
+  reason: 'zatvorena' | 'otkazana',
+  cacheKey: string | null
+) {
+  const keepOrder = (o: BoardOrder) => o.orderId !== order.orderId;
+  const cached = loadBoardCache<BoardResponse>(cacheKey);
+  if (cached && Array.isArray(cached.data.orders)) {
+    // A refused write removes the ticket even if the next read fails. Keep the snapshot's age.
+    saveBoardCache(
+      cacheKey,
+      { ...cached.data, orders: cached.data.orders.filter(keepOrder) },
+      cached.savedAt
+    );
+  }
   return {
     unavailableOrderIds: new Set([...s.unavailableOrderIds, order.orderId]),
-    orders: s.orders.filter((o) => o.orderId !== order.orderId),
+    orders: s.orders.filter(keepOrder),
     boardRefreshSeq: s.boardRefreshSeq + 1,
     bumpOutcomeUnknownAt: null,
     recallNeedsCloudAt: null,
@@ -494,6 +509,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     if (item.status === toStatus) return;
 
     const fromStatus = item.status;
+    const cacheKey = boardCacheKey(state.locationId, state.stationId);
 
     // Optimistička promjena + označi kao u bump-u.
     set((s) => ({
@@ -529,7 +545,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       if (unavailableReason) {
         set((s) => ({
           ...finishBump(s, itemId),
-          ...dismissUnavailableOrder(s, order, unavailableReason),
+          ...dismissUnavailableOrder(s, order, unavailableReason, cacheKey),
         }));
         return;
       }
@@ -610,6 +626,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     const state = get();
     if (state.bumpingIds.includes(itemId) || state.unavailableOrderIds.has(orderId)) return;
     const order = state.orders.find((o) => o.orderId === orderId);
+    const cacheKey = boardCacheKey(state.locationId, state.stationId);
 
     set((s) => ({ bumpingIds: [...s.bumpingIds, itemId] }));
     try {
@@ -637,7 +654,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       }
       const unavailableReason = unavailableOrderReason(err);
       if (order && unavailableReason) {
-        set((s) => dismissUnavailableOrder(s, order, unavailableReason));
+        set((s) => dismissUnavailableOrder(s, order, unavailableReason, cacheKey));
         return;
       }
       if (recallNeedsCloud(err)) {

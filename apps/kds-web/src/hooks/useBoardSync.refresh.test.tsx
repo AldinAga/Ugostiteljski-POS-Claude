@@ -68,6 +68,36 @@ describe('a kitchen action whose response was lost', () => {
     expect(bump).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the forced reread when a stale socket snapshot arrives before its answer', async () => {
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+
+    let resolveBoard!: (snapshot: Awaited<ReturnType<typeof boardApi.get>>) => void;
+    get.mockReturnValueOnce(new Promise((resolve) => (resolveBoard = resolve)));
+    bump.mockRejectedValueOnce({ response: { status: 504 } });
+    await act(() => useKDSStore.getState().bumpItem('o1', 'i1', 'preparing'));
+    expect(get).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('kds:ws-message', { detail: { type: 'board:sync', payload: board } })
+      );
+    });
+    const applied = { ...order, items: [{ ...order.items[0], status: 'preparing' }] };
+    await act(async () => resolveBoard({ ...board, orders: [applied] } as never));
+    expect(useKDSStore.getState().orders[0]?.items[0]?.status).toBe('preparing');
+    expect(get).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('kds:ws-message', {
+          detail: { type: 'board:sync', payload: { ...board, orders: [] } },
+        })
+      );
+    });
+    expect(useKDSStore.getState().orders).toEqual([]);
+  });
+
   it('ignores an older read that arrives after the action has been reconciled', async () => {
     let resolveOldBoard!: (snapshot: Awaited<ReturnType<typeof boardApi.get>>) => void;
     const applied = { ...order, items: [{ ...order.items[0], status: 'preparing' }] };

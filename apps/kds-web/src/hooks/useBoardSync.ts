@@ -61,6 +61,7 @@ export function useBoardSync(): { readRefused: boolean } {
 
   // A snapshot or a forced reread supersedes any REST reads started before it.
   const snapshotSeqRef = useRef(0);
+  const forcedReadSeqRef = useRef<number | null>(null);
   // Reads in flight. Only the poll waits for them: a hung gateway (10 s timeout) under the 3 s
   // fallback poll stacked four reads. Station change, refresh and WS triggers still read at once.
   const readsInFlight = useRef(0);
@@ -76,15 +77,20 @@ export function useBoardSync(): { readRefused: boolean } {
     };
   }, []);
 
-  const fetchBoard = useCallback(async () => {
+  const fetchBoard = useCallback(async (forced = false) => {
     const sid = stationIdRef.current;
     const lid = locationIdRef.current;
     if (!sid || !lid) return;
+    if (forced) forcedReadSeqRef.current = ++snapshotSeqRef.current;
     const seq = snapshotSeqRef.current;
+    const superseded = () =>
+      seq !== snapshotSeqRef.current ||
+      sid !== stationIdRef.current ||
+      lid !== locationIdRef.current;
     readsInFlight.current += 1;
     try {
       const board = await boardApi.get(lid, sid);
-      if (seq !== snapshotSeqRef.current) return;
+      if (superseded()) return;
       // A gateway lock is the gateway's verdict, so only its own served board lifts it, to the lock
       // that board reports (a plain expiry keeps 'expired'). First, or a hard lock drops the board.
       useKDSStore.getState().liftGatewayLock(board.licenceLock);
@@ -93,7 +99,7 @@ export function useBoardSync(): { readRefused: boolean } {
       useKDSStore.getState().setReadFailed(false);
       useKDSStore.getState().recheckLicenceIfLocked();
     } catch (err) {
-      if (seq !== snapshotSeqRef.current) return;
+      if (superseded()) return;
       const store = useKDSStore.getState();
       const lock = licenceLockOf(err);
       // Locked first, so a hard lock does not bring back the saved board (restoreCachedBoard refuses).
@@ -129,6 +135,7 @@ export function useBoardSync(): { readRefused: boolean } {
       // With the WS delivering, a failed safety-net poll says nothing about freshness.
       if (!useKDSStore.getState().wsConnected) useKDSStore.getState().setConnected(false);
     } finally {
+      if (forced && forcedReadSeqRef.current === seq) forcedReadSeqRef.current = null;
       readsInFlight.current -= 1;
     }
   }, []);
@@ -172,6 +179,8 @@ export function useBoardSync(): { readRefused: boolean } {
 
   // Inicijalno učitavanje pri promjeni stanice.
   useEffect(() => {
+    snapshotSeqRef.current += 1;
+    forcedReadSeqRef.current = null;
     if (active) void fetchBoard();
   }, [active, fetchBoard, stationId, locationId]);
 
@@ -191,8 +200,7 @@ export function useBoardSync(): { readRefused: boolean } {
     if (refreshSeq === seenRefreshSeq.current) return;
     seenRefreshSeq.current = refreshSeq;
     if (!active) return;
-    snapshotSeqRef.current += 1;
-    void fetchBoard();
+    void fetchBoard(true);
   }, [refreshSeq, active, fetchBoard]);
 
   // Reaguj na WS poruke i lokalne board promjene.
@@ -205,6 +213,8 @@ export function useBoardSync(): { readRefused: boolean } {
       switch (detail.type) {
         case WS_MESSAGE_TYPES.BOARD_SYNC:
         case WS_MESSAGE_TYPES.ORDERS_SYNC:
+          // A frame may have been produced before the action. The forced GET started after it.
+          if (forcedReadSeqRef.current !== null) break;
           snapshotSeqRef.current += 1;
           setBoardRef.current(detail.payload as BoardResponse);
           break;

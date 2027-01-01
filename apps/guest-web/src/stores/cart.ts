@@ -398,48 +398,18 @@ export const useCartStore = create<CartState>((set, get) => ({
             return;
           }
         } catch (err) {
-          // A definite refusal (400/404/422) means the old order never went out. If lines were
-          // already added to it they are on the open bill, so a fresh order for the whole cart would
-          // double them: keep the attempt and show the error instead. Only an order that is gone
-          // (404) or one that never got a line is dropped.
+          // A refusal only tells us about this write. Keep any earlier lines on the same attempt
+          // until the status read below can tell whether their order is terminal.
           if ((err as { skipPrev?: boolean } | null)?.skipPrev) {
             // handled above: nothing was left to finish
           } else {
             const status = (err as { response?: { status?: number } } | null)?.response?.status;
             if (!status || ![400, 404, 422].includes(status)) throw err;
-            if (status !== 404 && (prev.added > 0 || prev.sendStarted)) {
-              // A 400 also comes back for an order that was voided, cancelled or closed meanwhile.
-              // Ask the server (the same status call the tracker uses) instead of guessing by text:
-              // a dead order is dropped so the guest is not stuck finishing it forever.
-              const dead =
-                status === 400 && prev.orderId ? await deadOrderState(prev.orderId) : null;
-              if (!dead) throw err;
-              attempt = null;
-              persistAttempt();
-              if (dead === 'closed') {
-                // A closed order may already be paid: lines that were written to it (and the one whose
-                // answer was lost) are NOT put on a new order. They leave the cart, and the guest is
-                // sent to the waiter instead of being asked to order again.
-                const onDead = new Set(
-                  prev.lines
-                    .filter((_, i) => i < prev.added || (prev.unsure && i === prev.added))
-                    .map((l) => l.id)
-                );
-                set({
-                  items: get().items.filter((l) => !onDead.has(l.id)),
-                  isSubmitting: false,
-                  error: t('order.earlierClosedWaiter'),
-                  errorKey: 'order.earlierClosedWaiter',
-                });
-                return;
-              }
-              set({
-                isSubmitting: false,
-                error: t('order.earlierClosed'),
-                errorKey: 'order.earlierClosed',
-              });
-              return;
-            }
+            if (
+              status !== 404 &&
+              (prev.added > 0 || prev.sendStarted || (prev.orderId && prev.unsure))
+            )
+              throw err;
             attempt = null;
             persistAttempt();
             if (get().items.length === 0) {
@@ -513,26 +483,50 @@ export const useCartStore = create<CartState>((set, get) => ({
         });
         return;
       }
-      // 409: the order itself is dead (bill already paid, taken over by a till, ...). Resuming it
-      // after a reload would keep the guest on it with an unchanged cart, so the next tap starts
-      // a fresh order; the cart stays.
-      if (isConflict(err) && !isInProgress(err)) {
-        attempt = null;
-        persistAttempt();
-      }
       const httpStatus = (err as { response?: { status?: number } } | null)?.response?.status;
+      const inProgress = isInProgress(err);
+      if (httpStatus === 400 || (httpStatus === 409 && !inProgress)) {
+        const refused = attempt;
+        if (refused?.orderId && (refused.added > 0 || refused.unsure || refused.sendStarted)) {
+          // The cloud answers 409 when adding to a paid order and 400 when sending it. Verify
+          // the order status before releasing a retry that could put earlier lines on a new bill.
+          const dead = await deadOrderState(refused.orderId);
+          if (refused !== attempt) {
+            set({ isSubmitting: false });
+            return;
+          }
+          if (dead) {
+            const errorKey =
+              dead === 'closed' ? 'order.earlierClosedWaiter' : 'order.earlierClosed';
+            if (dead === 'closed') {
+              const written = new Set(
+                (refused.lines ?? cartItems)
+                  .slice(0, refused.added + (refused.unsure ? 1 : 0))
+                  .map((line) => line.id)
+              );
+              set({ items: get().items.filter((line) => !written.has(line.id)) });
+            }
+            attempt = null;
+            persistAttempt();
+            set({ isSubmitting: false, error: t(errorKey), errorKey });
+            return;
+          }
+        } else if (httpStatus === 409) {
+          // A fresh attempt is safe when the refused write could not leave any lines on the bill.
+          attempt = null;
+          persistAttempt();
+        }
+      }
       // Only a 4xx carries a sentence meant for the guest. A 5xx body is Nest's English default
       // ("Internal server error") or a proxy page, so it never reaches the screen.
       const fromServer =
-        useLangStore.getState().lang === 'sr' &&
-        !(httpStatus && httpStatus >= 500) &&
-        !isInProgress(err)
+        useLangStore.getState().lang === 'sr' && !(httpStatus && httpStatus >= 500) && !inProgress
           ? serverMessage(err)
           : undefined;
       // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
       // and say a retry is safe. Same keys go out next time.
       // A request still running on the server (same key) is an unknown outcome too: retry is safe.
-      const noResponse = !(err as { response?: unknown } | null)?.response || isInProgress(err);
+      const noResponse = !(err as { response?: unknown } | null)?.response || inProgress;
       const errorKey: MessageKey = noResponse
         ? 'order.retry.network'
         : httpStatus && httpStatus >= 500
