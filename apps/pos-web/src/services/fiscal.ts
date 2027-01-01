@@ -573,11 +573,12 @@ function isPlainHttpUrl(value: string): boolean {
 export function parseStornoThreshold(text: string): number | undefined | null {
   const t = text.trim();
   if (t === '') return undefined;
-  if (/^0+([.,]0{1,2})?$/.test(t)) return 0;
-  const cleaned = t.replace(/\./g, '').replace(',', '.');
-  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
-  const [whole, fraction = ''] = cleaned.split('.');
-  const minor = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  // Decimal keyboards can return a dot. Treat it as grouping only between valid thousands groups.
+  const amount =
+    /^(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?$/.exec(t) ?? /^(\d+)\.(\d{1,2})$/.exec(t);
+  if (!amount) return null;
+  const [, whole = '', fraction = ''] = amount;
+  const minor = Number(whole.replace(/\./g, '')) * 100 + Number(fraction.padEnd(2, '0'));
   return Number.isSafeInteger(minor) && minor <= 2_147_483_647 ? minor : null;
 }
 
@@ -642,32 +643,32 @@ export class FiscalProfileSaveUnknownError extends Error {
 
 /**
  * Writes the profile (POST /fiscal/profiles, a manager's signed assertion, attached by
- * gatewayClient). The write is an upsert on `id`, so repeating it after a lost answer changes
- * nothing twice. Everything is sent every time: an omitted field falls back to the gateway default.
+ * gatewayClient). The gateway checks the revision read with the form before replacing its values.
  */
 export async function saveFiscalProfile(
   id: string,
   locationId: string,
-  form: FiscalProfileForm
+  form: FiscalProfileForm,
+  expectedUpdatedAt: string | null
 ): Promise<FiscalProfile> {
   const threshold = parseStornoThreshold(form.stornoThreshold);
   const http = form.provider === 'http';
   const keep = {
-    baseUrl: isPlainHttpUrl(form.baseUrl.trim()),
+    baseUrl: form.baseUrl.trim().length <= 500 && isPlainHttpUrl(form.baseUrl.trim()),
     apiKeyRef: ENV_VAR_NAME.test(form.apiKeyRef.trim()),
     tin: form.tin.trim() !== '' && form.tin.trim().length <= 32,
     businessName: form.businessName.trim() !== '' && form.businessName.length <= 200,
   };
   const r = await gatewayClient.post<{ profile?: FiscalProfile }>('/fiscal/profiles', {
     id,
+    expectedUpdatedAt,
     tenantId: getActiveTenantId(),
     locationId,
     provider: form.provider,
     pfrType: form.pfrType,
     fiscalComplianceMode: form.mode,
     active: true,
-    // The gateway writes what it is sent and nulls what is left out, so a mock profile keeps the
-    // stored device fields (when they are still valid) instead of wiping them.
+    // Mock saves omit invalid hidden fields. The gateway keeps their stored values.
     ...(http || keep.baseUrl ? { baseUrl: form.baseUrl.trim() } : {}),
     ...(http || keep.apiKeyRef ? { apiKeyRef: form.apiKeyRef.trim() } : {}),
     ...(http || keep.tin ? { tin: form.tin.trim() } : {}),
@@ -685,14 +686,23 @@ const PROFILE_ERRORS: Record<string, string> = {
     'Adresa uređaja nije ispravna: mora biti http ili https adresa, bez korisnika i lozinke.',
   DEMO_NO_REAL_FISCAL:
     'Ovo je demo lokacija i ne može da dobije pravi fiskalni uređaj. Profil nije sačuvan.',
+  FISCAL_PROFILE_CHANGED:
+    'Fiskalni profil je izmenjen u međuvremenu. Učitajte ga ponovo pre čuvanja.',
 };
+
+function fiscalProfileErrorResponse(error: unknown) {
+  return (error as { response?: { status?: number; data?: { code?: unknown } } } | null)?.response;
+}
+
+export function isFiscalProfileConflict(error: unknown): boolean {
+  return fiscalProfileErrorResponse(error)?.data?.code === 'FISCAL_PROFILE_CHANGED';
+}
 
 export function fiscalProfileErrorMessage(error: unknown): string {
   if (error instanceof FiscalProfileSaveUnknownError) {
-    return 'Odgovor gateway-a nije jasan, pa se ne zna da li je profil sačuvan. Pokušajte ponovo: isti profil se samo ažurira.';
+    return 'Odgovor gateway-a nije jasan, pa se ne zna da li je profil sačuvan. Učitajte stranicu ponovo da proverite.';
   }
-  const response = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)
-    ?.response;
+  const response = fiscalProfileErrorResponse(error);
   const code = response?.data?.code;
   if (typeof code === 'string' && Object.hasOwn(PROFILE_ERRORS, code)) return PROFILE_ERRORS[code]!;
   if (response?.status === 401 || response?.status === 403) {
@@ -701,7 +711,7 @@ export function fiscalProfileErrorMessage(error: unknown): string {
   if (response?.status === 409)
     return 'Profil sa ovim ID-jem pripada drugom lokalu. Profil nije sačuvan.';
   if (!response || (response.status ?? 0) >= 500) {
-    return 'Nema odgovora od gateway-a, pa se ne zna da li je profil sačuvan. Pokušajte ponovo: isti profil se samo ažurira.';
+    return 'Nema odgovora od gateway-a, pa se ne zna da li je profil sačuvan. Učitajte stranicu ponovo da proverite.';
   }
   return 'Gateway je odbio unos. Proverite polja i pokušajte ponovo.';
 }

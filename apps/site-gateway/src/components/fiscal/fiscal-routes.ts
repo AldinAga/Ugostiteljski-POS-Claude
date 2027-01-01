@@ -11,7 +11,10 @@ import { plainExpiryField } from '../lock-body.js';
 import {
   FiscalLockedError,
   FiscalLockStateUnknownError,
+  FiscalProfileConflictError,
   FiscalProfileOwnershipError,
+  isFiscalApiKeyRef,
+  isPlainHttpUrl,
   type FiscalizationService,
 } from './fiscalization.service.js';
 import {
@@ -43,30 +46,6 @@ import { ReceiptModeError, type ReceiptModeService } from './receipt-mode.servic
  * gateway hand out fake MOCK- invoice numbers for real sales, or set
  * `fiscalComplianceMode: 'disabled'` to stop fiscalizing entirely.
  */
-
-/**
- * The name of an environment variable: capitals, digits and underscore, starting with a capital.
- * Real keys are mixed-case or carry dashes, dots or '=', so they fail it; an all-capitals key of
- * only letters and digits would pass, which is why the route never echoes the value either.
- */
-const ENV_VAR_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
-
-/** http(s) with a host and no user or password in the address (credentials do not belong in a URL). */
-function isPlainHttpUrl(value: string): boolean {
-  if (/\s/.test(value)) return false;
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
-  }
-  return (
-    (url.protocol === 'http:' || url.protocol === 'https:') &&
-    url.hostname !== '' &&
-    url.username === '' &&
-    url.password === ''
-  );
-}
 
 export function registerFiscalRoutes(
   gateway: FastifyInstance,
@@ -545,6 +524,10 @@ export function registerFiscalRoutes(
         body: Type.Object(
           {
             id: Type.String({ minLength: 1, maxLength: 64 }),
+            // null means the till found no profile for this location. Older callers omit it.
+            expectedUpdatedAt: Type.Optional(
+              Type.Union([Type.String({ minLength: 1, maxLength: 64 }), Type.Null()])
+            ),
             tenantId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
             locationId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
             provider: Type.Optional(Type.Union([Type.Literal('mock'), Type.Literal('http')])),
@@ -576,6 +559,7 @@ export function registerFiscalRoutes(
     async (request, reply) => {
       const body = request.body as {
         id: string;
+        expectedUpdatedAt?: string | null;
         tenantId?: string;
         locationId?: string;
         provider?: 'mock' | 'http';
@@ -602,7 +586,7 @@ export function registerFiscalRoutes(
       // What is written here is kept as typed, in the profile and in its change record, so it is
       // checked on the way in. The messages never repeat the value: a pasted key would end up in the
       // response and in the client's logs.
-      if (body.apiKeyRef !== undefined && !ENV_VAR_NAME.test(body.apiKeyRef)) {
+      if (body.apiKeyRef !== undefined && !isFiscalApiKeyRef(body.apiKeyRef)) {
         return reply.status(400).send({
           code: 'API_KEY_REF_INVALID',
           error:
@@ -656,9 +640,16 @@ export function registerFiscalRoutes(
             fiscal_compliance_mode: mode,
             storno_approval_threshold_minor: body.stornoApprovalThresholdMinor,
           },
-          { employeeId: manager.employeeId, deviceId: request.device?.id }
+          { employeeId: manager.employeeId, deviceId: request.device?.id },
+          body.expectedUpdatedAt
         ));
       } catch (error) {
+        if (error instanceof FiscalProfileConflictError) {
+          return reply.status(409).send({
+            code: 'FISCAL_PROFILE_CHANGED',
+            error: 'Fiskalni profil je izmenjen u međuvremenu. Učitajte ga ponovo pre čuvanja.',
+          });
+        }
         if (error instanceof FiscalProfileOwnershipError) {
           logger.warn(
             { profileId: body.id, employeeId: manager.employeeId, deviceId: request.device?.id },

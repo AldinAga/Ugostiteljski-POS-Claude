@@ -4,10 +4,12 @@ import { Logo, TouchButton } from '@/components';
 import { DemoChip } from '@/components/DemoChip';
 import {
   fiscalProfileErrorMessage,
+  isFiscalProfileConflict,
   readFiscalProfiles,
   saveFiscalProfile,
   validateFiscalProfileForm,
   type FiscalComplianceMode,
+  type FiscalProfile,
   type FiscalProfileField,
   type FiscalProfileForm,
 } from '@/services/fiscal';
@@ -43,15 +45,19 @@ export function FiscalProfilePage() {
     () => useCartStore.getState().locationId
   );
   const [form, setForm] = useState<FiscalProfileForm>(EMPTY);
-  const [profileId, setProfileId] = useState<string | null>(null);
+  const [profile, setProfile] = useState<FiscalProfile | null>(null);
   const [thresholdMinor, setThresholdMinor] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<FiscalProfileField, string>>>({});
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [message, setMessage] = useState<{
+    kind: 'ok' | 'error' | 'conflict';
+    text: string;
+  } | null>(null);
   const inFlight = useRef(false);
+  const conflict = message?.kind === 'conflict';
 
   useEffect(() => {
     if (locationId) return;
@@ -70,21 +76,25 @@ export function FiscalProfilePage() {
     }
     setLoadFailed(false);
     setLoaded(true);
+    setErrors({});
     setThresholdMinor(view.stornoApprovalThresholdMinor);
     const p = view.profile;
-    setProfileId(p?.id ?? null);
-    if (p) {
-      setForm({
-        provider: p.provider === 'http' ? 'http' : 'mock',
-        baseUrl: p.base_url ?? '',
-        apiKeyRef: p.api_key_ref ?? '',
-        pfrType: p.pfr_type === 'VPFR' ? 'VPFR' : 'LPFR',
-        tin: p.tin ?? '',
-        businessName: p.business_name ?? '',
-        mode: p.fiscal_compliance_mode,
-        stornoThreshold: '',
-      });
-    }
+    setProfile(p);
+    setForm(
+      p
+        ? {
+            provider: p.provider === 'http' ? 'http' : 'mock',
+            baseUrl: p.base_url ?? '',
+            apiKeyRef: p.api_key_ref ?? '',
+            pfrType: p.pfr_type === 'VPFR' ? 'VPFR' : 'LPFR',
+            tin: p.tin ?? '',
+            businessName: p.business_name ?? '',
+            mode: p.fiscal_compliance_mode,
+            stornoThreshold: '',
+          }
+        : EMPTY
+    );
+    setMessage((current) => (current?.kind === 'conflict' ? null : current));
   }, []);
 
   useEffect(() => {
@@ -94,17 +104,18 @@ export function FiscalProfilePage() {
   const set = <K extends keyof FiscalProfileForm>(key: K, value: FiscalProfileForm[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
     setConfirming(false);
-    setMessage(null);
+    setMessage((current) => (current?.kind === 'conflict' ? current : null));
   };
 
   function submit() {
+    if (confirming || conflict || inFlight.current || !locationId) return;
     const found = validateFiscalProfileForm(form);
     setErrors(found);
     if (Object.keys(found).length > 0) {
       setMessage({ kind: 'error', text: 'Ispravite označena polja pa sačuvajte ponovo.' });
       return;
     }
-    if ((form.mode !== 'required' || form.provider === 'mock') && !confirming) {
+    if (form.mode !== 'required' || form.provider === 'mock') {
       setConfirming(true);
       return;
     }
@@ -112,20 +123,27 @@ export function FiscalProfilePage() {
   }
 
   async function save() {
-    if (inFlight.current || !locationId) return;
+    if (inFlight.current || !locationId || conflict) return;
     inFlight.current = true;
     setBusy(true);
     setMessage(null);
     try {
-      // One profile per location: the id is fixed, so a retry after a lost answer updates it.
-      const saved = await saveFiscalProfile(profileId ?? `pfr-${locationId}`, locationId, form);
-      setProfileId(saved.id);
+      const saved = await saveFiscalProfile(
+        profile?.id ?? `pfr-${locationId}`,
+        locationId,
+        form,
+        profile?.updated_at ?? null
+      );
+      setProfile(saved);
       setConfirming(false);
       setMessage({ kind: 'ok', text: 'Fiskalni profil je sačuvan.' });
-      void load();
+      await load();
     } catch (e) {
       setConfirming(false);
-      setMessage({ kind: 'error', text: fiscalProfileErrorMessage(e) });
+      setMessage({
+        kind: isFiscalProfileConflict(e) ? 'conflict' : 'error',
+        text: fiscalProfileErrorMessage(e),
+      });
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -190,6 +208,11 @@ export function FiscalProfilePage() {
             role={message.kind === 'ok' ? 'status' : 'alert'}
           >
             {message.text}
+            {conflict && (
+              <TouchButton type="button" variant="secondary" size="sm" onClick={() => void load()}>
+                Učitaj ponovo
+              </TouchButton>
+            )}
           </div>
         )}
         {loaded && (
@@ -325,10 +348,16 @@ export function FiscalProfilePage() {
                     ako lokal zaista nije obveznik.
                   </p>
                 )}
-                <TouchButton variant="primary" disabled={busy} onClick={() => void save()}>
+                <TouchButton
+                  type="button"
+                  variant="primary"
+                  disabled={busy}
+                  onClick={() => void save()}
+                >
                   {busy ? 'Čuvanje…' : 'Da, sačuvaj'}
                 </TouchButton>{' '}
                 <TouchButton
+                  type="button"
                   variant="secondary"
                   disabled={busy}
                   onClick={() => setConfirming(false)}
@@ -338,7 +367,11 @@ export function FiscalProfilePage() {
               </div>
             )}
             {!confirming && (
-              <TouchButton variant="primary" disabled={busy || !locationId} onClick={submit}>
+              <TouchButton
+                type="submit"
+                variant="primary"
+                disabled={busy || !locationId || conflict}
+              >
                 {busy ? 'Čuvanje…' : 'Sačuvaj profil'}
               </TouchButton>
             )}

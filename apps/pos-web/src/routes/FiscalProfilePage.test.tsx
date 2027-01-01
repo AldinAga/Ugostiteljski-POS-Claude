@@ -34,7 +34,7 @@ const PROFILE = {
   active: 1,
   fiscal_compliance_mode: 'required',
   created_at: '',
-  updated_at: '',
+  updated_at: '2026-09-22 10:00:00',
 };
 
 let host: HTMLDivElement;
@@ -141,7 +141,14 @@ describe('fiscal profile validation', () => {
   it('reads the storno threshold: empty keeps, zero means always, dinars become minor units', () => {
     expect(parseStornoThreshold('')).toBeUndefined();
     expect(parseStornoThreshold('0')).toBe(0);
+    expect(parseStornoThreshold('100.50')).toBe(10050);
+    expect(parseStornoThreshold('100.5')).toBe(10050);
+    expect(parseStornoThreshold('1.500')).toBe(150000);
     expect(parseStornoThreshold('1.500,50')).toBe(150050);
+    expect(parseStornoThreshold('1.5.00')).toBeNull();
+    expect(parseStornoThreshold('100.50,00')).toBeNull();
+    expect(parseStornoThreshold('21.474.836,47')).toBe(2147483647);
+    expect(parseStornoThreshold('21.474.836,48')).toBeNull();
     expect(parseStornoThreshold('x')).toBeNull();
     expect(parseStornoThreshold('99999999999')).toBeNull();
   });
@@ -170,6 +177,7 @@ describe('fiscal profile screen', () => {
     expect(gateway.post.mock.calls[0]![0]).toBe('/fiscal/profiles');
     expect(gateway.post.mock.calls[0]![1]).toMatchObject({
       id: 'p1',
+      expectedUpdatedAt: PROFILE.updated_at,
       locationId: 'loc-1',
       provider: 'http',
       baseUrl: 'http://192.168.1.50:8888',
@@ -213,6 +221,11 @@ describe('fiscal profile screen', () => {
     expect(host.textContent).toContain('nije obveznik fiskalizacije');
     expect(host.textContent).not.toContain('neće morati slati');
     await act(async () => {
+      host.querySelector('form')!.requestSubmit();
+    });
+    expect(gateway.post).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await act(async () => {
       button('Da, sačuvaj')!.click();
     });
     expect(gateway.post).toHaveBeenCalledTimes(1);
@@ -255,6 +268,29 @@ describe('fiscal profile screen', () => {
     expect(host.textContent).not.toContain('Fiskalni profil je sačuvan');
   });
 
+  it('a stale save shows the conflict and requires reloading before another save', async () => {
+    gateway.post.mockRejectedValueOnce({
+      response: { status: 409, data: { code: 'FISCAL_PROFILE_CHANGED' } },
+    });
+    await mount();
+    await type('Storno iznad', '100.50');
+    await save();
+    expect(host.textContent).toContain('izmenjen u međuvremenu');
+    expect(input('Storno iznad').value).toBe('100.50');
+    expect(button('Sačuvaj profil')!.disabled).toBe(true);
+    expect(gateway.post).toHaveBeenCalledTimes(1);
+
+    const refreshed = { ...PROFILE, updated_at: '2026-09-22 10:00:00.001' };
+    gateway.get.mockResolvedValue({ profiles: [refreshed], stornoApprovalThresholdMinor: 0 });
+    await act(async () => button('Učitaj ponovo')!.click());
+    expect(input('Storno iznad').value).toBe('');
+    await save();
+    expect(gateway.post).toHaveBeenLastCalledWith(
+      '/fiscal/profiles',
+      expect.objectContaining({ expectedUpdatedAt: refreshed.updated_at })
+    );
+  });
+
   it('a mock profile on an obliged venue asks first, and says what MOCK- means', async () => {
     await mount();
     await type('Provajder', 'mock');
@@ -263,6 +299,15 @@ describe('fiscal profile screen', () => {
     expect(host.textContent).toContain('MOCK-');
     expect(host.textContent).toContain('ne izdaje prave fiskalne račune');
     expect(host.textContent).not.toContain('nije obveznik fiskalizacije');
+    await act(async () => {
+      host.querySelector('form')!.requestSubmit();
+    });
+    expect(gateway.post).not.toHaveBeenCalled();
+    expect(button('Odustani')!.type).toBe('button');
+    await act(async () => button('Odustani')!.click());
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(gateway.post).not.toHaveBeenCalled();
+    await save();
     await act(async () => {
       button('Da, sačuvaj')!.click();
     });

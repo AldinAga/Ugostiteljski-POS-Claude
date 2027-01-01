@@ -53,6 +53,30 @@ const HARD_LOCK_LAST_UNLOCKED_KEY = 'hard_lock_last_unlocked_at';
 const LAST_UNLOCKED_FRESH_MS = 10 * 60 * 1000;
 const MIN_PLAUSIBLE_LOCK_MS = Date.UTC(2020, 0, 1);
 
+// Keep the revision advancing even when two changes land in one clock tick or the clock moves back.
+const NEXT_PROFILE_UPDATED_AT = `MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'),
+  COALESCE(strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds'), ''))`;
+
+/** Only the environment variable's name belongs in a profile or its change record. */
+export function isFiscalApiKeyRef(value: string): boolean {
+  return /^[A-Z][A-Z0-9_]{0,127}$/.test(value);
+}
+
+export function isPlainHttpUrl(value: string): boolean {
+  if (/\s/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      url.hostname !== '' &&
+      url.username === '' &&
+      url.password === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
 // Moved to @platform/fiscal-rs; re-exported so existing importers keep their paths.
 export type { FiscalDocumentStatus, IssueItemInput, IssuePaymentInput, PersistedRequestInput };
 
@@ -339,6 +363,12 @@ function toEpochMs(value: string): number {
 export class FiscalProfileOwnershipError extends Error {
   constructor(readonly profileId: string) {
     super(`Fiscal profile ${profileId} belongs to another tenant or location`);
+  }
+}
+
+export class FiscalProfileConflictError extends Error {
+  constructor() {
+    super('Fiscal profile changed since it was read');
   }
 }
 
@@ -1333,7 +1363,7 @@ export class FiscalizationService {
     thresholdMinor: number,
     tenantId?: string
   ): { written: number; previous: number[] } {
-    return this.db.transaction(() => {
+    const apply = this.db.transaction(() => {
       const scope = tenantId ? 'location_id = ? AND tenant_id = ?' : 'location_id = ?';
       const args = tenantId ? [locationId, tenantId] : [locationId];
       const before = this.db
@@ -1342,10 +1372,13 @@ export class FiscalizationService {
       if (before.length === 0) return { written: 0, previous: [] };
       const result = this.db
         .prepare(
-          `UPDATE fiscal_profiles SET storno_approval_threshold_minor = ?, updated_at = datetime('now')
+          `UPDATE fiscal_profiles SET
+             updated_at = CASE WHEN storno_approval_threshold_minor <> ?
+               THEN ${NEXT_PROFILE_UPDATED_AT} ELSE updated_at END,
+             storno_approval_threshold_minor = ?
            WHERE ${scope}`
         )
-        .run(thresholdMinor, ...args);
+        .run(thresholdMinor, thresholdMinor, ...args);
       // One record per profile whose value actually changed, written with the change itself.
       for (const row of before) {
         if (row.storno_approval_threshold_minor === thresholdMinor) continue;
@@ -1360,15 +1393,16 @@ export class FiscalizationService {
         // The column is NOT NULL DEFAULT 0; the row type marks it optional, hence the fallback.
         previous: [...new Set(before.map((r) => r.storno_approval_threshold_minor ?? 0))],
       };
-    })();
+    });
+    return apply.immediate();
   }
 
   /** The fields of a profile worth keeping in its change record: never a key, only the ref's NAME. */
   private profileSnapshot(p: FiscalProfileRow): string {
     return JSON.stringify({
       provider: p.provider,
-      baseUrl: p.base_url,
-      apiKeyRef: p.api_key_ref,
+      baseUrl: p.base_url && isPlainHttpUrl(p.base_url) ? p.base_url : null,
+      apiKeyRef: p.api_key_ref && isFiscalApiKeyRef(p.api_key_ref) ? p.api_key_ref : null,
       pfrType: p.pfr_type,
       active: p.active,
       fiscalComplianceMode: p.fiscal_compliance_mode,
@@ -1407,13 +1441,27 @@ export class FiscalizationService {
    */
   changeProfile(
     profile: Parameters<FiscalizationService['upsertProfile']>[0],
-    by: { employeeId: string; deviceId?: string }
+    by: { employeeId: string; deviceId?: string },
+    expectedUpdatedAt?: string | null
   ): { profile: FiscalProfileRow; before: FiscalProfileRow | undefined } {
-    const result = this.db.transaction(() => {
+    const change = this.db.transaction(() => {
       const before = this.listProfiles(profile.tenant_id, profile.location_id).find(
         (p) => p.id === profile.id
       );
-      const after = this.upsertProfile(profile);
+      // The mock form hides device fields. Keep any omitted value, even a legacy value that
+      // would fail validation if a manager entered it today.
+      const after = this.upsertProfile(
+        before && profile.provider === 'mock'
+          ? {
+              ...profile,
+              base_url: profile.base_url ?? before.base_url,
+              api_key_ref: profile.api_key_ref ?? before.api_key_ref,
+              business_name: profile.business_name ?? before.business_name,
+              tin: profile.tin ?? before.tin,
+            }
+          : profile,
+        expectedUpdatedAt
+      );
       this.recordProfileChange({
         source: 'till',
         employeeId: by.employeeId,
@@ -1422,8 +1470,8 @@ export class FiscalizationService {
         after,
       });
       return { profile: after, before };
-    })();
-    return result;
+    });
+    return change.immediate();
   }
 
   /**
@@ -1439,48 +1487,47 @@ export class FiscalizationService {
     > & {
       /** Omitted on an update keeps the stored value; on insert it defaults to 0 (always). */
       storno_approval_threshold_minor?: number;
-    }
+    },
+    expectedUpdatedAt?: string | null
   ): FiscalProfileRow {
-    const result = this.db
+    const row = this.db
       .prepare(
         `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, base_url, api_key_ref, pfr_type, business_name, tin, active, fiscal_compliance_mode, storno_approval_threshold_minor)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 0))
+         SELECT @id, @tenant_id, @location_id, @provider, @base_url, @api_key_ref, @pfr_type,
+           @business_name, @tin, @active, @fiscal_compliance_mode, COALESCE(@storno_threshold, 0)
+         WHERE @check_revision = 0 OR CASE WHEN @expected_updated_at IS NULL THEN NOT EXISTS (
+           SELECT 1 FROM fiscal_profiles WHERE tenant_id = @tenant_id AND location_id = @location_id
+         ) ELSE EXISTS (
+           SELECT 1 FROM fiscal_profiles WHERE tenant_id = @tenant_id AND location_id = @location_id AND id = @id
+         ) END
          ON CONFLICT(id) DO UPDATE SET
            provider = excluded.provider, base_url = excluded.base_url, api_key_ref = excluded.api_key_ref,
            pfr_type = excluded.pfr_type, business_name = excluded.business_name, tin = excluded.tin,
            active = excluded.active, fiscal_compliance_mode = excluded.fiscal_compliance_mode,
-           storno_approval_threshold_minor = COALESCE(?, storno_approval_threshold_minor),
-           updated_at = datetime('now')
+           storno_approval_threshold_minor = COALESCE(@storno_threshold, storno_approval_threshold_minor),
+           updated_at = ${NEXT_PROFILE_UPDATED_AT}
          WHERE fiscal_profiles.tenant_id = excluded.tenant_id
-           AND fiscal_profiles.location_id = excluded.location_id`
+           AND fiscal_profiles.location_id = excluded.location_id
+           AND (@check_revision = 0 OR fiscal_profiles.updated_at = @expected_updated_at)
+         RETURNING *`
       )
-      .run(
-        profile.id,
-        profile.tenant_id,
-        profile.location_id,
-        profile.provider,
-        profile.base_url,
-        profile.api_key_ref,
-        profile.pfr_type,
-        profile.business_name,
-        profile.tin,
-        profile.active,
+      .get({
+        ...profile,
         // Fail closed (schema v11): an omitted mode means "not configured", and the not-
         // configured state must be the BLOCKING one for a legally-mandated receipt.
-        profile.fiscal_compliance_mode ?? DEFAULT_COMPLIANCE_MODE,
-        profile.storno_approval_threshold_minor ?? null,
-        profile.storno_approval_threshold_minor ?? null
-      );
-    // The id is the client's choice, so an id that already belongs to ANOTHER tenant or location
-    // must not be overwritten: the WHERE above turns that into a no-op, which is refused here.
-    if (result.changes === 0) throw new FiscalProfileOwnershipError(profile.id);
+        fiscal_compliance_mode: profile.fiscal_compliance_mode ?? DEFAULT_COMPLIANCE_MODE,
+        storno_threshold: profile.storno_approval_threshold_minor ?? null,
+        check_revision: expectedUpdatedAt === undefined ? 0 : 1,
+        expected_updated_at: expectedUpdatedAt ?? null,
+      }) as FiscalProfileRow | undefined;
+    if (!row) {
+      if (expectedUpdatedAt !== undefined) throw new FiscalProfileConflictError();
+      throw new FiscalProfileOwnershipError(profile.id);
+    }
     // Evict the memoised provider instance: base_url / api_key_ref / provider may all have
     // changed, and a stale instance would keep talking to the old backend (or keep issuing
     // MOCK- invoices after a switch to real fiscalization) until the process restarted.
     this.providerCache.delete(profile.id);
-    const row = this.db
-      .prepare('SELECT * FROM fiscal_profiles WHERE id = ?')
-      .get(profile.id) as FiscalProfileRow;
     return row;
   }
 

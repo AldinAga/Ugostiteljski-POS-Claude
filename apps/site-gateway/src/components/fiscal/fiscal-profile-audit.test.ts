@@ -122,6 +122,72 @@ describe('fiscal profile changes are recorded', () => {
     expect(JSON.parse(rows[1]!.after_json).stornoApprovalThresholdMinor).toBe(250000);
   });
 
+  it('keeps omitted legacy device fields in SQLite when a till switches to mock', async () => {
+    const manager = as('mgr-1', ['settings.manage']);
+    const legacy = {
+      base_url: 'http://old-user:old-pass@old-device',
+      api_key_ref: 'legacy_ref',
+      business_name: 'X'.repeat(201),
+      tin: '1'.repeat(33),
+    };
+    await write(manager);
+    db.prepare(
+      `UPDATE fiscal_profiles SET provider = 'http', base_url = ?, api_key_ref = ?, business_name = ?, tin = ?
+       WHERE id = 'profile-1'`
+    ).run(legacy.base_url, legacy.api_key_ref, legacy.business_name, legacy.tin);
+
+    const res = await write(manager);
+    expect(res.statusCode).toBe(201);
+    expect(service.listProfiles(TENANT, LOCATION)[0]).toMatchObject({
+      provider: 'mock',
+      ...legacy,
+    });
+    expect(changes()[1]!.before_json).not.toContain(legacy.base_url);
+    expect(changes()[1]!.after_json).not.toContain(legacy.api_key_ref);
+  });
+
+  it('rejects a stale till save after another till corrects the compliance mode', async () => {
+    const first = as('mgr-1', ['settings.manage']);
+    const second = as('mgr-2', ['settings.manage']);
+    expect((await write(first, { fiscalComplianceMode: 'optional' })).statusCode).toBe(201);
+    // A timestamp ahead of the wall clock makes it deterministic that the write must advance it.
+    const revision = '2099-01-01 00:00:00.000';
+    db.prepare('UPDATE fiscal_profiles SET updated_at = ? WHERE id = ?').run(revision, 'profile-1');
+    const fixed = await write(second, {
+      expectedUpdatedAt: revision,
+      fiscalComplianceMode: 'required',
+      provider: 'http',
+      baseUrl: 'http://pfr.lan',
+      apiKeyRef: 'FISCAL_PROFILE_1_API_KEY',
+    });
+    expect(fixed.statusCode).toBe(201);
+    expect(fixed.json().profile.updated_at).not.toBe(revision);
+
+    const stale = await write(first, {
+      expectedUpdatedAt: revision,
+      fiscalComplianceMode: 'optional',
+      stornoApprovalThresholdMinor: 500000,
+    });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().code).toBe('FISCAL_PROFILE_CHANGED');
+    expect(service.listProfiles(TENANT, LOCATION)[0]).toMatchObject({
+      provider: 'http',
+      fiscal_compliance_mode: 'required',
+      storno_approval_threshold_minor: 1000,
+    });
+    expect(changes()).toHaveLength(2);
+  });
+
+  it('rejects a second versioned creation when a profile already exists for the location', async () => {
+    const manager = as('mgr-1', ['settings.manage']);
+    expect((await write(manager, { expectedUpdatedAt: null })).statusCode).toBe(201);
+    const stale = await write(manager, { id: 'other-id', expectedUpdatedAt: null });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().code).toBe('FISCAL_PROFILE_CHANGED');
+    expect(service.listProfiles(TENANT, LOCATION)).toHaveLength(1);
+    expect(changes()).toHaveLength(1);
+  });
+
   it('records only the NAME of the key variable, never a key, and no business data', async () => {
     await write(as('mgr-1', ['settings.manage']), {
       provider: 'http',
@@ -265,6 +331,21 @@ describe('fiscal profile changes are recorded', () => {
   });
 
   describe("the owner's threshold pulled from the cloud", () => {
+    it('invalidates the till revision when the owner changes the threshold', async () => {
+      const manager = as('mgr-1', ['settings.manage']);
+      const created = await write(manager);
+      const revision = created.json().profile.updated_at;
+      service.applyStornoThreshold(LOCATION, 75000, TENANT);
+
+      const stale = await write(manager, { expectedUpdatedAt: revision });
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json().code).toBe('FISCAL_PROFILE_CHANGED');
+      expect(service.listProfiles(TENANT, LOCATION)[0]?.storno_approval_threshold_minor).toBe(
+        75000
+      );
+      expect(changes()).toHaveLength(2);
+    });
+
     it('records one row per profile that actually changed, as cloud with no employee', async () => {
       await write(as('mgr-1', ['settings.manage']));
       service.applyStornoThreshold(LOCATION, 500000, TENANT);
