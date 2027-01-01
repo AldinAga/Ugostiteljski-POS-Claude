@@ -12,6 +12,7 @@ import {
   installHardLock,
   locationPrinterLookup,
   paidOrderLookup,
+  openOrderLookup,
 } from './hard-lock.js';
 
 /**
@@ -30,6 +31,16 @@ const PAID_ORDERS: Record<string, string> = {
 };
 const isPaidOrder = (scope: { tenantId: string; locationId: string }, id: string) =>
   PAID_ORDERS[id] === `${scope.tenantId}/${scope.locationId}`;
+
+/** Open bills by id -> "tenant/location" they belong to (a pre-bill is printed for one of these). */
+const OPEN_ORDERS: Record<string, string> = {
+  'o-open': 't1/l1',
+  'o-open-2': 't1/l1',
+  'o-open-elsewhere': 't1/l2',
+  'o-open-other-tenant': 't2/l1',
+};
+const isOpenOrder = (scope: { tenantId: string; locationId: string }, id: string) =>
+  OPEN_ORDERS[id] === `${scope.tenantId}/${scope.locationId}`;
 
 /** Active printers by id -> the location they belong to. */
 const PRINTERS: Record<string, string> = { 'p-ok': 'l1', 'p-other-location': 'l2' };
@@ -94,7 +105,7 @@ function authenticateAs(app: FastifyInstance, tenantId: string, locationId: stri
 async function lockedGateway(config: Partial<Config>, reached: string[]): Promise<FastifyInstance> {
   const lock = new HardLockManager(
     config as Config,
-    { isPaidOrder, isLocationPrinter } as any,
+    { isPaidOrder, isOpenOrder, isLocationPrinter } as any,
     silent
   );
   vi.spyOn(lock, 'getHardLockState').mockResolvedValue({
@@ -113,6 +124,13 @@ async function lockedGateway(config: Partial<Config>, reached: string[]): Promis
   await app.ready();
   return app;
 }
+
+const PREBILL_FOR_LIMIT = {
+  documentType: 'prebill',
+  documentId: 'o-open:pb:m1x2y3',
+  printerId: 'p-ok',
+  payload: 'AA==',
+};
 
 describe('hard lock: bypass attempts', () => {
   let app: FastifyInstance;
@@ -180,6 +198,89 @@ describe('hard lock: bypass attempts', () => {
       expect(reached).toEqual([]);
     }
   );
+
+  // A guest asks for the pre-bill before paying, so it must still print from a locked till; it is
+  // no fiscal document. Only the bill's own scope and state decide, never the client's label.
+  describe('pre-bill while locked', () => {
+    // The till names a pre-bill "<orderId>:pb:<base-36 time>" (apps/pos-web/src/services/print.ts).
+    const PREBILL = { ...RECEIPT, documentType: 'prebill', documentId: 'o-open:pb:m1x2y3' };
+
+    it('prints the pre-bill of an open bill of this location', async () => {
+      const res = await app.inject({ method: 'POST', url: '/print/jobs', payload: PREBILL });
+      expect(res.statusCode).toBe(200);
+      expect(reached).toEqual(['print']);
+    });
+
+    it.each([
+      ['a paid bill', { documentId: 'o-paid:pb:m1x2y3' }],
+      ['an unknown bill', { documentId: 'made-up:pb:m1x2y3' }],
+      ['an open bill of another location', { documentId: 'o-open-elsewhere:pb:m1x2y3' }],
+      ['an open bill of another tenant', { documentId: 'o-open-other-tenant:pb:m1x2y3' }],
+      // Only an id of exactly the till's shape names a bill.
+      ['a bare bill id without the suffix', { documentId: 'o-open' }],
+      ['an empty suffix', { documentId: 'o-open:pb:' }],
+      ['a suffix with capitals', { documentId: 'o-open:pb:ABC' }],
+      ['no bill before the suffix', { documentId: ':pb:m1' }],
+      ['a printer of another location', { printerId: 'p-other-location' }],
+      ['a payload over the pre-bill limit', { payload: 'A'.repeat(16 * 1024 + 1) }],
+      ['a receipt label on an open bill', { documentType: 'receipt' }],
+    ])('refuses it for %s', async (_name, override) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/print/jobs',
+        payload: { ...PREBILL, ...override },
+      });
+      expect(res.statusCode).toBe(423);
+      expect(reached).toEqual([]);
+    });
+  });
+
+  describe('pre-bill rate limit while locked', () => {
+    const FIVE = { ...RECEIPT, documentType: 'prebill' };
+    const send = (app: FastifyInstance, documentId: string) =>
+      app.inject({ method: 'POST', url: '/print/jobs', payload: { ...FIVE, documentId } });
+
+    it('lets a bill have five a minute, then refuses the sixth, bill by bill', async () => {
+      for (let i = 0; i < 5; i++) {
+        expect((await send(app, `o-open:pb:m${i}`)).statusCode).toBe(200);
+      }
+      expect((await send(app, 'o-open:pb:m9')).statusCode).toBe(423);
+      // Another bill has its own allowance.
+      expect((await send(app, 'o-open-2:pb:m1')).statusCode).toBe(200);
+      expect(reached).toHaveLength(6);
+    });
+
+    it('forgets a bill after the minute', async () => {
+      let now = 0;
+      const lock = new HardLockManager(
+        {} as Config,
+        { isOpenOrder, isLocationPrinter, monotonicMs: () => now } as any,
+        silent
+      );
+      vi.spyOn(lock, 'getHardLockState').mockResolvedValue({
+        isLocked: true,
+        reason: 'zaključano',
+        reasonCode: 'ENTITLEMENT_EXPIRED',
+        plainExpiry: true,
+        allowlistedActions: [],
+      });
+      const request = {
+        method: 'POST',
+        url: '/print/jobs',
+        body: PREBILL_FOR_LIMIT,
+        tenantId: 't1',
+        locationId: 'l1',
+      };
+      let refusals = 0;
+      const reply = { code: () => ({ send: () => void refusals++ }) };
+      for (let i = 0; i < 5; i++) await lock.hardLockPreHandler(request, reply);
+      await lock.hardLockPreHandler(request, reply);
+      expect(refusals).toBe(1);
+      now = 61_000;
+      await lock.hardLockPreHandler(request, reply);
+      expect(refusals).toBe(1);
+    });
+  });
 
   it('POST /print/jobs without a body is refused too', async () => {
     const res = await app.inject({ method: 'POST', url: '/print/jobs' });
@@ -691,6 +792,7 @@ describe('hard lock: fail closed and wiring', () => {
     expect(main).not.toMatch(/hardLockMiddleware|hardLockPreHandler/);
     // Without the paid-bill lookup a locked gateway prints nothing at all.
     expect(main).toMatch(/isPaidOrder:\s*paidOrderLookup\(db\)/);
+    expect(main).toMatch(/isOpenOrder:\s*openOrderLookup\(db\)/);
     expect(main).toMatch(/isLocationPrinter:\s*locationPrinterLookup\(db\)/);
     // The timer itself is tested by running it (hard-lock-locked-at.test.ts); this only pins that
     // main.ts starts it and stops it at shutdown.
@@ -733,6 +835,36 @@ describe('paidOrderLookup (what a locked gateway may print a receipt for)', () =
     ['', 'l1', 'o-paid-notenant', false],
   ])('tenant %j location %j order %j -> %s', (tenantId, locationId, orderId, expected) => {
     expect(paidOrderLookup(db)({ tenantId, locationId }, orderId)).toBe(expected);
+  });
+});
+
+describe('openOrderLookup (what a locked gateway may print a pre-bill for)', () => {
+  let db: Database.Database;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+    const add = db.prepare(
+      `INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence, closed_at)
+       VALUES (?, ?, ?, '2026-12-01', ?, ?)`
+    );
+    add.run('o-open', 't1', 'l1', 1, null);
+    add.run('o-paid', 't1', 'l1', 2, '2026-12-01T10:00:00Z');
+    add.run('o-open-l2', 't1', 'l2', 3, null);
+    add.run('o-open-t2', 't2', 'l1', 4, null);
+    add.run('o-open-noloc', 't1', '', 5, null);
+  });
+  afterEach(() => db.close());
+
+  it.each([
+    ['t1', 'l1', 'o-open', true],
+    ['t1', 'l1', 'o-paid', false],
+    ['t1', 'l1', 'o-open-l2', false],
+    ['t1', 'l1', 'o-open-t2', false],
+    ['t1', 'l1', 'made-up', false],
+    ['t1', '', 'o-open-noloc', false],
+    ['', 'l1', 'o-open', false],
+  ])('tenant %j location %j order %j -> %s', (tenantId, locationId, orderId, expected) => {
+    expect(openOrderLookup(db)({ tenantId, locationId }, orderId)).toBe(expected);
   });
 });
 

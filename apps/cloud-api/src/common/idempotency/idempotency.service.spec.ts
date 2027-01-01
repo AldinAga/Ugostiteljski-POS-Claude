@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import { IdempotencyService } from './idempotency.service';
+import { IN_FLIGHT_STALE_MS, IdempotencyService } from './idempotency.service';
 
 type Row = Record<string, any>;
 
@@ -63,7 +63,7 @@ describe('IdempotencyService', () => {
     expect(insert.returning).toHaveBeenCalled();
   });
 
-  it('a concurrent duplicate that loses the insert race resolves as "already reserved", not a 500', async () => {
+  it('a concurrent duplicate that loses the insert race is told the first request is in progress, not a 500 and not a second run', async () => {
     // Both requests saw no existing row (the TOCTOU window)...
     db.select.mockReturnValueOnce(makeSelectLimit([]));
     // ...this one lost: ON CONFLICT DO NOTHING returned no row.
@@ -82,9 +82,9 @@ describe('IdempotencyService', () => {
       ])
     );
 
-    const result = await service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a');
-
-    expect(result.cached).toBeNull();
+    await expect(service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a')).rejects.toThrow(
+      'IDEMPOTENCY_REQUEST_IN_PROGRESS'
+    );
     expect(db.select).toHaveBeenCalledTimes(2);
   });
 
@@ -153,14 +153,15 @@ describe('IdempotencyService', () => {
       return api;
     });
 
-    const [a, b] = await Promise.all([
+    const outcomes = await Promise.allSettled([
       service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a'),
       service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a'),
     ]);
 
-    // Neither throws, and only one row was ever written.
-    expect(a.cached).toBeNull();
-    expect(b.cached).toBeNull();
+    // Exactly one may run the handler; the other is told to wait. One row was ever written.
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    const lost = outcomes.find((o) => o.status === 'rejected') as PromiseRejectedResult;
+    expect(lost.reason.message).toBe('IDEMPOTENCY_REQUEST_IN_PROGRESS');
     expect(table).toHaveLength(1);
   });
 
@@ -184,23 +185,47 @@ describe('IdempotencyService', () => {
     expect(db.insert).not.toHaveBeenCalled();
   });
 
-  it('returns cached: null when the key is reserved but not yet completed', async () => {
-    db.select.mockReturnValueOnce(
-      makeSelectLimit([
-        {
-          id: 'ik-1',
-          tenantId: 't1',
-          idempotencyKey: 'key-1',
-          requestHash: 'hash-a',
-          responseStatus: null,
-          responseBody: null,
-        },
-      ])
+  const reserved = (createdAt: Date) => ({
+    id: 'ik-1',
+    tenantId: 't1',
+    idempotencyKey: 'key-1',
+    requestHash: 'hash-a',
+    responseStatus: null,
+    responseBody: null,
+    createdAt,
+  });
+
+  it('a key reserved moments ago and not completed answers 409 in progress, never a second run', async () => {
+    db.select.mockReturnValueOnce(makeSelectLimit([reserved(new Date())]));
+    await expect(service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a')).rejects.toThrow(
+      'IDEMPOTENCY_REQUEST_IN_PROGRESS'
     );
+    expect(db.update).not.toHaveBeenCalled();
+  });
 
-    const result = await service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a');
+  it('an abandoned reservation (older than the stale limit) is taken over exactly once', async () => {
+    const old = new Date(Date.now() - IN_FLIGHT_STALE_MS - 1000);
+    db.select.mockReturnValue(makeSelectLimit([reserved(old)]));
+    let claims = 0;
+    db.update.mockImplementation(() => ({
+      set: () => ({
+        where: () => ({ returning: async () => (claims++ === 0 ? [{ id: 'ik-1' }] : []) }),
+      }),
+    }));
+    const outcomes = await Promise.allSettled([
+      service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a'),
+      service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a'),
+    ]);
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+    expect(outcomes.filter((o) => o.status === 'rejected')).toHaveLength(1);
+  });
 
-    expect(result.cached).toBeNull();
+  it('release frees only a reservation that has no response yet', async () => {
+    const where = jest.fn(() => Promise.resolve([]));
+    db.delete = jest.fn(() => ({ where }));
+    await service.release('t1', 'key-1');
+    expect(db.delete).toHaveBeenCalled();
+    expect(where).toHaveBeenCalledTimes(1);
   });
 
   it('throws a conflict when the same key is reused with a different request hash', async () => {

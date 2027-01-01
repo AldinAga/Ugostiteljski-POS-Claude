@@ -54,7 +54,7 @@ export function LocationSwitcher({ reportLocationName }: { reportLocationName?: 
         onRequestClose={() => setOpen(false)}
       >
         <Pressable
-          style={styles.backdrop}
+          style={[styles.backdrop, { backgroundColor: theme.colors.scrim }]}
           onPress={() => setOpen(false)}
           accessibilityRole="button"
           accessibilityLabel="Zatvori izbor lokacije"
@@ -131,7 +131,7 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   chipText: { fontSize: 14, fontWeight: '600', flexShrink: 1 },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
+  backdrop: { flex: 1 },
   sheet: {
     maxHeight: '60%',
     borderTopLeftRadius: 20,

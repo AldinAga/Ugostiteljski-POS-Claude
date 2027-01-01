@@ -34,7 +34,7 @@ export function deadlineFor(status: LicenceStatus, now: Date): Deadline | null {
   const date = formatDate(iso);
   const days = daysLeft(iso, now);
   if (!date || days === null) return null;
-  const label = periodEndLabel(status.state);
+  const label = periodEndLabel(status.state, status.trial);
   if (status.state === 'EXPIRED') {
     // Calendar days in Belgrade, the same zone as the printed date: 23 h ago can be yesterday.
     const ago = calendarDaysAgo(iso as string, now);

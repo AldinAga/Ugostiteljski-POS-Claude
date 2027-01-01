@@ -199,6 +199,31 @@ describe('OrdersPage under a locked licence', () => {
     expect(button('Naplati')?.disabled).toBe(false);
   });
 
+  it.each([
+    ['suspended', 'licence_blocked', 'suspendovana'],
+    ['expired', 'subscription_expired', 'istekla'],
+  ])('explains a closed tile on the tile itself for a %s licence', async (reason, code, word) => {
+    useLicenceLockStore.getState().report({
+      isAxiosError: true,
+      response: { status: 402, data: { code, reason } },
+    });
+    await mount();
+
+    const tile = tiles()[0];
+    expect(tile.disabled).toBe(true);
+    expect(tile.title).toContain(word);
+    expect(tile.title).toContain('Novi artikli nisu dostupni');
+    // The description points at text that exists: the banner's message.
+    const target = host.querySelector(`#${tile.getAttribute('aria-describedby')}`);
+    expect(target?.textContent).toContain(word);
+  });
+
+  it('leaves an open tile without a lock explanation', async () => {
+    await mount();
+    expect(tiles()[0].title).toBe('');
+    expect(tiles()[0].hasAttribute('aria-describedby')).toBe(false);
+  });
+
   it('asks the gateway, not the cloud, to lift a gateway lock, and only its own answer lifts it', async () => {
     useLicenceLockStore.getState().report({
       isAxiosError: true,

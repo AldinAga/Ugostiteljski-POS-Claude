@@ -8,6 +8,7 @@ import {
 } from '@/services/fiscal';
 import { useUnfiscalizedStore } from '@/stores/unfiscalized';
 import { formatMinor } from '@/utils/money';
+import { licenceLockHeadline, licenceLockOf } from '@/utils/licenceLock';
 import { getActiveTenantId } from '@/utils/tenant';
 import { AdvanceDialog, type AdvanceDraft } from './AdvanceDialog';
 import { CashOutAction } from './CashOutAction';
@@ -33,7 +34,8 @@ type Loaded =
   | { state: 'loading' }
   | { state: 'ready'; documents: FiscalDocumentListItem[] }
   // The gateway could not be asked: say so, never show an empty list as "no documents".
-  | { state: 'unavailable' };
+  // `lock`: the answer was the licence lock, which is not a lost connection and is told as such.
+  | { state: 'unavailable'; lock?: string };
 
 type Active =
   | null
@@ -52,7 +54,10 @@ function kindOf(doc: FiscalDocumentListItem): string {
 
 function stateOf(doc: FiscalDocumentListItem): string {
   if (doc.status === 'succeeded') return doc.invoice_number ?? '';
-  if (doc.status === 'failed_terminal') return 'nije izdat';
+  if (doc.status === 'failed_terminal') {
+    // The request may have reached the PFR: "not issued" would be a guess, so say what to do.
+    return doc.needsPfrCheck ? 'Proverite u PFR-u da li je račun izdat' : 'nije izdat';
+  }
   return 'čeka fiskalizaciju';
 }
 
@@ -105,8 +110,14 @@ export function RecentReceipts({
         if (issued) useUnfiscalizedStore.getState().dismiss(sale.orderId);
       }
       return list;
-    } catch {
-      setDocuments({ state: 'unavailable' });
+    } catch (err) {
+      const lock = licenceLockOf(err);
+      setDocuments({
+        state: 'unavailable',
+        ...(lock
+          ? { lock: `${licenceLockHeadline(lock)} Spisak računa trenutno nije dostupan.` }
+          : {}),
+      });
       return null;
     }
   }, []);
@@ -257,7 +268,7 @@ export function RecentReceipts({
     if (documents.state === 'unavailable') {
       return (
         <div className="banner banner--warning" role="alert">
-          Ne znamo stanje računa, jer veza sa fiskalnim servisom nije uspela.
+          {documents.lock ?? 'Ne znamo stanje računa, jer veza sa fiskalnim servisom nije uspela.'}
           <TouchButton variant="secondary" size="sm" onClick={() => void load()}>
             Pokušaj ponovo
           </TouchButton>

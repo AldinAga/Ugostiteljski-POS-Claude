@@ -105,7 +105,7 @@ function LicenceSection() {
         <button
           type="button"
           onClick={() => q.refetch()}
-          className="min-h-11 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          className="inline-flex min-h-11 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
           Pokušaj ponovo
         </button>
@@ -147,7 +147,7 @@ function LicenceCard({ status }: { status: LicenceStatus }) {
       )}
       <div>
         <h2 id="licence-heading" className="text-lg font-semibold admin-heading">
-          {stateLabel(status.state, status.reason)}
+          {stateLabel(status.state, status.reason, status.trial)}
         </h2>
         <p className="mt-1 text-sm text-gray-700 dark:text-gray-300">
           {stateExplanation(status.state, status.reason)}
@@ -171,6 +171,8 @@ function UsageRow({ row }: { row: LimitRow }) {
   const text = limitRowLabel(row);
   const ratio = usageRatio(used, limit);
   const over = ratio !== null && ratio > 1;
+  // The bar turns red from 90 %; the words say the same so colour is not the only signal.
+  const nearLimit = ratio !== null && ratio >= 0.9 && !over;
   return (
     <li>
       <div className="flex justify-between text-sm text-gray-900 dark:text-gray-100">
@@ -178,6 +180,7 @@ function UsageRow({ row }: { row: LimitRow }) {
         <span>
           {text}
           {over && ' (prekoračeno)'}
+          {nearLimit && ' (skoro puno)'}
         </span>
       </div>
       {ratio !== null && typeof limit === 'number' && typeof used === 'number' && (
@@ -187,7 +190,7 @@ function UsageRow({ row }: { row: LimitRow }) {
           aria-valuemin={0}
           aria-valuemax={limit}
           aria-valuenow={Math.min(used, limit)}
-          aria-valuetext={`${text}${over ? ', prekoračeno' : ''}`}
+          aria-valuetext={`${text}${over ? ', prekoračeno' : ''}${nearLimit ? ', skoro puno' : ''}`}
           className="mt-1 h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
         >
           <div
@@ -217,7 +220,7 @@ function ModulesList() {
         <button
           type="button"
           onClick={() => q.refetch()}
-          className="min-h-11 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
+          className="inline-flex min-h-11 items-center underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
         >
           Pokušaj ponovo
         </button>

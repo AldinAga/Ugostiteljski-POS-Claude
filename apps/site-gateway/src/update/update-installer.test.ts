@@ -195,7 +195,8 @@ describe('update-installer', () => {
     expect(await repairInstallLayout(layout, '1.0.0')).toBe('1.0.0');
     await fs.rm(path.join(root, 'installs', '1.0.0'), { recursive: true });
     expect(await repairInstallLayout(layout, '1.0.0')).toBe('1.1.0');
-  });
+    // 30 s: three bundles are written, installed and removed on disk; a slow disk passed 5 s only by luck.
+  }, 30_000);
 
   it('ExitServiceController restarts by shutting down with the restart exit code', async () => {
     const shutdown = vi.fn();

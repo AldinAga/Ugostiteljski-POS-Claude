@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatMinor } from '@/utils/money';
 
 const getMock = vi.fn();
 const postMock = vi.fn();
@@ -12,6 +13,8 @@ vi.mock('@/api/gatewayClient', () => ({
 
 const {
   printReceipt,
+  printPreBill,
+  buildPreBillPayloadBase64,
   buildReceiptPayloadBase64,
   encodeTextBytes,
   getDefaultPrinterId,
@@ -46,6 +49,36 @@ describe('print service', () => {
     getMock.mockReset();
     postMock.mockReset();
     __resetPrinterCacheForTests();
+  });
+
+  describe('buildReceiptPayloadBase64: receipt kind', () => {
+    const base = {
+      orderId: 'order-1',
+      items: [{ name: 'Espresso', quantity: 1, unitPriceMinor: 25000, lineTotalMinor: 25000 }],
+      totalMinor: 25000,
+      currency: 'RSD',
+    };
+    const has = (input: Parameters<typeof buildReceiptPayloadBase64>[0], text: string) =>
+      Buffer.from(buildReceiptPayloadBase64(input), 'base64').includes(
+        Buffer.from(encodeTextBytes(text))
+      );
+
+    it.each([
+      ['training', 'PROBNI RAČUN - NIJE PRAVI FISKALNI'],
+      ['non_fiscal', 'OVO NIJE FISKALNI RAČUN'],
+    ] as const)('a %s receipt says so, at the top and at the foot', (receiptKind, words) => {
+      const bytes = Buffer.from(buildReceiptPayloadBase64({ ...base, receiptKind }), 'base64');
+      const needle = Buffer.from(encodeTextBytes(words));
+      const first = bytes.indexOf(needle);
+      expect(first).toBeGreaterThan(-1);
+      expect(bytes.indexOf(needle, first + needle.length)).toBeGreaterThan(first); // twice
+    });
+
+    it('a fiscal or unspecified receipt carries no such banner', () => {
+      for (const receiptKind of [undefined, 'fiscal' as const]) {
+        expect(has({ ...base, receiptKind }, 'NIJE')).toBe(false);
+      }
+    });
   });
 
   describe('buildReceiptPayloadBase64', () => {
@@ -116,6 +149,98 @@ describe('print service', () => {
       const text = Buffer.from(base64, 'base64').toString('latin1');
       expect(text).not.toContain('Primljeno');
       expect(text).not.toContain('Kusur');
+    });
+  });
+
+  describe('pre-bill (predračun)', () => {
+    const billInput = {
+      orderId: 'order-1',
+      items: [{ name: 'Šljivovica', quantity: 2, unitPriceMinor: 24000, lineTotalMinor: 48000 }],
+      totalMinor: 48000,
+      paidMinor: 0,
+      remainingMinor: 48000,
+      currency: 'RSD',
+      tableLabel: 'Sto 4',
+    };
+
+    it('says in plain words that it is not a fiscal receipt and shows what is owed', () => {
+      const decoded = Buffer.from(buildPreBillPayloadBase64(billInput), 'base64');
+      // PC852 Č is 0xAC: PREDRAČUN and NIJE FISKALNI RAČUN must be encoded like the receipt's RAČUN.
+      expect(decoded.includes(Buffer.from(encodeTextBytes('PREDRAČUN')))).toBe(true);
+      expect(decoded.includes(Buffer.from(encodeTextBytes('NIJE FISKALNI RAČUN')))).toBe(true);
+      const text = decoded.toString('latin1');
+      expect(text).toContain('ZA NAPLATU');
+      expect(text).toContain('Sto 4');
+      expect(text).toContain('Fiskalni');
+      // It is not the receipt: no tender, no change, and not titled "RAČUN" on its own.
+      expect(text).not.toContain('Primljeno');
+      expect(text).not.toContain('Kusur');
+      expect(text).not.toContain('UKUPNO');
+    });
+
+    it('asks only for the remainder of a part-paid bill and shows what was paid', () => {
+      const decoded = Buffer.from(
+        buildPreBillPayloadBase64({ ...billInput, paidMinor: 20000, remainingMinor: 28000 }),
+        'base64'
+      );
+      const has = (t: string) => decoded.includes(Buffer.from(encodeTextBytes(t)));
+      expect(has('Plaćeno: ' + formatMinor(20000, 'RSD'))).toBe(true);
+      expect(has('UKUPNO: ' + formatMinor(48000, 'RSD'))).toBe(true);
+      expect(has('ZA NAPLATU: ' + formatMinor(28000, 'RSD'))).toBe(true);
+      // Never the whole amount as owed again.
+      expect(has('ZA NAPLATU: ' + formatMinor(48000, 'RSD'))).toBe(false);
+    });
+
+    it('prints no paid line when nothing was paid', () => {
+      const decoded = Buffer.from(buildPreBillPayloadBase64(billInput), 'base64');
+      expect(decoded.includes(Buffer.from(encodeTextBytes('Plaćeno')))).toBe(false);
+      expect(
+        decoded.includes(Buffer.from(encodeTextBytes('ZA NAPLATU: ' + formatMinor(48000, 'RSD'))))
+      ).toBe(true);
+    });
+
+    it('posts a prebill job, never a receipt, with an id that fits the gateway cap', async () => {
+      getMock.mockResolvedValueOnce({ printers });
+      postMock.mockResolvedValue({
+        job: {
+          id: 'job-1',
+          status: 'queued',
+          document_type: 'prebill',
+          document_id: 'x',
+          printer_id: 'printer-front',
+        },
+      });
+      const uuid = '123e4567-e89b-12d3-a456-426614174000';
+
+      await printPreBill({ ...billInput, orderId: uuid, tenantId: 't-1', locationId: 'loc-1' });
+
+      const [url, body] = postMock.mock.calls[0];
+      expect(url).toBe('/print/jobs');
+      expect(body.documentType).toBe('prebill');
+      expect(body.documentType).not.toBe('receipt');
+      expect(body.documentId.startsWith(`${uuid}:`)).toBe(true);
+      expect(body.documentId.length).toBeLessThanOrEqual(64);
+    });
+
+    it('makes each press its own document, so a changed bill is printed again', async () => {
+      vi.useFakeTimers();
+      try {
+        getMock.mockResolvedValueOnce({ printers });
+        postMock.mockResolvedValue({ job: { id: 'j' } });
+        vi.setSystemTime(new Date('2026-12-28T10:00:00Z'));
+        await printPreBill(billInput);
+        vi.setSystemTime(new Date('2026-12-28T10:05:00Z'));
+        await printPreBill(billInput);
+        expect(postMock.mock.calls[0][1].documentId).not.toBe(postMock.mock.calls[1][1].documentId);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('fails loudly when there is no printer, instead of pretending it printed', async () => {
+      getMock.mockResolvedValueOnce({ printers: [] });
+      await expect(printPreBill(billInput)).rejects.toThrow('Nema podrazumevanog štampača');
+      expect(postMock).not.toHaveBeenCalled();
     });
   });
 

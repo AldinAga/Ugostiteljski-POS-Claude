@@ -916,6 +916,9 @@ button {
   pointer-events: none;
 }
 .app-footer-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: inherit;
   font-weight: 600;
   text-decoration: none;
@@ -1245,7 +1248,7 @@ button {
   font-size: var(--font-size-sm);
 }
 .allergen-filter-chip {
-  min-height: 44px;
+  min-height: var(--touch-target-min);
   padding: 0 var(--spacing-md);
   border: 1px solid var(--color-border-strong);
   border-radius: 999px;
@@ -1262,4 +1265,53 @@ button {
 .allergen-filter-chip:focus-visible {
   outline: 3px solid var(--color-accent-text);
   outline-offset: 2px;
+}
+
+/* Loading placeholder: card-shaped, so the grid does not jump when the menu arrives. */
+.product-card-skeleton {
+  aspect-ratio: 1 / 1.35;
+  border-radius: var(--radius-xl);
+  background: linear-gradient(
+    100deg,
+    var(--color-bg-secondary) 30%,
+    var(--color-bg-tertiary) 50%,
+    var(--color-bg-secondary) 70%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s linear infinite;
+}
+@keyframes skeleton-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .product-card-skeleton {
+    animation: none;
+  }
+}
+
+/* The heading takes focus on arrival (screen readers announce it); no ring for a programmatic focus. */
+.confirmation-title:focus {
+  outline: none;
+}
+
+/*
+ * Long words at 360 px (German compounds such as "Unverträglichkeiten", "Selbstbestellung").
+ * The page language is set on <html lang>, so hyphens:auto hyphenates in the guest's language;
+ * overflow-wrap:break-word is the guard for a token that still does not fit.
+ */
+body {
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+/* Flex and grid items need `anywhere`: break-word does not shrink their min-content width. */
+.banner,
+.allergen-filter-chip,
+.guest-request-button,
+.guest-submit-button,
+.cart-pill-label,
+.product-card-name,
+.guest-cart-item-name {
+  overflow-wrap: anywhere;
 }

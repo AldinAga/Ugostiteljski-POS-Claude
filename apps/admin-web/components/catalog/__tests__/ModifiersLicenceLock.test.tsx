@@ -57,10 +57,10 @@ describe('modifiers per licence state', () => {
     const buttons = [
       screen.getByRole('button', { name: /Nova grupa/ }),
       screen.getByRole('button', { name: 'Uredi grupu Pečenost' }),
-      screen.getByRole('button', { name: /^Sakrij/ }),
-      screen.getByRole('button', { name: /Trajno obriši/ }),
+      screen.getByRole('button', { name: /^Sakrij\s*grupu Pečenost/ }),
+      screen.getByRole('button', { name: /^Trajno obriši\s*grupu Pečenost/ }),
       screen.getByRole('button', { name: 'Uredi opciju Srednje' }),
-      screen.getByRole('button', { name: /Nova opcija/ }),
+      screen.getByRole('button', { name: /^Nova opcija/ }),
     ];
     for (const b of buttons) expect(isOff(b)).toBe(text !== null);
     if (text) expect(screen.getByTestId('write-lock-notice').textContent).toMatch(text);

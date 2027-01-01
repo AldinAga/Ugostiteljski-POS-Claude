@@ -67,7 +67,7 @@ describe('accountWord (Serbian plural for "račun")', () => {
 });
 
 describe('date formatting (Latin script)', () => {
-  const d = new Date(2026, 8, 28, 18, 48, 5);
+  const d = new Date('2026-09-28T18:48:05.000+02:00');
 
   it('uses Latin month names, never Cyrillic', () => {
     const long = formatDate(d, 'long');

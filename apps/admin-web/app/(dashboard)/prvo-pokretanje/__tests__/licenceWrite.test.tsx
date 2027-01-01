@@ -46,7 +46,7 @@ describe('first run: current step per licence state', () => {
   it.each(WRITE_STATES)('$name', ({ status, text }) => {
     applyLicenceState(status);
     render(<PrvoPokretanjePage />);
-    expect(isOff(screen.getByRole('button', { name: 'Preskoči' }))).toBe(text !== null);
+    expect(isOff(screen.getByRole('button', { name: 'Dalje' }))).toBe(text !== null);
     if (text) expect(screen.getByTestId('write-lock-notice').textContent).toMatch(text);
     else expect(screen.queryByTestId('write-lock-notice')).toBeNull();
   });

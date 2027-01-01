@@ -21,6 +21,7 @@ import {
   PAYMENT_TYPES,
 } from '@platform/fiscal-rs';
 import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } from './types.js';
+import { ReceiptModeError, type ReceiptModeService } from './receipt-mode.service.js';
 
 /**
  * Fiscalization HTTP surface (Phase 5).
@@ -43,12 +44,36 @@ import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } 
  * `fiscalComplianceMode: 'disabled'` to stop fiscalizing entirely.
  */
 
+/**
+ * The name of an environment variable: capitals, digits and underscore, starting with a capital.
+ * Real keys are mixed-case or carry dashes, dots or '=', so they fail it; an all-capitals key of
+ * only letters and digits would pass, which is why the route never echoes the value either.
+ */
+const ENV_VAR_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
+
+/** http(s) with a host and no user or password in the address (credentials do not belong in a URL). */
+function isPlainHttpUrl(value: string): boolean {
+  if (/\s/.test(value)) return false;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return (
+    (url.protocol === 'http:' || url.protocol === 'https:') &&
+    url.hostname !== '' &&
+    url.username === '' &&
+    url.password === ''
+  );
+}
+
 export function registerFiscalRoutes(
   gateway: FastifyInstance,
   fiscalService: FiscalizationService,
   logger: Logger,
   employeeAuth: EmployeeAssertionVerifier,
-  options: { splitByItem?: boolean } = {}
+  options: { splitByItem?: boolean; receiptMode?: ReceiptModeService } = {}
 ): void {
   gateway.post(
     '/fiscal/invoices',
@@ -207,6 +232,16 @@ export function registerFiscalRoutes(
         });
       }
 
+      // A bill closed as non-fiscal is not fiscalised afterwards through another door.
+      try {
+        options.receiptMode?.assertNotClosedNonFiscal(scope, body.orderId);
+      } catch (error) {
+        if (error instanceof ReceiptModeError) {
+          return reply.status(409).send({ error: error.message, code: error.code });
+        }
+        throw error;
+      }
+
       try {
         const document = await fiscalService.issue({
           tenantId: scope.tenantId,
@@ -296,6 +331,28 @@ export function registerFiscalRoutes(
           ? fiscalService.listByOrder(scope, orderId)
           : fiscalService.listRecent(scope, limit ?? 50),
       });
+    }
+  );
+
+  // Real bills the till closed but never fiscalised (it crashed or lost power between the payment
+  // and POST /fiscal/invoices), older than a few minutes. Read-only: nothing is issued here; the
+  // till or "Upravljanje lokalom" offers a button per bill, so no receipt is ever issued twice by
+  // a retry. Scoped by tenant and location.
+  gateway.get(
+    '/fiscal/unfiscalized',
+    {
+      schema: {
+        querystring: Type.Object(
+          { olderThanMinutes: Type.Optional(Type.Integer({ minimum: 1, maximum: 1440 })) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const scope = resolveTenantScope(request, reply, {});
+      if (!scope) return reply;
+      const { olderThanMinutes } = request.query as { olderThanMinutes?: number };
+      return reply.send({ bills: fiscalService.listUnfiscalized(scope, olderThanMinutes ?? 5) });
     }
   );
 
@@ -542,6 +599,25 @@ export function registerFiscalRoutes(
       const manager = requireEmployeePermission(request, reply, employeeAuth, 'settings.manage');
       if (!manager) return reply;
 
+      // What is written here is kept as typed, in the profile and in its change record, so it is
+      // checked on the way in. The messages never repeat the value: a pasted key would end up in the
+      // response and in the client's logs.
+      if (body.apiKeyRef !== undefined && !ENV_VAR_NAME.test(body.apiKeyRef)) {
+        return reply.status(400).send({
+          code: 'API_KEY_REF_INVALID',
+          error:
+            'apiKeyRef mora biti IME promenljive okruženja (velika slova, cifre i donja crta, npr. ' +
+            'FISCAL_PFR_API_KEY), nikad sam ključ. Ključ postavite na računaru gateway-a.',
+        });
+      }
+      if (body.baseUrl !== undefined && !isPlainHttpUrl(body.baseUrl)) {
+        return reply.status(400).send({
+          code: 'BASE_URL_INVALID',
+          error:
+            'baseUrl mora biti http ili https adresa uređaja, bez korisnika i lozinke u adresi.',
+        });
+      }
+
       // Second line of defence behind the cloud's own 409: a demo location never gets a profile
       // that points at a real provider, even if the cloud check was bypassed.
       if (body.provider === 'http' && fiscalService.isKnownDemo()) {
@@ -561,26 +637,27 @@ export function registerFiscalRoutes(
       }
 
       const mode = body.fiscalComplianceMode ?? DEFAULT_COMPLIANCE_MODE;
-      const before = fiscalService
-        .listProfiles(scope.tenantId, scope.locationId)
-        .find((p) => p.id === body.id);
-
       let profile;
+      let before;
       try {
-        profile = fiscalService.upsertProfile({
-          id: body.id,
-          tenant_id: scope.tenantId,
-          location_id: scope.locationId,
-          provider: body.provider ?? 'mock',
-          base_url: body.baseUrl ?? null,
-          api_key_ref: body.apiKeyRef ?? null,
-          pfr_type: body.pfrType ?? 'LPFR',
-          business_name: body.businessName ?? null,
-          tin: body.tin ?? null,
-          active: body.active === false ? 0 : 1,
-          fiscal_compliance_mode: mode,
-          storno_approval_threshold_minor: body.stornoApprovalThresholdMinor,
-        });
+        // The change and its record (who, from which till, before and after) are one transaction.
+        ({ profile, before } = fiscalService.changeProfile(
+          {
+            id: body.id,
+            tenant_id: scope.tenantId,
+            location_id: scope.locationId,
+            provider: body.provider ?? 'mock',
+            base_url: body.baseUrl ?? null,
+            api_key_ref: body.apiKeyRef ?? null,
+            pfr_type: body.pfrType ?? 'LPFR',
+            business_name: body.businessName ?? null,
+            tin: body.tin ?? null,
+            active: body.active === false ? 0 : 1,
+            fiscal_compliance_mode: mode,
+            storno_approval_threshold_minor: body.stornoApprovalThresholdMinor,
+          },
+          { employeeId: manager.employeeId, deviceId: request.device?.id }
+        ));
       } catch (error) {
         if (error instanceof FiscalProfileOwnershipError) {
           logger.warn(

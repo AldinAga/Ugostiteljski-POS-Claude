@@ -43,6 +43,8 @@ interface Harness {
   keys: TestKeyPair;
   requests: FiscalInvoiceRequest[];
   failures: FiscalProviderError[];
+  /** Runs inside the fake PFR, i.e. while the request is "on the wire". */
+  onSend?: () => void;
 }
 
 function addDevice(db: Database.Database, id: string, tenant: string, location: string) {
@@ -85,6 +87,7 @@ function makeHarness(): Harness {
   const provider: FiscalizationProvider = {
     issueInvoice: async (_profile, request) => {
       requests.push(request);
+      harness.onSend?.();
       const failure = failures.shift();
       if (failure) throw failure;
       n += 1;
@@ -114,7 +117,18 @@ function makeHarness(): Harness {
       observeIssuedAt: () => {},
     })
   );
-  return { db, app, service, emp, noPermission, otherTenant, keys, requests, failures };
+  const harness: Harness = {
+    db,
+    app,
+    service,
+    emp,
+    noPermission,
+    otherTenant,
+    keys,
+    requests,
+    failures,
+  };
+  return harness;
 }
 
 const saleBody = (orderId: string, paymentType: 'Cash' | 'Card' = 'Cash') => ({
@@ -281,6 +295,198 @@ describe('POST /fiscal/invoices/:id/resend', () => {
     const id = await givenGivenUpSale('order-p');
     seedOrder('order-p', 'captured');
     expect((await resend(id, approval(id))).statusCode).toBe(202);
+  });
+
+  /**
+   * The worker, not only resend: a receipt waits for an unreachable PFR (failed_retryable, up to
+   * 24 h), and the payment can change meanwhile. The PFR must not get a request for money that is
+   * no longer taken. The order is seeded BEFORE the sale so the first attempt (PFR down) leaves a
+   * waiting document, then the payment changes, then the worker's tick runs.
+   */
+  // The default failure is a definite refusal by the PFR (429, retryable): nothing can have been
+  // issued by that attempt. A timeout or a 5xx, which may have been taken, is tested separately.
+  const definiteRefusal = () => new FiscalProviderError('PFR zauzet', true, 'BUSY', 429);
+  async function givenWaitingSale(
+    orderId: string,
+    tender: 'Cash' | 'Card' = 'Cash',
+    failure: FiscalProviderError = definiteRefusal()
+  ) {
+    h.failures.push(failure);
+    await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: { ...h.emp },
+      payload: saleBody(orderId, tender),
+    });
+    const doc = h.db.prepare('SELECT id, status FROM fiscal_documents').get() as {
+      id: string;
+      status: string;
+    };
+    expect(doc.status).toBe('failed_retryable');
+    expect(h.requests).toHaveLength(1);
+    // Due now, so the next tick picks it up.
+    h.db.prepare(`UPDATE fiscal_documents SET next_attempt_at = '2000-01-01T00:00:00.000Z'`).run();
+    return doc.id;
+  }
+
+  it('the worker still sends a waiting receipt whose payment is intact (control)', async () => {
+    seedOrder('order-w1', 'captured');
+    const id = await givenWaitingSale('order-w1');
+    await h.service.tick();
+    expect(row(id).status).toBe('succeeded');
+    expect(h.requests).toHaveLength(2);
+  });
+
+  it('the worker does not send a waiting receipt whose payment was voided: terminal PAYMENT_VOIDED, no PFR request', async () => {
+    seedOrder('order-w2', 'captured');
+    const id = await givenWaitingSale('order-w2');
+    h.db
+      .prepare(`UPDATE local_payments SET status = 'voided' WHERE local_order_id = 'order-w2'`)
+      .run();
+    await h.service.tick();
+    expect(h.requests).toHaveLength(1); // only the first attempt, made before the void
+    expect(row(id)).toMatchObject({ status: 'failed_terminal', invoice_number: null });
+    expect(
+      (
+        h.db.prepare('SELECT last_error AS e FROM fiscal_documents WHERE id = ?').get(id) as {
+          e: string;
+        }
+      ).e
+    ).toBe('PAYMENT_VOIDED');
+    // And a person cannot push it back through resend either.
+    const res = await resend(id, approval(id));
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('PAYMENT_VOIDED');
+  });
+
+  it('the worker does not send a waiting cash receipt when the same amount is now taken by card', async () => {
+    seedOrder('order-w3', 'captured'); // cash, as the receipt says
+    const id = await givenWaitingSale('order-w3');
+    h.db
+      .prepare(`UPDATE local_payments SET method_type = 'card' WHERE local_order_id = 'order-w3'`)
+      .run();
+    await h.service.tick();
+    expect(h.requests).toHaveLength(1);
+    expect(row(id).status).toBe('failed_terminal');
+  });
+
+  const failedEvents = () =>
+    h.db
+      .prepare(`SELECT aggregate_id AS id FROM outbox WHERE event_type = 'fiscal.document.failed'`)
+      .all() as Array<{ id: string }>;
+  const lastError = (id: string) =>
+    (
+      h.db.prepare('SELECT last_error AS e FROM fiscal_documents WHERE id = ?').get(id) as {
+        e: string;
+      }
+    ).e;
+
+  it.each([
+    [
+      'a timeout or lost connection (no status)',
+      () => new FiscalProviderError('timeout', true, 'NETWORK_ERROR'),
+    ],
+    ['a 5xx', () => new FiscalProviderError('PFR greška', true, 'E', 503)],
+    ['an empty 204', () => new FiscalProviderError('204', true, 'EMPTY_RESPONSE', 204)],
+  ])(
+    'after %s the PFR may have issued it: voided payment parks it for a check, no request, and NOT "never issued" to the cloud',
+    async (_name, failure) => {
+      seedOrder('order-u', 'captured');
+      const id = await givenWaitingSale('order-u', 'Cash', failure());
+      h.db
+        .prepare(`UPDATE local_payments SET status = 'voided' WHERE local_order_id = 'order-u'`)
+        .run();
+      await h.service.tick();
+      expect(h.requests).toHaveLength(1); // nothing sent after the void
+      expect(row(id)).toMatchObject({ status: 'failed_terminal', invoice_number: null });
+      expect(lastError(id)).toMatch(/^PAYMENT_VOIDED_CHECK_PFR/);
+      expect(failedEvents()).toEqual([]);
+    }
+  );
+
+  it('a receipt parked for a PFR check is visible to the operator: the banner counts it and the list flags it', async () => {
+    seedOrder('order-v', 'captured');
+    const id = await givenWaitingSale(
+      'order-v',
+      'Cash',
+      new FiscalProviderError('timeout', true, 'NETWORK_ERROR')
+    );
+    h.db
+      .prepare(`UPDATE local_payments SET status = 'voided' WHERE local_order_id = 'order-v'`)
+      .run();
+    // Before the tick: waiting, nothing to check yet.
+    expect(h.service.queueStatus().needsPfrCheck).toBe(0);
+    await h.service.tick();
+    const scope = { tenantId: TENANT, locationId: LOCATION };
+    const status = h.service.queueStatus(scope);
+    expect(status).toMatchObject({ needsPfrCheck: 1, failedTerminal: 0, degraded: true });
+    expect(h.service.listRecent(scope, 10).find((d) => d.id === id)?.needsPfrCheck).toBe(true);
+    // Another location sees none of it.
+    expect(h.service.queueStatus({ tenantId: TENANT, locationId: 'other' }).needsPfrCheck).toBe(0);
+    // A document that simply gave up (definite refusal) is a failedTerminal, not a check.
+    h.db.prepare(`UPDATE fiscal_documents SET last_error = 'PAYMENT_VOIDED'`).run();
+    expect(h.service.queueStatus(scope).needsPfrCheck).toBe(0);
+  });
+
+  it('the attempt is on record before the request leaves, so a crash mid-send reads as "may have been issued"', async () => {
+    seedOrder('order-x', 'captured');
+    let seenDuringSend: unknown;
+    h.onSend = () => {
+      seenDuringSend = h.db
+        .prepare(
+          `SELECT http_status AS s, error_message AS e, completed_at AS c FROM fiscal_attempts
+            WHERE fiscal_document_id IN (SELECT id FROM fiscal_documents) ORDER BY rowid DESC LIMIT 1`
+        )
+        .get();
+    };
+    await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: { ...h.emp },
+      payload: saleBody('order-x'),
+    });
+    expect(seenDuringSend).toEqual({ s: null, e: null, c: null });
+    // And once answered the same row carries the status: one row per attempt.
+    expect(
+      h.db.prepare(`SELECT http_status AS s, completed_at AS c FROM fiscal_attempts`).all()
+    ).toEqual([{ s: 200, c: expect.any(String) }]);
+  });
+
+  it('after a definite refusal the voided receipt IS reported to the cloud as never issued', async () => {
+    seedOrder('order-d', 'captured');
+    const id = await givenWaitingSale('order-d'); // 429
+    h.db
+      .prepare(`UPDATE local_payments SET status = 'voided' WHERE local_order_id = 'order-d'`)
+      .run();
+    await h.service.tick();
+    expect(lastError(id)).toBe('PAYMENT_VOIDED');
+    expect(failedEvents()).toEqual([{ id }]);
+  });
+
+  it('a waiting STORNO is still sent when the order payments changed: a refund exists because the money went back', async () => {
+    const sale = await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: { ...h.emp },
+      payload: saleBody('order-rw'),
+    });
+    const saleId = sale.json().document.id as string;
+    h.failures.push(definiteRefusal()); // the storno's first attempt: PFR busy, it waits
+    await h.app.inject({
+      method: 'POST',
+      url: `/fiscal/invoices/${saleId}/refund`,
+      headers: { ...h.emp, 'x-approval-assertion': approval(saleId) },
+    });
+    const refund = h.db
+      .prepare(`SELECT id, status FROM fiscal_documents WHERE transaction_type = 'Refund'`)
+      .get() as { id: string; status: string };
+    expect(refund.status).toBe('failed_retryable');
+    // The sale's payment is voided or replaced since: exactly the state that must not stop a storno.
+    seedOrder('order-rw', 'voided');
+    h.db.prepare(`UPDATE fiscal_documents SET next_attempt_at = '2000-01-01T00:00:00.000Z'`).run();
+    await h.service.tick();
+    expect(row(refund.id).status).toBe('succeeded');
+    expect(h.requests).toHaveLength(3); // sale, busy storno, storno sent
   });
 
   it('a double tap queues it once: the second answer is 409 ALREADY_QUEUED and nothing extra is sent', async () => {

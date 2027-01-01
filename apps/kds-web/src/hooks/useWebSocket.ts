@@ -1,7 +1,10 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useKDSStore } from '@/stores/kdsStore';
 import { logger } from '@/utils/logger';
-import { buildAuthMessage, openAuthenticatedWebSocket } from '@/utils/wsAuth';
+import { buildAuthMessage, openAuthenticatedWebSocket, openLocalWebSocket } from '@/utils/wsAuth';
+import { isConnectionOutage } from '@/utils/deviceRejected';
+import { servedByGateway } from '@/utils/gatewayMode';
+import { fetchWsTicket } from '@/utils/sessionAuth';
 
 interface UseWebSocketOptions {
   url: string;
@@ -11,6 +14,8 @@ interface UseWebSocketOptions {
 
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const JITTER_RATIO = 0.15;
+// While on the gateway's local socket, how often the cloud is tried again (T-044).
+export const LOCAL_CLOUD_RETRY_MS = 30_000;
 
 /**
  * KDS WebSocket transport with single-flight ticket fetch and reconnect.
@@ -34,6 +39,11 @@ export function useWebSocket(options: UseWebSocketOptions) {
   const connectingRef = useRef(false);
   const stoppedRef = useRef(false);
   const generationRef = useRef(0);
+  const cloudRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearCloudRetry = useCallback(() => {
+    if (cloudRetryTimerRef.current) clearTimeout(cloudRetryTimerRef.current);
+    cloudRetryTimerRef.current = null;
+  }, []);
   const onOpenRef = useRef(options.onOpen);
   onOpenRef.current = options.onOpen;
 
@@ -62,10 +72,52 @@ export function useWebSocket(options: UseWebSocketOptions) {
       }, jitter);
     };
 
+    // On the local socket the cloud is tried again every LOCAL_CLOUD_RETRY_MS; once a ticket comes
+    // back the local socket is dropped and the normal connect (cloud first) takes over.
+    const scheduleCloudRetry = (local: WebSocket) => {
+      clearCloudRetry();
+      cloudRetryTimerRef.current = setTimeout(() => {
+        cloudRetryTimerRef.current = null;
+        void (async () => {
+          try {
+            await fetchWsTicket();
+          } catch (error) {
+            // Only a lost link keeps the local socket. A refusal (403, 423, 429...) or a screen
+            // still being linked (TERMINAL_PENDING) is an answer from the cloud: carry on below, so
+            // the normal connect reports it instead of the header staying on "Povezano (lokalno)".
+            if (isConnectionOutage(error)) {
+              if (wsRef.current === local) scheduleCloudRetry(local);
+              return;
+            }
+          }
+          if (stoppedRef.current || wsRef.current !== local) return;
+          wsRef.current = null;
+          local.onopen = local.onmessage = local.onerror = local.onclose = null;
+          local.close();
+          // The handlers are gone, so onclose will not clear the live flags: do it here, or the
+          // header keeps saying "Povezano (lokalno)" for a socket that no longer exists.
+          setConnected(false);
+          setWsConnected(false);
+          void connect();
+        })();
+      }, LOCAL_CLOUD_RETRY_MS);
+    };
+
     connectingRef.current = true;
     const generation = generationRef.current;
     try {
-      const { socket: ws, ticket } = await openAuthenticatedWebSocket(url);
+      let local = false;
+      let opened: { socket: WebSocket; ticket: string };
+      try {
+        opened = await openAuthenticatedWebSocket(url);
+      } catch (error) {
+        // Behind the gateway a lost cloud link must not take the live screen with it: the gateway's
+        // own socket carries the local board. Any other failure keeps the plain backoff.
+        if (!servedByGateway() || !isConnectionOutage(error)) throw error;
+        opened = await openLocalWebSocket(url);
+        local = true;
+      }
+      const { socket: ws, ticket } = opened;
       // A cleanup + re-run (StrictMode, url change) while the ticket was in flight flips
       // stoppedRef back to false, so it alone cannot tell this fetch is stale: it would install
       // a second live socket next to the new one and double every board message.
@@ -86,8 +138,9 @@ export function useWebSocket(options: UseWebSocketOptions) {
           answered = true;
           logger.info('WS povezan');
           setConnected(true);
-          setWsConnected(true);
+          setWsConnected(true, local);
           reconnectAttemptsRef.current = 0;
+          if (local) scheduleCloudRetry(ws);
         }
         try {
           const message = JSON.parse(event.data as string) as { type: string; payload: unknown };
@@ -97,6 +150,7 @@ export function useWebSocket(options: UseWebSocketOptions) {
         }
       };
       ws.onclose = () => {
+        clearCloudRetry();
         if (wsRef.current === ws) wsRef.current = null;
         setConnected(false);
         setWsConnected(false);
@@ -116,12 +170,13 @@ export function useWebSocket(options: UseWebSocketOptions) {
     } finally {
       connectingRef.current = false;
     }
-  }, [url, reconnectInterval, setConnected, setWsConnected]);
+  }, [url, reconnectInterval, setConnected, setWsConnected, clearCloudRetry]);
 
   const disconnect = useCallback(() => {
     stoppedRef.current = true;
     generationRef.current += 1;
     connectingRef.current = false;
+    clearCloudRetry();
     if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
     reconnectTimerRef.current = null;
     const ws = wsRef.current;
@@ -133,7 +188,7 @@ export function useWebSocket(options: UseWebSocketOptions) {
     ws.close();
     setConnected(false);
     setWsConnected(false);
-  }, [setConnected, setWsConnected]);
+  }, [setConnected, setWsConnected, clearCloudRetry]);
 
   const send = useCallback((type: string, payload?: unknown) => {
     if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
