@@ -9,6 +9,9 @@ import {
 import { extractErrorMessage } from '@/utils/errors';
 import { licenceLockOf } from '@/utils/licenceLock';
 
+/** Switching the test mode: the owner only (cloud-api catalog; the gateway asks for it in the signed assertion). */
+export const TRAINING_PERMISSION = 'fiscal.training.manage';
+
 /** Permission keys the till flows are gated on (cloud-api seeds them; we consume by name). */
 export const FISCAL_PERMISSIONS = {
   refund: 'pos.payments.refund',
@@ -22,7 +25,7 @@ export const FISCAL_PERMISSIONS = {
  */
 export function hasPermission(
   permissions: readonly string[] | undefined,
-  key: (typeof FISCAL_PERMISSIONS)[keyof typeof FISCAL_PERMISSIONS]
+  key: (typeof FISCAL_PERMISSIONS)[keyof typeof FISCAL_PERMISSIONS] | typeof TRAINING_PERMISSION
 ): boolean {
   return !!permissions?.includes(key);
 }

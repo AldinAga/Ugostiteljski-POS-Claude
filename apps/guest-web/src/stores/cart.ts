@@ -78,7 +78,15 @@ interface Attempt {
   lines?: GuestCartItem[];
   /** Set right before send-to-kitchen is first tried: from then on the kitchen may already have it. */
   sendStarted?: boolean;
+  /** The last create/add-item call ended without a clear answer (no response or 5xx): the server may have written it. */
+  unsure?: boolean;
 }
+
+/** No response or a 5xx: the write may or may not have happened. A 4xx is a clear refusal. */
+const isAmbiguous = (err: unknown) => {
+  const status = (err as { response?: { status?: number } } | null)?.response?.status;
+  return !status || status >= 500;
+};
 let attempt: Attempt | null = null;
 /** Set only around the 401 clearSession(): the cart and attempt are kept for the same table's re-scan. */
 let keepForRescan = false;
@@ -143,6 +151,17 @@ function subtractLines(
     if (extra > 0) rest.push({ ...line, quantity: extra });
   }
   return { rest, changed };
+}
+
+/** The order's status when the server says it is voided, cancelled or closed; null for anything else or a failed call. */
+async function deadOrderState(orderId: string): Promise<'voided' | 'cancelled' | 'closed' | null> {
+  try {
+    const r = await apiClient.get<{ orderStatus?: string }>(`/guest/orders/${orderId}/status`);
+    const s = r.orderStatus;
+    return s === 'voided' || s === 'cancelled' || s === 'closed' ? s : null;
+  } catch {
+    return null;
+  }
 }
 
 // Every change to the attempt is mirrored to sessionStorage, so a reload cannot lose its keys.
@@ -251,35 +270,50 @@ export const useCartStore = create<CartState>((set, get) => ({
     // attempt's own keys, so running it again after a lost answer cannot make a second order.
     const run = async (a: Attempt, lines: GuestCartItem[]): Promise<string> => {
       if (!a.orderId) {
-        const order = await whileInProgress(() =>
-          apiClient.post<OrderCreateResponse>(
-            '/orders',
-            {
-              locationId: session.locationId,
-              tableId: session.tableId,
-              type: 'dine_in',
-              employeeId: session.employeeId,
-            },
-            { headers: { 'Idempotency-Key': a.createKey } }
-          )
-        );
+        let order: OrderCreateResponse;
+        try {
+          order = await whileInProgress(() =>
+            apiClient.post<OrderCreateResponse>(
+              '/orders',
+              {
+                locationId: session.locationId,
+                tableId: session.tableId,
+                type: 'dine_in',
+                employeeId: session.employeeId,
+              },
+              { headers: { 'Idempotency-Key': a.createKey } }
+            )
+          );
+        } catch (err) {
+          a.unsure = a.unsure || isAmbiguous(err);
+          persistAttempt();
+          throw err;
+        }
         a.orderId = order.id;
+        a.unsure = false;
         persistAttempt();
       }
       const orderId = a.orderId;
 
       const firstLine = a.added; // a.added grows inside the loop
       for (const [index, item] of lines.slice(firstLine).entries()) {
-        await apiClient.post(`/orders/${orderId}/items`, {
-          id: a.itemIds[firstLine + index],
-          productId: item.productId,
-          productName: item.productName,
-          quantity: item.quantity,
-          unitPriceMinor: item.unitPriceMinor,
-          modifiers: item.modifiers.map((m) => ({ ...m, quantity: 1 })),
-          ...(item.note.trim() ? { note: item.note.trim() } : {}),
-          employeeId: session.employeeId,
-        });
+        try {
+          await apiClient.post(`/orders/${orderId}/items`, {
+            id: a.itemIds[firstLine + index],
+            productId: item.productId,
+            productName: item.productName,
+            quantity: item.quantity,
+            unitPriceMinor: item.unitPriceMinor,
+            modifiers: item.modifiers.map((m) => ({ ...m, quantity: 1 })),
+            ...(item.note.trim() ? { note: item.note.trim() } : {}),
+            employeeId: session.employeeId,
+          });
+        } catch (err) {
+          a.unsure = a.unsure || isAmbiguous(err);
+          persistAttempt();
+          throw err;
+        }
+        a.unsure = false;
         a.added += 1;
         persistAttempt();
       }
@@ -304,10 +338,41 @@ export const useCartStore = create<CartState>((set, get) => ({
       // went through), then send only what is new -- a fresh order for the old lines would cook
       // them twice.
       const prev = attempt && attempt.sig !== cartSignature(cartItems) ? attempt : null;
-      // Only once the send was tried: before that nothing is in the kitchen, so a deleted or edited
-      // line must not be revived (the half-built order is left behind, as before this change).
-      if (prev?.lines && prev.sendStarted) {
+      // Once the send was tried, or some lines were already added to the open order (an error such as
+      // 401/429/503 stopped it before the send): those lines are on the table's bill, so the started
+      // order is finished first. Before any line was added there is nothing on the server, so a
+      // refused create is simply dropped and the new cart starts clean.
+      if (prev?.lines && (prev.sendStarted || prev.added > 0 || prev.unsure)) {
         try {
+          if (!prev.sendStarted) {
+            // Nothing is in the kitchen yet: lines already added stay (they are on the bill), but a
+            // line not added yet that the guest has since deleted or edited must not be revived.
+            const cart = get().items;
+            // The line at index `added` may have been written with its answer lost: keep it so the same
+            // id is replayed (the server dedupes) and the guest is told; dropping it could leave it
+            // on the bill uncharged-for or let it be added twice.
+            const keep = prev.lines.map(
+              (l, i) =>
+                i < prev.added ||
+                (prev.unsure && !!prev.orderId && i === prev.added) ||
+                cart.some(
+                  (c) =>
+                    c.id === l.id &&
+                    c.quantity === l.quantity &&
+                    c.note === l.note &&
+                    JSON.stringify(c.modifiers) === JSON.stringify(l.modifiers)
+                )
+            );
+            prev.lines = prev.lines.filter((_, i) => keep[i]);
+            prev.itemIds = prev.itemIds.filter((_, i) => keep[i]);
+            persistAttempt();
+          }
+          if (prev.lines.length === 0) {
+            // Create outcome unknown and every line is gone: nothing to finish, an empty order may exist.
+            attempt = null;
+            persistAttempt();
+            throw Object.assign(new Error('nothing to finish'), { skipPrev: true });
+          }
           const prevOrderId = await run(prev, prev.lines);
           attempt = null;
           persistAttempt();
@@ -333,14 +398,24 @@ export const useCartStore = create<CartState>((set, get) => ({
             return;
           }
         } catch (err) {
-          // A definite refusal (400/404/422) means the old order never went out: drop it and go on.
-          const status = (err as { response?: { status?: number } } | null)?.response?.status;
-          if (!status || ![400, 404, 422].includes(status)) throw err;
-          attempt = null;
-          persistAttempt();
-          if (get().items.length === 0) {
-            set({ isSubmitting: false });
-            return;
+          // A refusal only tells us about this write. Keep any earlier lines on the same attempt
+          // until the status read below can tell whether their order is terminal.
+          if ((err as { skipPrev?: boolean } | null)?.skipPrev) {
+            // handled above: nothing was left to finish
+          } else {
+            const status = (err as { response?: { status?: number } } | null)?.response?.status;
+            if (!status || ![400, 404, 422].includes(status)) throw err;
+            if (
+              status !== 404 &&
+              (prev.added > 0 || prev.sendStarted || (prev.orderId && prev.unsure))
+            )
+              throw err;
+            attempt = null;
+            persistAttempt();
+            if (get().items.length === 0) {
+              set({ isSubmitting: false });
+              return;
+            }
           }
         }
       }
@@ -408,26 +483,50 @@ export const useCartStore = create<CartState>((set, get) => ({
         });
         return;
       }
-      // 409: the order itself is dead (bill already paid, taken over by a till, ...). Resuming it
-      // after a reload would keep the guest on it with an unchanged cart, so the next tap starts
-      // a fresh order; the cart stays.
-      if (isConflict(err) && !isInProgress(err)) {
-        attempt = null;
-        persistAttempt();
-      }
       const httpStatus = (err as { response?: { status?: number } } | null)?.response?.status;
+      const inProgress = isInProgress(err);
+      if (httpStatus === 400 || (httpStatus === 409 && !inProgress)) {
+        const refused = attempt;
+        if (refused?.orderId && (refused.added > 0 || refused.unsure || refused.sendStarted)) {
+          // The cloud answers 409 when adding to a paid order and 400 when sending it. Verify
+          // the order status before releasing a retry that could put earlier lines on a new bill.
+          const dead = await deadOrderState(refused.orderId);
+          if (refused !== attempt) {
+            set({ isSubmitting: false });
+            return;
+          }
+          if (dead) {
+            const errorKey =
+              dead === 'closed' ? 'order.earlierClosedWaiter' : 'order.earlierClosed';
+            if (dead === 'closed') {
+              const written = new Set(
+                (refused.lines ?? cartItems)
+                  .slice(0, refused.added + (refused.unsure ? 1 : 0))
+                  .map((line) => line.id)
+              );
+              set({ items: get().items.filter((line) => !written.has(line.id)) });
+            }
+            attempt = null;
+            persistAttempt();
+            set({ isSubmitting: false, error: t(errorKey), errorKey });
+            return;
+          }
+        } else if (httpStatus === 409) {
+          // A fresh attempt is safe when the refused write could not leave any lines on the bill.
+          attempt = null;
+          persistAttempt();
+        }
+      }
       // Only a 4xx carries a sentence meant for the guest. A 5xx body is Nest's English default
       // ("Internal server error") or a proxy page, so it never reaches the screen.
       const fromServer =
-        useLangStore.getState().lang === 'sr' &&
-        !(httpStatus && httpStatus >= 500) &&
-        !isInProgress(err)
+        useLangStore.getState().lang === 'sr' && !(httpStatus && httpStatus >= 500) && !inProgress
           ? serverMessage(err)
           : undefined;
       // No response at all (offline, timeout, dropped): the outcome is unknown, so keep the attempt
       // and say a retry is safe. Same keys go out next time.
       // A request still running on the server (same key) is an unknown outcome too: retry is safe.
-      const noResponse = !(err as { response?: unknown } | null)?.response || isInProgress(err);
+      const noResponse = !(err as { response?: unknown } | null)?.response || inProgress;
       const errorKey: MessageKey = noResponse
         ? 'order.retry.network'
         : httpStatus && httpStatus >= 500

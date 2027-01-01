@@ -1053,46 +1053,48 @@ function ProductsTab({
             className="max-h-[90vh] w-full max-w-sm space-y-3 overflow-y-auto rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800"
           >
             <WriteLock>
-              <h2
-                id="opening-balance-title"
-                className="font-semibold text-gray-900 dark:text-white"
-              >
-                Početno stanje — {balanceFor.name}
-              </h2>
-              <select
-                name="warehouseId"
-                required
-                aria-label="Skladište"
-                {...fieldProps(invalid, 'warehouseId')}
-                className={`${inputClass} w-full`}
-              >
-                <option value="">Skladište</option>
-                {warehouses.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                name="quantityOnHand"
-                {...fieldProps(invalid, 'quantityOnHand')}
-                type="number"
-                min="0"
-                step="any"
-                required
-                aria-label="Količina na stanju"
-                placeholder="Količina na stanju"
-                className={`${inputClass} w-full`}
-              />
-              <input
-                name="costMinor"
-                type="number"
-                min="0"
-                step="1"
-                aria-label="Cena koštanja"
-                placeholder="Cena koštanja (para, opciono)"
-                className={`${inputClass} w-full`}
-              />
+              <div className="space-y-3">
+                <h2
+                  id="opening-balance-title"
+                  className="font-semibold text-gray-900 dark:text-white"
+                >
+                  Početno stanje — {balanceFor.name}
+                </h2>
+                <select
+                  name="warehouseId"
+                  required
+                  aria-label="Skladište"
+                  {...fieldProps(invalid, 'warehouseId')}
+                  className={`${inputClass} w-full`}
+                >
+                  <option value="">Skladište</option>
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  name="quantityOnHand"
+                  {...fieldProps(invalid, 'quantityOnHand')}
+                  type="number"
+                  min="0"
+                  step="any"
+                  required
+                  aria-label="Količina na stanju"
+                  placeholder="Količina na stanju"
+                  className={`${inputClass} w-full`}
+                />
+                <input
+                  name="costMinor"
+                  type="number"
+                  min="0"
+                  step="1"
+                  aria-label="Cena koštanja"
+                  placeholder="Cena koštanja (para, opciono)"
+                  className={`${inputClass} w-full`}
+                />
+              </div>
             </WriteLock>
             <div className="flex justify-end gap-2">
               <button

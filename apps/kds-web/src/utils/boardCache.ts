@@ -23,10 +23,10 @@ export function boardCacheKey(locationId: string | null, screen: string | null):
   return owner ? `${BOARD_CACHE_PREFIX}${owner}:${locationId}:${screen}` : null;
 }
 
-export function saveBoardCache(key: string | null, data: unknown): void {
+export function saveBoardCache(key: string | null, data: unknown, savedAt = Date.now()): void {
   if (!key) return;
   try {
-    localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), data }));
+    localStorage.setItem(key, JSON.stringify({ savedAt, data }));
   } catch {
     // No storage or full: the screen just has no snapshot after a restart.
   }

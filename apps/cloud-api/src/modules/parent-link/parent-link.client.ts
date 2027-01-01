@@ -185,6 +185,9 @@ export class HttpParentLinkClient extends ParentLinkClient {
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
+        // The bearer token must never follow a redirect to another address: a 3xx is not
+        // followed, it falls through to the 'unexpected answer' error below.
+        redirect: 'manual',
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (e) {

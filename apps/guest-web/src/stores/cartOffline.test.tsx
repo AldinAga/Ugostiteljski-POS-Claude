@@ -240,15 +240,14 @@ describe('retry with idempotency keys', () => {
   });
 
   it.each([false, true])(
-    'a 409 on the order (e.g. bill already paid) drops the saved attempt (reload: %s), so the next tap opens a fresh order',
+    'a 409 on the first line drops the attempt when nothing was written (reload: %s)',
     async (reload) => {
       const conflict = Object.assign(new Error('409'), {
-        response: { status: 409, data: { message: 'Račun je plaćen' } },
+        response: { status: 409, data: { message: 'Stavka sa ovim ID-jem već postoji' } },
       });
       post
         .mockResolvedValueOnce({ id: 'o1' }) // create
-        .mockResolvedValueOnce({}) // item
-        .mockRejectedValueOnce(conflict); // send: the order is dead
+        .mockRejectedValueOnce(conflict); // the first item was refused
       await useCartStore.getState().submitOrder();
       expect(useCartStore.getState().items).toHaveLength(1); // the cart is kept
       expect(sessionStorage.getItem('guest-order-attempt')).toBeNull();

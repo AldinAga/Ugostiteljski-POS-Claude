@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
+import { AxiosError } from 'axios';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   BUMP_FAILED_MESSAGE,
@@ -12,6 +13,7 @@ import {
   useKDSStore,
 } from '@/stores/kdsStore';
 import { clearBoardCaches } from '@/utils/clearBoardCaches';
+import { useAuthStore } from '@/stores/authStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { boardApi } from '@/api/endpoints';
 import type { BoardItem, BoardOrder, BoardResponse, BumpResponse, ItemStatus } from '@/types/kds';
@@ -84,6 +86,7 @@ beforeEach(() => {
     stationId: 'st-1',
     locationId: 'loc-1',
     orders: [],
+    unavailableOrderIds: new Set(),
     bumpingIds: [],
     pendingBumps: {},
     queuedBumps: {},
@@ -313,10 +316,9 @@ describe('bump kroz lokalni red gateway-a', () => {
   it.each([
     ['400', { response: { status: 400, data: { code: 'KDS_TRANSITION_NOT_ALLOWED' } } }],
     ['404', { response: { status: 404, data: { code: 'KDS_ITEM_NOT_FOUND' } } }],
-    ['409', { response: { status: 409, data: { code: 'KDS_ORDER_CANCELLED' } } }],
+    ['409', { response: { status: 409, data: { code: 'KDS_TRANSITION_NOT_ALLOWED' } } }],
     // 423 is a licence block now (empties the board): see hooks/licenceLock.test.tsx.
     ['500', { response: { status: 500, data: { code: 'KDS_LOCAL_WRITE_FAILED' } } }],
-    ['mreža', new Error('Network Error')],
   ])(
     '%s rolls back to the last status the server reported, nothing stays queued',
     async (_, err) => {
@@ -395,6 +397,66 @@ describe('bump kroz lokalni red gateway-a', () => {
   });
 });
 
+describe('an order the server says is no longer actionable', () => {
+  it.each([
+    [
+      'closed',
+      { status: 400, data: { message: 'Narudžba je closed - nije moguće bump-ovati stavke' } },
+      'Narudžba #O1 je zatvorena.',
+    ],
+    [
+      'cancelled',
+      { status: 409, data: { code: 'KDS_ORDER_CANCELLED' } },
+      'Narudžba #O1 je otkazana.',
+    ],
+  ])(
+    'explains why the %s order was removed, even if the board still lists it',
+    async (_, response, notice) => {
+      const staleBoard = board(
+        order('o1', [item('i1', 'sent'), item('i2', 'preparing')]),
+        order('o2', [item('i3', 'sent')])
+      );
+      useKDSStore.getState().setBoard(staleBoard);
+      useKDSStore.setState({ bumpOutcomeUnknownAt: Date.now() });
+      bump.mockRejectedValueOnce({ response });
+      renderStation();
+
+      await act(async () => screen.getByRole('button', { name: 'Start stavku Jelo i1' }).click());
+      expect(screen.getByText(notice)).toBeInTheDocument();
+      expect(screen.queryByText('Ishod nije poznat, osvežavamo')).not.toBeInTheDocument();
+      expect(screen.queryByText(BUMP_FAILED_MESSAGE)).not.toBeInTheDocument();
+      expect(screen.queryByText('#O1')).not.toBeInTheDocument();
+
+      act(() => useKDSStore.getState().setBoard(staleBoard));
+      expect(screen.queryByRole('button', { name: /stavku Jelo i[12]/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Start stavku Jelo i3' })).toBeEnabled();
+    }
+  );
+
+  it('restores other tickets after an offline restart without reviving the closed ticket', async () => {
+    useAuthStore.setState({ user: { tenantId: 'closed-order-test' } as never });
+    const now = vi.spyOn(Date, 'now').mockReturnValue(5_000_000);
+    useKDSStore
+      .getState()
+      .setBoard(board(order('o1', [item('i1', 'sent')]), order('o2', [item('i2', 'sent')])));
+    now.mockReturnValue(5_001_000);
+    bump.mockRejectedValueOnce({ response: { status: 409, data: { code: 'KDS_ORDER_CLOSED' } } });
+
+    try {
+      await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+      // There was no successful reread. Simulate a browser restart and an offline cache restore.
+      useKDSStore.setState({ orders: [], unavailableOrderIds: new Set(), lastUpdatedAt: null });
+      useKDSStore.getState().restoreCachedBoard();
+
+      expect(useKDSStore.getState().orders.map((o) => o.orderId)).toEqual(['o2']);
+      expect(useKDSStore.getState().cachedAt).toBe(5_000_000);
+    } finally {
+      clearBoardCaches();
+      useAuthStore.setState({ user: null });
+    }
+  });
+});
+
 describe('504 KDS_BUMP_RESULT_UNKNOWN (sent, no answer from the cloud)', () => {
   const unknown = {
     response: {
@@ -417,19 +479,9 @@ describe('504 KDS_BUMP_RESULT_UNKNOWN (sent, no answer from the cloud)', () => {
     expect(st.error).toBeNull();
     expect(st.readFailed).toBe(false);
     expect(st.licenceLocked).toBeNull();
-    // Not rolled back blindly: whatever the refreshed board says wins, either way.
+    expect(statusOf('i1')).toBe('sent');
+    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'preparing')])));
     expect(statusOf('i1')).toBe('preparing');
-    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
-    expect(statusOf('i1')).toBe('sent');
-  });
-
-  it('any other 504 is an ordinary failure: rolled back, no refresh asked', async () => {
-    useKDSStore.getState().setBoard(board(order('o1', [item('i1', 'sent')])));
-    bump.mockRejectedValue({ response: { status: 504, data: {} } });
-    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
-    expect(statusOf('i1')).toBe('sent');
-    expect(useKDSStore.getState().boardRefreshSeq).toBe(0);
-    expect(useKDSStore.getState().bumpOutcomeUnknownAt).toBeNull();
   });
 
   it('shows a short polite notice, then lets it go', async () => {
@@ -449,6 +501,50 @@ describe('504 KDS_BUMP_RESULT_UNKNOWN (sent, no answer from the cloud)', () => {
     expect(screen.queryByText('Ishod nije poznat, osvežavamo')).not.toBeInTheDocument();
   });
 });
+
+it.each(['success', 'refusal', 'lost response', 'gateway timeout'])(
+  'whileInProgress ignores another tap and releases the button after %s',
+  async (outcome) => {
+    const finishing = outcome === 'gateway timeout';
+    useKDSStore
+      .getState()
+      .setBoard(board(order('o1', [item('i1', finishing ? 'preparing' : 'sent')])));
+    let resolve!: (result: BumpResponse | undefined) => void;
+    let reject!: (error: unknown) => void;
+    bump.mockReturnValueOnce(
+      new Promise((yes, no) => {
+        resolve = yes;
+        reject = no;
+      })
+    );
+    renderStation();
+
+    const button = screen.getByRole('button', {
+      name: `${finishing ? 'Gotovo' : 'Start'} stavku Jelo i1`,
+    });
+    act(() => {
+      button.click();
+      // A different transition bypasses the same-status check on the optimistic item.
+      void useKDSStore.getState().bumpItem('o1', 'i1', finishing ? 'preparing' : 'ready');
+    });
+    expect(bump).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
+    expect(screen.queryByText(BUMP_FAILED_MESSAGE)).not.toBeInTheDocument();
+
+    await act(async () => {
+      if (outcome === 'success') resolve(undefined);
+      else if (outcome === 'refusal') reject({ response: { status: 400 } });
+      else if (finishing) reject({ response: { status: 504 } });
+      else reject(new AxiosError('timeout', 'ECONNABORTED'));
+    });
+    expect(
+      screen.getByRole('button', {
+        name: `${outcome === 'success' || finishing ? 'Gotovo' : 'Start'} stavku Jelo i1`,
+      })
+    ).toBeEnabled();
+    expect(screen.queryByText(BUMP_FAILED_MESSAGE) !== null).toBe(outcome === 'refusal');
+  }
+);
 
 describe('recall 409 KDS_RECALL_NEEDS_CLOUD (the gateway will not undo a ready item offline)', () => {
   const needsCloud = {
@@ -568,10 +664,12 @@ describe('recall that fails otherwise (T-025): the cook is told, never left gues
     expect(useKDSStore.getState().recallNeedsCloudAt).toBeNull();
   });
 
-  it('no answer at all: the same plain failure notice', async () => {
-    recall.mockRejectedValue(new Error('Network Error'));
+  it('no answer at all: shows uncertainty and requests a fresh board', async () => {
+    recall.mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'));
     await useKDSStore.getState().recallItem('o1', 'i1');
-    expect(useKDSStore.getState().recallFailedNotice?.text).toBe(RECALL_FAILED_MESSAGE);
+    expect(useKDSStore.getState().recallFailedNotice?.text).toBe(RECALL_UNKNOWN_MESSAGE);
+    expect(useKDSStore.getState().boardRefreshSeq).toBe(1);
+    expect(useKDSStore.getState().bumpingIds).toEqual([]);
   });
 
   it('a licence lock shows the lock, not this notice', async () => {
@@ -582,7 +680,7 @@ describe('recall that fails otherwise (T-025): the cook is told, never left gues
 
   it('a successful recall clears an old notice; the notice is read politely and lets go', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(9_000_000);
-    recall.mockRejectedValue(new Error('Network Error'));
+    recall.mockRejectedValue({ response: { status: 400 } });
     await useKDSStore.getState().recallItem('o1', 'i1');
 
     const { unmount } = renderStation();

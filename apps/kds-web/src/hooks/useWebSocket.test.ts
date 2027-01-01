@@ -109,6 +109,37 @@ describe('useWebSocket on the gateway local socket (T-044)', () => {
     expect(localSocket).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['403', { response: { status: 403, data: {} } }],
+    ['423', { response: { status: 423, data: {} } }],
+    [
+      'TERMINAL_PENDING',
+      { response: { status: 503, data: { error: { code: 'TERMINAL_PENDING' } } } },
+    ],
+  ])(
+    'a %s answer on the 30 s probe leaves the local socket and drops the live flags',
+    async (_n, refusal) => {
+      vi.useFakeTimers();
+      openSocket.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      openSocket.mockRejectedValue(refusal);
+      vi.mocked(fetchWsTicket).mockRejectedValue(refusal);
+      renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 60_000 }));
+      await act(async () => Promise.resolve());
+      act(() => FakeWebSocket.instances[0]!.open());
+      act(() =>
+        FakeWebSocket.instances[0]!.onmessage?.({ data: '{"type":"board:sync"}' } as MessageEvent)
+      );
+      expect(useKDSStore.getState().wsLocal).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LOCAL_CLOUD_RETRY_MS);
+      });
+      expect(useKDSStore.getState().wsLocal).toBe(false);
+      expect(useKDSStore.getState().wsConnected).toBe(false);
+      expect(FakeWebSocket.instances[0]!.readyState).toBe(3);
+      expect(localSocket).toHaveBeenCalledTimes(1); // the refusal did not fall back to local again
+    }
+  );
+
   it('tries the cloud every 30 s and moves over once a ticket comes back', async () => {
     vi.useFakeTimers();
     openSocket.mockRejectedValueOnce(new TypeError('Failed to fetch'));

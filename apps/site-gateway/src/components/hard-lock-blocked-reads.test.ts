@@ -85,6 +85,9 @@ const ALLOWED_WHEN_BLOCKED = [
   '/orders/o-1/payments',
   '/fiscal/invoices/doc-1',
   '/fiscal/invoices?orderId=o-1',
+  // closed bills still without their fiscal receipt: the till fiscalises them while blocked
+  '/fiscal/unfiscalized',
+  '/fiscal/unfiscalized?olderThanMinutes=5',
   '/fiscal/profiles',
   '/printers',
   '/print/jobs/j-1',
@@ -170,6 +173,9 @@ const LOCKED_WHEN_BLOCKED = [
   '/api/config/k?next=/printers',
   '/api/backend/catalog/products?x=/orders/open',
   '/fiscal/invoices?x=orderId=o-1',
+  '/fiscal/unfiscalized/extra',
+  '/fiscal/unfiscalizedx',
+  '/fiscal/queue',
   '/kasa/%2e%2e/api/config/some-key',
   '/api/backend/%6Frders',
 ];
@@ -228,6 +234,8 @@ describe('hard lock: reads while the licence is blocked', () => {
       '/orders/:id',
       '/fiscal/invoices/:id',
       '/fiscal/invoices',
+      '/fiscal/unfiscalized',
+      '/fiscal/queue',
       '/fiscal/profiles',
       '/printers',
       '/print/jobs',
@@ -261,6 +269,8 @@ describe('hard lock: reads while the licence is blocked', () => {
     ]) {
       app.get(url, record(url));
     }
+    // The write that fiscalises a closed bill: passes the door, FiscalizationService decides.
+    app.post('/fiscal/invoices', record('POST /fiscal/invoices'));
     const kds = new LocalKdsService(db, logger, {
       now: () => new Date('2026-12-22T10:00:00.000Z'),
     });
@@ -315,6 +325,12 @@ describe('hard lock: reads while the licence is blocked', () => {
         expect(touched()).toBe(1);
       }
     );
+
+    it('POST /fiscal/invoices passes the door: a licence block never stops fiscalising a closed bill', async () => {
+      const res = await app.inject({ method: 'POST', url: '/fiscal/invoices', headers: till });
+      expect(res.statusCode).toBe(200);
+      expect(reached).toEqual(['POST /fiscal/invoices']);
+    });
 
     it('HEAD is judged like GET', async () => {
       expect((await read('/api/config/some-key', 'HEAD')).statusCode).toBe(423);
