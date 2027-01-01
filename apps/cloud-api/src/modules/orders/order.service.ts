@@ -10,6 +10,7 @@ import type { RequestLicence } from '../licence/licence-state.service';
 import { Inject, Optional } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { hasPgErrorCode } from '../../common/errors';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
 import { assertLineStaysCovered, itemAllocatedMinor, loadItemBalances } from './item-balances';
@@ -166,6 +167,8 @@ export class OrderService {
       externalRef?: string;
       /** Set only by SyncService for a till's synced table bill: staff-managed from creation. */
       adoptedByDeviceId?: string;
+      /** Finalize a newly inserted order inside its transaction, before it can commit. */
+      onCreated?: (tx: Pick<NodePgDatabase<typeof schema>, 'select' | 'insert'>) => Promise<void>;
     },
     guest?: { guestTableId: string }
   ) {
@@ -266,6 +269,7 @@ export class OrderService {
               .where(eq(schema.tables.id, data.tableId));
           }
 
+          await data.onCreated?.(tx);
           return order;
         });
       } catch (err) {

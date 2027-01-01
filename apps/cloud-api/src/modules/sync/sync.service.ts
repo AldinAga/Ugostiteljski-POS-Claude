@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   Logger,
@@ -26,6 +28,8 @@ import {
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
 import { parseEventTime } from './event-time';
 import { FiscalMirrorService } from '../fiscal/fiscal-mirror.service';
+import { LicenceStateService } from '../licence/licence-state.service';
+import { licenceRefusal } from '../licence/licence-refusal';
 
 /** The acting-employee fields every offline void event carries. */
 interface OfflineVoidActor {
@@ -103,6 +107,8 @@ interface OrderCreatedOfflinePayload {
   currency?: string;
   note?: string | null;
   businessDate?: string;
+  /** Gateway-stamped creation time (ISO, Z); used only to accept a late order made before a licence lock. */
+  createdAt?: string;
   /** fiscal (default), training or non_fiscal: set while the till is in training mode. */
   receiptKind?: string | null;
 }
@@ -217,7 +223,9 @@ export class SyncService {
     private readonly fiscalMirror: FiscalMirrorService,
     // Optional so the existing specs that build SyncService by hand keep compiling; a missing one
     // answers 503 (retried), never a silent accept.
-    @Optional() private readonly kdsOffline?: KdsOfflineSyncService
+    @Optional() private readonly kdsOffline?: KdsOfflineSyncService,
+    // Optional for the same reason; /sync/* is @SkipAuth, so LicenceGuard never sees a new order.
+    @Optional() private readonly licence?: LicenceStateService
   ) {}
 
   /**
@@ -742,6 +750,24 @@ export class SyncService {
   }
 
   /**
+   * Owner ruling: an order taken while the licence was valid is accepted when it arrives late.
+   * The gateway stamps payload.createdAt in UTC. It must be a real time before the cloud's
+   * cutoff (first seen locked or end of grace). The till clock (occurredAt) is independent.
+   * The authenticated gateway's creation time is a claim, so a late acceptance is audited.
+   */
+  private madeBeforeTheLock(createdAt: unknown, lockedSince: Date): createdAt is string {
+    if (
+      typeof createdAt !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(createdAt)
+    ) {
+      return false;
+    }
+    const at = Date.parse(createdAt);
+    if (Number.isNaN(at) || at < Date.UTC(2020, 0, 1) || at > Date.now()) return false;
+    return at < lockedSince.getTime();
+  }
+
+  /**
    * Creates the real `orders` row for an order that was created locally on the Site Gateway
    * while WAN was unavailable (Phase 2 offline slice — see
    * docs/superpowers/specs/2026-08-18-offline-order-creation.md). Delegates entirely to
@@ -757,6 +783,7 @@ export class SyncService {
   ): Promise<void> {
     const payload = dto.payload as unknown as OrderCreatedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+    const licenceState = this.licence;
 
     // A device bound to a location creates orders at THAT location only (review R1). Without
     // this, one device of the tenant could open a staff-managed bill at a sibling location's
@@ -789,10 +816,40 @@ export class SyncService {
         currency: payload.currency,
         note: payload.note ?? undefined,
         businessDate: payload.businessDate,
+        // Only a new order needs a licence decision. A refusal rolls back the order and the
+        // gateway keeps it queued. Replays return the existing order without calling this hook.
+        onCreated: licenceState
+          ? async (tx) => {
+              const licence = await licenceState.getForTenant(tenantId, undefined, tx);
+              if (licence.state !== 'EXPIRED' && licence.state !== 'NONE') return;
+              const { lockedSince } = licence;
+              if (!lockedSince || !this.madeBeforeTheLock(payload.createdAt, lockedSince)) {
+                throw licenceRefusal(licence);
+              }
+              await tx.insert(schema.auditLogs).values({
+                tenantId,
+                actorType: 'device',
+                actorId: deviceId,
+                action: 'order_accepted_late',
+                resourceType: 'order',
+                resourceId: clientOrderId,
+                locationId: payload.locationId,
+                metadata: {
+                  createdAt: payload.createdAt,
+                  lockedSince: lockedSince.toISOString(),
+                  eventId: dto.eventId,
+                  claimedGatewayId: dto.gatewayId,
+                },
+              });
+            }
+          : undefined,
       });
       // A bill opened in training mode is marked from the start, so an unpaid one never counts either.
       await this.markReceiptKind(tenantId, deviceId, dto, clientOrderId, payload.receiptKind);
     } catch (error) {
+      if (error instanceof HttpException && error.getStatus() === HttpStatus.PAYMENT_REQUIRED) {
+        throw error;
+      }
       this.logger.error(
         `Failed to apply order.created.offline for clientOrderId=${clientOrderId}: ${
           error instanceof Error ? error.message : String(error)

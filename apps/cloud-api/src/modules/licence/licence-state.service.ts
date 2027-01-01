@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 
 export type LicenceStateName = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
@@ -22,6 +23,11 @@ export interface RequestLicence {
    * restaurant (may still settle open bills) from one that was never licensed.
    */
   parentNone?: boolean;
+  /**
+   * Server cutoff for offline orders under EXPIRED or a parent's NONE. Undefined means the cloud
+   * has no evidence of when the licence stopped entitling orders.
+   */
+  lockedSince?: Date;
 }
 
 const EMPTY: RequestLicence = { state: 'NONE', modules: new Set(), limits: {} };
@@ -32,8 +38,9 @@ interface LicenceRow {
   limits: unknown;
   currentPeriodEnd: Date | null;
   graceUntil: Date | null;
-  /** The parent's subscription verdict ('cancelled', 'canceled', ...). Only read once the row is expired. */
+  /** The parent's subscription verdict ('cancelled', 'canceled', ...). */
   subscriptionStatus?: string | null;
+  blockedSince?: Date | null;
 }
 
 /**
@@ -41,7 +48,14 @@ interface LicenceRow {
  * status 'expired' plus subscription_status, so the reason lives in the second column. 'canceled'
  * (American spelling, the old enum) is a cancellation too.
  */
-const PAID_PERIOD_SUBSCRIPTION = new Set(['', 'trial', 'trialing', 'active', 'past_due']);
+export const PAID_PERIOD_SUBSCRIPTION_STATUSES = ['', 'trial', 'trialing', 'active', 'past_due'];
+const SUBSCRIPTION_LOCK_REASONS = new Map<string, LicenceReason>([
+  ['cancelled', 'cancelled'],
+  ['canceled', 'cancelled'],
+  ['revoked', 'revoked'],
+  ['suspended', 'suspended'],
+]);
+export const BLOCKED_SUBSCRIPTION_STATUSES = [...SUBSCRIPTION_LOCK_REASONS.keys()];
 
 /**
  * The subscription verdict as a lock reason, or null when it is a normal paid-period value.
@@ -50,10 +64,10 @@ const PAID_PERIOD_SUBSCRIPTION = new Set(['', 'trial', 'trialing', 'active', 'pa
  */
 function subscriptionLock(row: LicenceRow): LicenceReason | null {
   const sub = (row.subscriptionStatus ?? '').trim().toLowerCase();
-  if (sub === 'cancelled' || sub === 'canceled') return 'cancelled';
-  if (sub === 'revoked') return 'revoked';
-  if (sub === 'suspended') return 'suspended';
-  return PAID_PERIOD_SUBSCRIPTION.has(sub) ? null : 'unknown';
+  return (
+    SUBSCRIPTION_LOCK_REASONS.get(sub) ??
+    (PAID_PERIOD_SUBSCRIPTION_STATUSES.includes(sub) ? null : 'unknown')
+  );
 }
 
 /** Why an expired row is locked: only a normal paid-period subscription is a genuine expiry. */
@@ -68,9 +82,16 @@ function expiredReason(row: LicenceRow): LicenceReason {
  * 'active' must not outlive its own grace window. "Don't know" is never "unlocked" - a row
  * whose grace_until has passed is EXPIRED even though nobody told us so.
  */
+function earliest(...dates: Array<Date | null | undefined>): Date | undefined {
+  const real = dates.filter((d): d is Date => d instanceof Date);
+  return real.length ? new Date(Math.min(...real.map((d) => d.getTime()))) : undefined;
+}
+
 export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestLicence {
   // No row, never checked (status NULL) and the parent's own 'none' all mean "not licensed".
-  if (row?.status === 'none') return { ...EMPTY, parentNone: true };
+  if (row?.status === 'none') {
+    return { ...EMPTY, parentNone: true, lockedSince: row.blockedSince ?? undefined };
+  }
   if (!row || !row.status) return EMPTY;
 
   // The lapsed states keep their name but carry no modules, so nothing can be entitled by accident.
@@ -79,6 +100,12 @@ export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestL
     modules: new Set(),
     limits: {},
     reason,
+    // Only a stored active verdict with a genuine expiry can provide its own cutoff. Dates
+    // attached to a first blocked verdict do not show that the tenant was ever entitled.
+    lockedSince: earliest(
+      row.blockedSince,
+      row.status === 'active' && reason === 'expired' ? row.graceUntil : null
+    ),
     // Only a genuine expiry may be read after the fact (the owner's rule); a block is locked completely.
     lapsedReadable: reason === 'expired',
   });
@@ -122,12 +149,19 @@ export class LicenceStateService {
   constructor(@Inject('DRIZZLE_DB') private readonly db: any) {}
 
   /** One primary-key lookup per request; the row is refreshed out of band by ParentSyncService. */
-  async getForTenant(tenantId: string, now: Date = new Date()): Promise<RequestLicence> {
-    const [row] = await this.db
+  async getForTenant(
+    tenantId: string,
+    now?: Date,
+    tx?: Pick<NodePgDatabase<typeof schema>, 'select'>
+  ): Promise<RequestLicence> {
+    const query = (tx ?? this.db)
       .select()
       .from(schema.tenantLicenceState)
       .where(eq(schema.tenantLicenceState.tenantId, tenantId))
       .limit(1);
-    return resolveLicence(row, now);
+    // Hold the verdict through the order transaction so a refresh cannot commit a block
+    // between this read and the order commit. Resolve time after waiting for any refresh.
+    const [row] = await (tx ? query.for('share') : query);
+    return resolveLicence(row, now ?? new Date());
   }
 }

@@ -5,25 +5,25 @@ otvoreno za svaki ključ sa opsegom `read`; izmene su zatvorene dok ruta nema `@
 prikovana u `api-key-allowlist.spec.ts`). Potvrda za novac i brisanje živi u MCP serveru
 (`confirm_token`); cloud-api proverava samo opseg, dozvole zaposlenog, licencu i modul.
 
-| Modul                    | Čitanje | Izmene pre ovog PR-a  | Posle ovog PR-a                                    | Ostaje zatvoreno i zašto                                                                         |
-| ------------------------ | ------- | --------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Meni i cene              | da      | da                    | da                                                 | poreski profili (fiskalno)                                                                       |
-| Porudžbine               | da      | samo popust           | da: kreiranje, stavke, kuhinja, storno, zatvaranje | `force-close`, `cancel`, void i izmena količine stavke, napojnica (posredno novac, pregled #571) |
-| Računi i plaćanja        | da      | samo popust           | samo popust                                        | naplata, storno uplate, kasa (novac: čeka odluku vlasnika)                                       |
-| Kuhinja, KDS, stanice    | da      | ne                    | da: stanice, bump, recall                          | `GET /kds/board` ostaje bez SLA alarma                                                           |
-| QR porudžbine i gosti    | da      | ne                    | zahtevi gostiju: potvrda i zatvaranje              | gost rute (bez prijave); `GET /tables/:id/qr-token` zatvoren                                     |
-| Stolovi i prostorije     | da      | da                    | da                                                 | QR token                                                                                         |
-| Smene i raspored         | da      | raspored              | raspored                                           | clock-in/out (lična radnja), `force-close` smene                                                 |
-| Kasa (cash sessions)     | da      | ne                    | ne                                                 | novac                                                                                            |
-| Izveštaji                | da      | n/a                   | n/a                                                | -                                                                                                |
-| Fiskalni status          | da      | ne                    | ne                                                 | podešavanja fiskala čekaju računovođu                                                            |
-| Licenca restorana        | da      | n/a                   | n/a                                                | `GET /licence/status` je čitanje                                                                 |
-| Zalihe                   | da      | da                    | da                                                 | -                                                                                                |
-| Osoblje i uloge          | da      | izmena i deaktivacija | isto                                               | kreiranje, PIN, uloge, reaktivacija (trajan pristup)                                             |
-| Uređaji                  | da      | ne                    | ne                                                 | uparivanje, odobravanje; opoziv i zamena gatewaya čekaju odluku                                  |
-| Lokacije, pravna lica    | da      | ne                    | ne                                                 | `settings.manage`, fiskalni podaci; čeka odluku vlasnika                                         |
-| Moduli                   | da      | da (bez core)         | da                                                 | core moduli                                                                                      |
-| Obaveštenja i webhookovi | da      | ne                    | ne                                                 | izlazni URL i tajna (RejectApiKey)                                                               |
+| Modul                    | Čitanje | Izmene pre ovog PR-a  | Posle ovog PR-a                               | Ostaje zatvoreno i zašto                                                                                           |
+| ------------------------ | ------- | --------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Meni i cene              | da      | da                    | da                                            | poreski profili (fiskalno)                                                                                         |
+| Porudžbine               | da      | samo popust           | da: kreiranje, kuhinja, status bez zatvaranja | stavke, zatvaranje, popust, `force-close`, `cancel`, void i količina, napojnica (vlasnik: MCP ne dira novac, #583) |
+| Računi i plaćanja        | da      | samo popust           | samo popust                                   | naplata, storno uplate, kasa (novac: čeka odluku vlasnika)                                                         |
+| Kuhinja, KDS, stanice    | da      | ne                    | da: stanice, bump, recall                     | `GET /kds/board` ostaje bez SLA alarma                                                                             |
+| QR porudžbine i gosti    | da      | ne                    | zahtevi gostiju: potvrda i zatvaranje         | gost rute (bez prijave); `GET /tables/:id/qr-token` zatvoren                                                       |
+| Stolovi i prostorije     | da      | da                    | da                                            | QR token                                                                                                           |
+| Smene i raspored         | da      | raspored              | raspored                                      | clock-in/out (lična radnja), `force-close` smene                                                                   |
+| Kasa (cash sessions)     | da      | ne                    | ne                                            | novac                                                                                                              |
+| Izveštaji                | da      | n/a                   | n/a                                           | -                                                                                                                  |
+| Fiskalni status          | da      | ne                    | ne                                            | podešavanja fiskala čekaju računovođu                                                                              |
+| Licenca restorana        | da      | n/a                   | n/a                                           | `GET /licence/status` je čitanje                                                                                   |
+| Zalihe                   | da      | da                    | da                                            | -                                                                                                                  |
+| Osoblje i uloge          | da      | izmena i deaktivacija | isto                                          | kreiranje, PIN, uloge, reaktivacija (trajan pristup)                                                               |
+| Uređaji                  | da      | ne                    | ne                                            | uparivanje, odobravanje; opoziv i zamena gatewaya čekaju odluku                                                    |
+| Lokacije, pravna lica    | da      | ne                    | ne                                            | `settings.manage`, fiskalni podaci; čeka odluku vlasnika                                                           |
+| Moduli                   | da      | da (bez core)         | da                                            | core moduli                                                                                                        |
+| Obaveštenja i webhookovi | da      | ne                    | ne                                            | izlazni URL i tajna (RejectApiKey)                                                                                 |
 
 ## Šta ovaj PR menja
 
@@ -40,5 +40,6 @@ Dozvole zaposlenog i licenčne provere važe kao i za osobu, jer ključ radi u i
 
 ## Ugovor za chat 2 (MCP server)
 
-Nove rute ključem dostupne za opseg `write` (tačna lista, ne prefiks): `POST /orders`, `POST /orders/:id/items`, `POST /orders/:id/send-to-kitchen`, `PATCH /orders/:id/status`, `POST /orders/:id/close`, `POST /kds/stations`, `PATCH /kds/stations/:id`, `PATCH /kds/items/:itemId/bump|recall`, `POST /guest-requests/:id/acknowledge|close`.
-Zatvoreno ključu (403): `force-close`, `cancel`, void i količina stavke, `PATCH /orders/:id/tip`. Tenant dolazi iz ključa, nikad iz zahteva.
+Rute ključem dostupne za opseg `write` (tačna lista, ne prefiks): `POST /orders`, `POST /orders/:id/send-to-kitchen`, `PATCH /orders/:id/status` (osim status `closed`), `POST /kds/stations`, `PATCH /kds/stations/:id`, `PATCH /kds/items/:itemId/bump|recall`, `POST /guest-requests/:id/acknowledge|close`.
+Zatvoreno ključu (403), jer menja iznos računa ili ga zatvara: `POST /orders/:id/items`, `POST /orders/:id/close`, `POST /payments/discounts`, `PATCH /orders/:id/status` sa `closed`, `force-close`, `cancel`, void i količina stavke, `PATCH /orders/:id/tip`; gašenje modula catalog, orders, payments, cash i receipts. Tenant dolazi iz ključa, nikad iz zahteva.
+MCP alat za dodavanje stavki ili zatvaranje računa treba ukloniti.
