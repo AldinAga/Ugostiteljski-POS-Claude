@@ -1109,9 +1109,15 @@ describe('PaymentPage — several payments on one bill', () => {
       );
     }
 
-    it.each(['required', 'unreachable', 'invalid'])(
-      'holds a failed sale opened in optional mode when the fresh mode is %s',
-      async (mode) => {
+    it.each([
+      ['failed document', 'required'],
+      ['failed document', 'unreachable'],
+      ['failed document', 'invalid'],
+      ['thrown request', 'required'],
+      ['thrown request', 'unreachable'],
+    ])(
+      'holds a sale opened in optional mode after a %s when the fresh mode is %s',
+      async (failure, mode) => {
         vi.useFakeTimers();
         const initialGet = gateway.get.getMockImplementation()!;
         let fiscalAttempted = false;
@@ -1122,6 +1128,7 @@ describe('PaymentPage — several payments on one bill', () => {
         });
         fiscalAnswers(() => {
           fiscalAttempted = true;
+          if (failure === 'thrown request') throw new Error('no issuance response');
           return { document: { id: 'doc-1', status: 'failed_terminal' } };
         });
 

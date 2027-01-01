@@ -102,6 +102,7 @@ export interface FiscalProfile {
   tin: string | null;
   active: number;
   fiscal_compliance_mode: FiscalComplianceMode;
+  storno_approval_threshold_minor?: number;
   created_at: string;
   updated_at: string;
 }
@@ -590,7 +591,6 @@ export function validateFiscalProfileForm(
 export interface FiscalProfilesView {
   profile: FiscalProfile | null;
   effectiveComplianceMode: FiscalComplianceMode | null;
-  stornoApprovalThresholdMinor: number | null;
 }
 
 /** The location's profiles as the gateway holds them; null when they could not be read. */
@@ -606,8 +606,6 @@ export async function readFiscalProfiles(): Promise<FiscalProfilesView | null> {
     return {
       profile,
       effectiveComplianceMode: r.effectiveComplianceMode ?? null,
-      stornoApprovalThresholdMinor:
-        typeof r.stornoApprovalThresholdMinor === 'number' ? r.stornoApprovalThresholdMinor : null,
     };
   } catch {
     return null;

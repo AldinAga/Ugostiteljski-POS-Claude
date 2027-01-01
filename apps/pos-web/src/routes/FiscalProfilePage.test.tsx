@@ -9,12 +9,13 @@ vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('@/components/DemoChip', () => ({ DemoChip: () => null }));
 vi.mock('@/stores', async (orig) => {
   const real = await orig<typeof import('@/stores')>();
-  real.useCartStore.setState({ locationId: 'loc-1' });
+  real.useCartStore.setState({ locationId: 'loc-cloud-first' });
   return real;
 });
 
 import { FiscalProfilePage } from './FiscalProfilePage';
 import { parseStornoThreshold, validateFiscalProfileForm } from '@/services/fiscal';
+import { formatMinor } from '@/utils/money';
 import { getActiveTenantId } from '@/utils/tenant';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -172,7 +173,7 @@ describe('fiscal profile screen', () => {
     expect(host.querySelector('form')).toBeNull();
   });
 
-  it('saves only the threshold on the profile named by the gateway for issuance', async () => {
+  it('patches only the threshold of the issuing profile at the paired location', async () => {
     const effective = {
       ...PROFILE,
       id: 'effective',
@@ -199,6 +200,31 @@ describe('fiscal profile screen', () => {
     expect(host.textContent).toContain('Fiskalni profil je sačuvan');
   });
 
+  it('shows the stored threshold after saving an inactive profile', async () => {
+    const inactive = { ...PROFILE, active: 0, storno_approval_threshold_minor: 100000 };
+    const view = { effectiveProfileId: null, stornoApprovalThresholdMinor: 0 };
+    const saved = { ...inactive, storno_approval_threshold_minor: 150000 };
+    await mount({ ...view, profiles: [inactive] });
+    gateway.patch.mockImplementationOnce(async () => {
+      gateway.get.mockResolvedValue({ ...view, profiles: [saved] });
+      return { profile: saved };
+    });
+
+    expect((input('Storno iznad') as HTMLInputElement).placeholder).toBe(
+      formatMinor(100000, 'RSD')
+    );
+    await type('Storno iznad', '1.500,00');
+    await save();
+
+    expect(gateway.post).not.toHaveBeenCalled();
+    expect(gateway.patch).toHaveBeenCalledOnce();
+    expect(gateway.get).toHaveBeenCalledTimes(2);
+    expect(input('Storno iznad').value).toBe('');
+    expect((input('Storno iznad') as HTMLInputElement).placeholder).toBe(
+      formatMinor(150000, 'RSD')
+    );
+  });
+
   it('preserves inactive status when saving changes to the profile settings', async () => {
     await mount({ profiles: [{ ...PROFILE, active: 0 }], effectiveProfileId: null });
     await type('Poslovno ime', 'Promenjeno ime');
@@ -206,6 +232,7 @@ describe('fiscal profile screen', () => {
     expect(gateway.post).toHaveBeenCalledTimes(1);
     expect(gateway.post.mock.calls[0]![1]).toMatchObject({
       id: PROFILE.id,
+      locationId: PROFILE.location_id,
       businessName: 'Promenjeno ime',
       active: false,
     });

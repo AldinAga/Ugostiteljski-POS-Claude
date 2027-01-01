@@ -57,12 +57,11 @@ function profileForm(profile: FiscalProfile | null): FiscalProfileForm {
  */
 export function FiscalProfilePage() {
   const navigate = useNavigate();
-  const [locationId, setLocationId] = useState<string | null>(
+  const [cartLocationId, setCartLocationId] = useState<string | null>(
     () => useCartStore.getState().locationId
   );
   const [form, setForm] = useState<FiscalProfileForm>(EMPTY);
   const [profile, setProfile] = useState<FiscalProfile | null>(null);
-  const [thresholdMinor, setThresholdMinor] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<FiscalProfileField, string>>>({});
@@ -74,15 +73,18 @@ export function FiscalProfilePage() {
   } | null>(null);
   const inFlight = useRef(false);
   const conflict = message?.kind === 'conflict';
+  // The gateway loads the paired location's profile. The cart's location is only for creation.
+  const locationId = profile?.location_id ?? cartLocationId;
+  const thresholdMinor = profile?.storno_approval_threshold_minor ?? null;
 
   useEffect(() => {
-    if (locationId) return;
+    if (cartLocationId) return;
     useCartStore
       .getState()
       .resolveLocationId()
-      .then(setLocationId)
+      .then(setCartLocationId)
       .catch(() => {});
-  }, [locationId]);
+  }, [cartLocationId]);
 
   const load = useCallback(async () => {
     const view = await readFiscalProfiles();
@@ -93,7 +95,6 @@ export function FiscalProfilePage() {
     setLoadFailed(false);
     setLoaded(true);
     setErrors({});
-    setThresholdMinor(view.stornoApprovalThresholdMinor);
     setProfile(view.profile);
     setForm(profileForm(view.profile));
     setMessage((current) => (current?.kind === 'conflict' ? null : current));
