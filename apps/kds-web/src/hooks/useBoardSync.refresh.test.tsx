@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { AxiosError } from 'axios';
 import { useBoardSync } from './useBoardSync';
 import { useKDSStore } from '@/stores/kdsStore';
 import { boardApi } from '@/api/endpoints';
@@ -22,7 +23,7 @@ const order = {
 };
 const board = { station: { id: 's1', code: 'K', name: 'K' }, orders: [order] };
 
-describe('a bump whose result is unknown (504 KDS_BUMP_RESULT_UNKNOWN)', () => {
+describe('a kitchen action whose response was lost', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useKDSStore.setState({
@@ -35,24 +36,55 @@ describe('a bump whose result is unknown (504 KDS_BUMP_RESULT_UNKNOWN)', () => {
       licenceLocked: null,
       boardRefreshSeq: 0,
       bumpOutcomeUnknownAt: null,
+      recallFailedNotice: null,
     });
     get.mockResolvedValue(board as never);
   });
 
-  it('reads the board once more, right away, and not again', async () => {
+  it.each([
+    ['tagged 504', { response: { status: 504, data: { code: 'KDS_BUMP_RESULT_UNKNOWN' } } }],
+    ['plain 504', { response: { status: 504 } }],
+    ['timeout', new AxiosError('timeout', 'ECONNABORTED')],
+    ['dropped connection', new AxiosError('Network Error', 'ERR_NETWORK')],
+  ])('uses one fresh board read to resolve a bump after %s', async (_, error) => {
     renderHook(() => useBoardSync());
     await waitFor(() => expect(get).toHaveBeenCalledTimes(1)); // the initial read
 
-    bump.mockRejectedValue({
-      response: { status: 504, data: { code: 'KDS_BUMP_RESULT_UNKNOWN', refreshBoard: true } },
-    });
+    let resolveBoard!: (snapshot: Awaited<ReturnType<typeof boardApi.get>>) => void;
+    get.mockReturnValueOnce(new Promise((resolve) => (resolveBoard = resolve)));
+    bump.mockRejectedValueOnce(error);
     await act(() => useKDSStore.getState().bumpItem('o1', 'i1', 'preparing'));
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
 
-    // The refreshed board arriving does not ask for another one: no loop.
-    await act(async () => {
-      await Promise.resolve();
-    });
+    const pending = useKDSStore.getState();
+    expect(pending.bumpOutcomeUnknownAt).not.toBeNull();
+    expect(pending.recallFailedNotice).toBeNull();
+    expect(pending.orders[0]?.items[0]?.status).toBe('sent');
+
+    const applied = { ...order, items: [{ ...order.items[0], status: 'preparing' }] };
+    await act(async () => resolveBoard({ ...board, orders: [applied] } as never));
+    expect(useKDSStore.getState().orders[0]?.items[0]?.status).toBe('preparing');
     expect(get).toHaveBeenCalledTimes(2);
+    expect(bump).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores an older read that arrives after the action has been reconciled', async () => {
+    let resolveOldBoard!: (snapshot: Awaited<ReturnType<typeof boardApi.get>>) => void;
+    const applied = { ...order, items: [{ ...order.items[0], status: 'preparing' }] };
+    get
+      .mockReturnValueOnce(new Promise((resolve) => (resolveOldBoard = resolve)))
+      .mockResolvedValueOnce({ ...board, orders: [applied] } as never);
+    bump.mockRejectedValueOnce({ response: { status: 504 } });
+    renderHook(() => useBoardSync());
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+
+    await act(() => useKDSStore.getState().bumpItem('o1', 'i1', 'preparing'));
+    await waitFor(() =>
+      expect(useKDSStore.getState().orders[0]?.items[0]?.status).toBe('preparing')
+    );
+    expect(get).toHaveBeenCalledTimes(2);
+
+    await act(async () => resolveOldBoard(board as never));
+    expect(useKDSStore.getState().orders[0]?.items[0]?.status).toBe('preparing');
   });
 });

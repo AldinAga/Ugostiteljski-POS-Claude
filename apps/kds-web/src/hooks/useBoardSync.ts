@@ -59,7 +59,7 @@ export function useBoardSync(): { readRefused: boolean } {
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
 
-  // Bumped by every WS snapshot. A REST answer that was requested before one is older than it.
+  // A snapshot or a forced reread supersedes any REST reads started before it.
   const snapshotSeqRef = useRef(0);
   // Reads in flight. Only the poll waits for them: a hung gateway (10 s timeout) under the 3 s
   // fallback poll stacked four reads. Station change, refresh and WS triggers still read at once.
@@ -93,6 +93,7 @@ export function useBoardSync(): { readRefused: boolean } {
       useKDSStore.getState().setReadFailed(false);
       useKDSStore.getState().recheckLicenceIfLocked();
     } catch (err) {
+      if (seq !== snapshotSeqRef.current) return;
       const store = useKDSStore.getState();
       const lock = licenceLockOf(err);
       // Locked first, so a hard lock does not bring back the saved board (restoreCachedBoard refuses).
@@ -183,13 +184,15 @@ export function useBoardSync(): { readRefused: boolean } {
     wasBlocked.current = blocked;
   }, [blocked, active, fetchBoard]);
 
-  // A bump with an unknown result (504) asks for one read now; the read itself never asks again.
+  // Kitchen actions can ask for one fresh read; the read itself never asks again.
   const refreshSeq = useKDSStore((s) => s.boardRefreshSeq);
   const seenRefreshSeq = useRef(refreshSeq);
   useEffect(() => {
     if (refreshSeq === seenRefreshSeq.current) return;
     seenRefreshSeq.current = refreshSeq;
-    if (active) void fetchBoard();
+    if (!active) return;
+    snapshotSeqRef.current += 1;
+    void fetchBoard();
   }, [refreshSeq, active, fetchBoard]);
 
   // Reaguj na WS poruke i lokalne board promjene.

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { AxiosError } from 'axios';
 import {
   BoardItem,
   BoardOrder,
@@ -23,6 +24,8 @@ interface KDSState {
   locationId: string | null;
   /** Aktivne narudžbe na board-u. */
   orders: BoardOrder[];
+  /** A stale board can still list an order whose write was definitively refused. */
+  unavailableOrderIds: ReadonlySet<string>;
   /** Board je "uživo" (poslednji sync uspio, WS ili polling — za UI indikator). */
   isConnected: boolean;
   /**
@@ -76,13 +79,13 @@ interface KDSState {
   boardLastSyncedAt: string | null;
   /** Gateway kaže da lokalna kopija još nije popunjena; odsutno = false. */
   mirrorEmpty: boolean;
-  /** Raste kad bump traži jedno odmah-čitanje table (504 KDS_BUMP_RESULT_UNKNOWN); useBoardSync ga prati. */
+  /** Triggers one immediate board read when a write's result is unknown or an order is unavailable. */
   boardRefreshSeq: number;
-  /** Kada je bump ostao bez poznatog ishoda (504): za kratku tihu napomenu, null = nema je. */
+  /** When a bump went unanswered, for the short uncertainty notice. */
   bumpOutcomeUnknownAt: number | null;
   /** Kada je recall odbijen jer traži vezu (409 KDS_RECALL_NEEDS_CLOUD): za kratku napomenu, null = nema je. */
   recallNeedsCloudAt: number | null;
-  /** Recall koji nije uspeo iz bilo kog drugog razloga (504 bez ishoda, drugi 409, mreža): kratka napomena. */
+  /** Short notice for a refused action, a closed order, or an unanswered recall. */
   recallFailedNotice: { text: string; at: number } | null;
 
   setStation: (station: {
@@ -182,14 +185,45 @@ function lockState(lock: LicenceLock | null, fromGateway = false): Partial<KDSSt
   };
 }
 
-/** How long the "result unknown" notice stays (504 KDS_BUMP_RESULT_UNKNOWN). */
+/** How long the "result unknown" notice stays. */
 export const BUMP_UNKNOWN_NOTICE_MS = 5_000;
 
-/** The gateway sent the bump to the cloud and got no answer: it may have been applied (#360). */
-function bumpResultUnknown(err: unknown): boolean {
-  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
-    ?.response;
-  return res?.status === 504 && res.data?.code === 'KDS_BUMP_RESULT_UNKNOWN';
+/** A gateway timeout or a lost browser response can happen after the server committed the write. */
+function actionResultUnknown(err: unknown): boolean {
+  const failure = err as AxiosError | null | undefined;
+  if (failure?.response) return failure.response.status === 504;
+  return (
+    !!failure?.request ||
+    failure?.code === 'ERR_NETWORK' ||
+    failure?.code === 'ECONNABORTED' ||
+    failure?.code === 'ETIMEDOUT'
+  );
+}
+
+function unavailableOrderReason(err: unknown): 'zatvorena' | 'otkazana' | null {
+  const res = (err as AxiosError<{ code?: string; message?: unknown }> | null)?.response;
+  if (res?.status !== 400 && res?.status !== 409) return null;
+  if (res.data?.code === 'KDS_ORDER_CLOSED') return 'zatvorena';
+  if (res.data?.code === 'KDS_ORDER_CANCELLED') return 'otkazana';
+  // The cloud's current bump and recall errors carry the order status only in this message.
+  const message = res.data?.message;
+  if (typeof message !== 'string') return null;
+  const status =
+    /^Narudžba je (closed|voided|cancelled) - nije moguće (?:bump|recall)-ovati stavke$/.exec(
+      message
+    )?.[1];
+  return status ? (status === 'closed' ? 'zatvorena' : 'otkazana') : null;
+}
+
+function dismissUnavailableOrder(s: KDSState, order: BoardOrder, reason: 'zatvorena' | 'otkazana') {
+  return {
+    unavailableOrderIds: new Set([...s.unavailableOrderIds, order.orderId]),
+    orders: s.orders.filter((o) => o.orderId !== order.orderId),
+    boardRefreshSeq: s.boardRefreshSeq + 1,
+    bumpOutcomeUnknownAt: null,
+    recallNeedsCloudAt: null,
+    recallFailedNotice: { text: `Narudžba #${order.orderNumber} je ${reason}.`, at: Date.now() },
+  };
 }
 
 /** How long the "recall waits for the link" notice stays (409 KDS_RECALL_NEEDS_CLOUD). */
@@ -197,7 +231,7 @@ export const RECALL_NOTICE_MS = 5_000;
 export const RECALL_NEEDS_CLOUD_MESSAGE = 'Vraćanje stavke radi kad se veza vrati.';
 
 export const RECALL_UNKNOWN_MESSAGE =
-  'Nije poznato da li je promena primljena. Osvežite tablu pa proverite stavku.';
+  'Ishod vraćanja stavke nije poznat. Proverite stanje na tabli.';
 export const RECALL_FAILED_MESSAGE = 'Vraćanje stavke nije uspelo.';
 export const BUMP_FAILED_MESSAGE = 'Promena stanja stavke nije uspela. Pokušajte ponovo.';
 /** 409 KDS_RECALL_NOT_APPLICABLE: the cloud refused or never received this item's finish. */
@@ -207,13 +241,6 @@ function recallNotApplicable(err: unknown): boolean {
   const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
     ?.response;
   return res?.status === 409 && res.data?.code === 'KDS_RECALL_NOT_APPLICABLE';
-}
-
-/** The gateway forwarded the recall and got no answer: the cloud may have applied it (not idempotent). */
-function recallResultUnknown(err: unknown): boolean {
-  const res = (err as { response?: { status?: unknown; data?: { code?: unknown } } } | null)
-    ?.response;
-  return res?.status === 504 && res.data?.code === 'KDS_RECALL_RESULT_UNKNOWN';
 }
 
 /** The gateway never undoes a ready item itself: offline, or with a bump not yet delivered, it refuses. */
@@ -229,12 +256,34 @@ function finishBump(s: KDSState, itemId: string) {
   return { bumpingIds: s.bumpingIds.filter((id) => id !== itemId), pendingBumps };
 }
 
+function lastKnownOrders(s: KDSState, orderId: string, itemId: string) {
+  const pending = s.pendingBumps[itemId];
+  if (!pending) return s.orders;
+  return s.orders.map((o) =>
+    o.orderId === orderId
+      ? {
+          ...o,
+          items: o.items.map((i) =>
+            i.id === itemId && !isHeldItem(i) ? { ...i, status: pending.from } : i
+          ),
+        }
+      : o
+  );
+}
+
+function withoutQueuedBump(s: KDSState, itemId: string) {
+  const queuedBumps = { ...s.queuedBumps };
+  delete queuedBumps[itemId];
+  return queuedBumps;
+}
+
 export const useKDSStore = create<KDSState>()((set, get) => ({
   stationId: null,
   stationName: null,
   stationCode: null,
   locationId: null,
   orders: [],
+  unavailableOrderIds: new Set(),
   isConnected: false,
   wsConnected: false,
   wsLocal: false,
@@ -325,7 +374,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     const cached = loadBoardCache<BoardResponse>(boardCacheKey(s.locationId, s.stationId));
     if (!cached || !Array.isArray(cached.data.orders)) return;
     set({
-      orders: sortOrders(cached.data.orders),
+      orders: sortOrders(cached.data.orders.filter((o) => !s.unavailableOrderIds.has(o.orderId))),
       cachedAt: cached.savedAt,
       stationName: cached.data.station?.name ?? s.stationName,
     });
@@ -343,7 +392,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     // A bump the gateway queued holds the same way until the board catches up. It goes first, so
     // a later failed bump rolls back to the queued status, never below what the gateway accepted.
     const now = Date.now();
-    const boardItems = board.orders.flatMap((o) => [...o.items, ...(o.readyItems ?? [])]);
+    const boardOrders = board.orders.filter((o) => !prev.unavailableOrderIds.has(o.orderId));
+    const boardItems = boardOrders.flatMap((o) => [...o.items, ...(o.readyItems ?? [])]);
     const queuedBumps = Object.fromEntries(
       Object.entries(prev.queuedBumps).filter(
         ([id, q]) => boardItems.some((i) => i.id === id) && now - q.at < QUEUED_BUMP_HOLD_MS
@@ -362,7 +412,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       )
         delete queuedBumps[i.id];
     }
-    const orders = board.orders.map((o) => ({
+    const orders = boardOrders.map((o) => ({
       ...o,
       items: o.items.map((i) => {
         // A held item is never shown with a live status, whatever tap is still in flight.
@@ -417,7 +467,10 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       boardLastSyncedAt: board.lastSyncedAt ?? null,
       mirrorEmpty: board.mirrorEmpty === true,
     });
-    saveBoardCache(boardCacheKey(prev.locationId, prev.stationId), board);
+    saveBoardCache(boardCacheKey(prev.locationId, prev.stationId), {
+      ...board,
+      orders: boardOrders,
+    });
 
     // Zvuk/alarm samo za stvarne promjene nakon inicijalnog učitavanja.
     if ((incoming.length > 0 || removedCount > 0) && prev.lastUpdatedAt !== null) {
@@ -431,6 +484,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   bumpItem: async (orderId, itemId, toStatus) => {
     const state = get();
+    if (state.bumpingIds.includes(itemId)) return;
 
     // Pronađi stavku i njen trenutni status.
     const order = state.orders.find((o) => o.orderId === orderId);
@@ -438,7 +492,6 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     // A held item has no bump: the gateway answers 409 KDS_ITEM_CANCELLED anyway.
     if (!order || !item || item.offBoard || item.status === 'cancelled') return;
     if (item.status === toStatus) return;
-    if (state.bumpingIds.includes(itemId)) return;
 
     const fromStatus = item.status;
 
@@ -460,14 +513,23 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     try {
       res = await boardApi.bump(itemId, { orderId, toStatus });
     } catch (err) {
-      if (bumpResultUnknown(err)) {
-        // Neither a refusal nor an outage: no rollback (the cloud may have applied it), no error.
-        // Dropping the pending entry lets the one refreshed board decide the item's status.
+      if (actionResultUnknown(err)) {
+        // Drop the optimistic display and keep the last board state until the reread answers.
         logger.warn('Ishod bump-a nije poznat, osvežavamo tablu', { itemId, toStatus });
         set((s) => ({
           ...finishBump(s, itemId),
+          orders: lastKnownOrders(s, orderId, itemId),
           boardRefreshSeq: s.boardRefreshSeq + 1,
           bumpOutcomeUnknownAt: Date.now(),
+          recallFailedNotice: null,
+        }));
+        return;
+      }
+      const unavailableReason = unavailableOrderReason(err);
+      if (unavailableReason) {
+        set((s) => ({
+          ...finishBump(s, itemId),
+          ...dismissUnavailableOrder(s, order, unavailableReason),
         }));
         return;
       }
@@ -503,21 +565,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       if (lock) get().lockLicence(lock, isGatewayLock(err) && get().stationMounts > 0);
       // A lock has its own screen; any other failure used to flip the button back in silence.
       else set({ recallFailedNotice: { text: BUMP_FAILED_MESSAGE, at: Date.now() } });
-      // Poništi optimističku promjenu, na zadnji status koji je server javio (snapshot u letu).
-      set((s) => {
-        const rollbackTo = s.pendingBumps[itemId]?.from ?? fromStatus;
-        return {
-          orders: s.orders.map((o) =>
-            o.orderId === orderId
-              ? {
-                  ...o,
-                  items: o.items.map((i) => (i.id === itemId ? { ...i, status: rollbackTo } : i)),
-                }
-              : o
-          ),
-        };
-      });
-      set((s) => finishBump(s, itemId));
+      set((s) => ({ ...finishBump(s, itemId), orders: lastKnownOrders(s, orderId, itemId) }));
       return;
     }
 
@@ -560,7 +608,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
 
   recallItem: async (orderId, itemId, reason) => {
     const state = get();
-    if (state.bumpingIds.includes(itemId)) return;
+    if (state.bumpingIds.includes(itemId) || state.unavailableOrderIds.has(orderId)) return;
+    const order = state.orders.find((o) => o.orderId === orderId);
 
     set((s) => ({ bumpingIds: [...s.bumpingIds, itemId] }));
     try {
@@ -571,21 +620,24 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       // hand-roll that move here would duplicate getBoard's derivation logic
       // on the client for a case (recall) that isn't on the hot path.
       // The recall replaces a queued bump of this item: its hold must not lay 'ready' back over it.
-      set((s) => {
-        const queuedBumps = { ...s.queuedBumps };
-        delete queuedBumps[itemId];
-        return { queuedBumps };
-      });
+      set((s) => ({ queuedBumps: withoutQueuedBump(s, itemId) }));
       set({ recallNeedsCloudAt: null, recallFailedNotice: null });
       get().recheckLicenceIfLocked();
     } catch (err) {
-      if (recallResultUnknown(err)) {
+      if (actionResultUnknown(err)) {
         // Not a refusal: the cloud may have undone it. No retry from here; one board read decides.
         logger.warn('Ishod recall-a nije poznat, osvežavamo tablu', { itemId, orderId });
         set((s) => ({
+          queuedBumps: withoutQueuedBump(s, itemId),
           boardRefreshSeq: s.boardRefreshSeq + 1,
+          recallNeedsCloudAt: null,
           recallFailedNotice: { text: RECALL_UNKNOWN_MESSAGE, at: Date.now() },
         }));
+        return;
+      }
+      const unavailableReason = unavailableOrderReason(err);
+      if (order && unavailableReason) {
+        set((s) => dismissUnavailableOrder(s, order, unavailableReason));
         return;
       }
       if (recallNeedsCloud(err)) {
@@ -621,4 +673,6 @@ useAuthStore.subscribe((s, prev) => {
 
 // Every path that drops the saved boards (sign-out, unpair, rejection, a hard lock) drops the
 // gateway's queued statuses with them.
-onBoardCachesCleared(() => useKDSStore.setState({ queuedBumps: {} }));
+onBoardCachesCleared(() =>
+  useKDSStore.setState({ queuedBumps: {}, unavailableOrderIds: new Set() })
+);
