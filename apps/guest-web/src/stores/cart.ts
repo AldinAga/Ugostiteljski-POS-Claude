@@ -80,6 +80,8 @@ interface Attempt {
   sendStarted?: boolean;
 }
 let attempt: Attempt | null = null;
+/** Set only around the 401 clearSession(): the cart and attempt are kept for the same table's re-scan. */
+let keepForRescan = false;
 let rateLimitTimer: ReturnType<typeof setTimeout> | undefined;
 
 // Any change to the cart (lines, quantity, note, modifiers) yields a new signature, hence a new attempt.
@@ -370,6 +372,20 @@ export const useCartStore = create<CartState>((set, get) => ({
       // konobara" button keeps working. Axios's own English text is never shown to a guest.
       // The server's sentences are Serbian only and carry no code to map, so other languages get
       // the generic text rather than a Serbian sentence in the middle of an English page.
+      // The guest session ended mid-order (token expired, table closed or taken over). Back to the
+      // scan screen, as the waiter/bill buttons do. An earlier send may have gone through with its
+      // answer lost, so the cart and the attempt (keys, sendStarted) stay in sessionStorage under
+      // tenant:table: after a re-scan the same keys finish that order instead of cooking it twice.
+      if ((err as { response?: { status?: number } } | null)?.response?.status === 401) {
+        set({ isSubmitting: false });
+        keepForRescan = true;
+        try {
+          useSessionStore.getState().clearSession();
+        } finally {
+          keepForRescan = false;
+        }
+        return;
+      }
       if (isServiceUnavailable(err)) {
         // Not retryable and the server text is a technical English sentence: say so plainly.
         set({
@@ -446,11 +462,17 @@ const CLEAN_REFUSAL = { error: null, errorKey: null, orderLocked: false } as con
 // The session ended (401, re-scan, other table): the remembered order is not this guest's any more.
 useSessionStore.subscribe((state) => {
   if (!state.session) {
+    if (keepForRescan) {
+      useCartStore.setState({ ...CLEAN_REFUSAL });
+      return;
+    }
     clearLastOrder();
     useCartStore.setState({ lastOrderId: null, items: [], ...CLEAN_REFUSAL });
     attempt = null;
     saveAttempt(null, null);
   } else {
+    // Reload this table's attempt from storage (a kept one survives a 401), never another table's.
+    attempt = null;
     // A different table/tenant gets an empty cart; the same one gets its saved lines back.
     // A new session may belong to a restaurant whose licence is back, so a refusal does not carry over.
     useCartStore.setState({

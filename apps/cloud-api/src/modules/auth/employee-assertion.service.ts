@@ -36,6 +36,7 @@ export const GATEWAY_ENFORCED_PERMISSIONS = [
   'settings.manage',
   'pos.payments.refund',
   'pos.fiscal.copy',
+  'fiscal.training.manage',
 ] as const;
 
 /**

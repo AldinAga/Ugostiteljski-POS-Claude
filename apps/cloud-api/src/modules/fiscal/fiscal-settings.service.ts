@@ -28,6 +28,8 @@ export interface FiscalProviderMode {
   locationId: string | null;
   isDemo: boolean;
   fiscalProvider: 'live' | 'mock';
+  /** First real fiscal receipt of the location (null = not yet, so training mode may still be used). */
+  trainingClosedAt: Date | null;
 }
 
 /**
@@ -144,6 +146,7 @@ export class FiscalSettingsService {
       locationId: gateway.locationId,
       isDemo: true,
       fiscalProvider: 'mock',
+      trainingClosedAt: null,
     };
     if (!gateway.locationId) return blocked;
     try {
@@ -153,7 +156,15 @@ export class FiscalSettingsService {
         .where(eq(schema.tenants.id, gateway.tenantId))
         .limit(1);
       if (!tenant || tenant.isDemo !== false) return blocked;
-      return { locationId: gateway.locationId, isDemo: false, fiscalProvider: 'live' };
+      const row = await this.findRow(gateway.tenantId, gateway.locationId);
+      return {
+        locationId: gateway.locationId,
+        isDemo: false,
+        fiscalProvider: 'live',
+        // Permanent record of the first real fiscal receipt. The gateway may switch training mode on
+        // only while this is null AND this answer arrived: a 503 means unknown, never "not closed".
+        trainingClosedAt: row?.fiscalTrainingClosedAt ?? null,
+      };
     } catch (err) {
       // A transient read error must not silently move a real restaurant onto mock: 503 tells the
       // gateway "unknown", and it keeps its last known mode.

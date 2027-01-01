@@ -198,4 +198,29 @@ describe('TablesPage — reopening an occupied table', () => {
       expect(entry()).toBeUndefined();
     });
   });
+
+  describe('test mode entry', () => {
+    const entry = () =>
+      [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Test režim');
+
+    afterEach(() => useAuthStore.setState({ user: null, isAuthenticated: false }));
+
+    it('is offered to the owner (fiscal.training.manage) and to nobody else', async () => {
+      useAuthStore.setState({
+        user: { id: 'e1', tenantId: 't1', permissions: ['fiscal.training.manage'] },
+        isAuthenticated: true,
+      });
+      await renderPage();
+      expect(entry()).toBeTruthy();
+    });
+
+    it('is not offered to a manager who only holds settings.manage', async () => {
+      useAuthStore.setState({
+        user: { id: 'e1', tenantId: 't1', permissions: ['settings.manage'] },
+        isAuthenticated: true,
+      });
+      await renderPage();
+      expect(entry()).toBeUndefined();
+    });
+  });
 });
