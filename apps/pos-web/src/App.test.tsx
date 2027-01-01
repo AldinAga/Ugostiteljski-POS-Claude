@@ -14,6 +14,7 @@ vi.mock('@/routes', () => {
     PaymentPage: Stub,
     RecentReceiptsPage: Stub,
     TablesPage: Stub,
+    TestModePage: Stub,
   };
 });
 vi.mock('@/hooks', () => ({ useOrderReadyNotifications: () => {}, useTheme: () => {} }));

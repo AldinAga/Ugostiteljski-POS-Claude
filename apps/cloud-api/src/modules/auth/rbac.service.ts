@@ -2,6 +2,12 @@ import { Injectable, Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, inArray } from 'drizzle-orm';
 
+/**
+ * Keys only the system role `owner` holds. The admin bypass and a custom role's grant do not reach
+ * them (fiscal training mode decides what counts as turnover and VAT).
+ */
+export const OWNER_ONLY_PERMISSIONS: readonly string[] = ['fiscal.training.manage'];
+
 @Injectable()
 export class RbacService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
@@ -31,6 +37,11 @@ export class RbacService {
       );
 
     if (!roleRows || roleRows.length === 0) return false;
+
+    // Owner-only keys: neither the admin bypass nor a custom role's grant counts.
+    if (OWNER_ONLY_PERMISSIONS.includes(permissionKey)) {
+      return roleRows.some((r: any) => r.isSystem && r.name.toLowerCase() === 'owner');
+    }
 
     // 2. System role bypass: 'owner' / 'admin' roles have all access
     if (
@@ -102,8 +113,11 @@ export class RbacService {
       )
     ) {
       // Return the full known permission set
+      const isOwner = roleRows.some((r: any) => r.isSystem && r.name.toLowerCase() === 'owner');
       const allPerms = await this.db.select().from(schema.permissions);
-      return allPerms.map((p: any) => p.key);
+      return allPerms
+        .map((p: any) => p.key as string)
+        .filter((k: string) => isOwner || !OWNER_ONLY_PERMISSIONS.includes(k));
     }
 
     const keys = new Set<string>();
@@ -125,6 +139,6 @@ export class RbacService {
       keys.add(rp.permissionKey);
     }
 
-    return Array.from(keys);
+    return Array.from(keys).filter((k) => !OWNER_ONLY_PERMISSIONS.includes(k));
   }
 }

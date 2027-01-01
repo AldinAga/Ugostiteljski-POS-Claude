@@ -21,6 +21,7 @@ import {
   PAYMENT_TYPES,
 } from '@platform/fiscal-rs';
 import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } from './types.js';
+import { ReceiptModeError, type ReceiptModeService } from './receipt-mode.service.js';
 
 /**
  * Fiscalization HTTP surface (Phase 5).
@@ -72,7 +73,7 @@ export function registerFiscalRoutes(
   fiscalService: FiscalizationService,
   logger: Logger,
   employeeAuth: EmployeeAssertionVerifier,
-  options: { splitByItem?: boolean } = {}
+  options: { splitByItem?: boolean; receiptMode?: ReceiptModeService } = {}
 ): void {
   gateway.post(
     '/fiscal/invoices',
@@ -231,6 +232,16 @@ export function registerFiscalRoutes(
         });
       }
 
+      // A bill closed as non-fiscal is not fiscalised afterwards through another door.
+      try {
+        options.receiptMode?.assertNotClosedNonFiscal(scope, body.orderId);
+      } catch (error) {
+        if (error instanceof ReceiptModeError) {
+          return reply.status(409).send({ error: error.message, code: error.code });
+        }
+        throw error;
+      }
+
       try {
         const document = await fiscalService.issue({
           tenantId: scope.tenantId,
@@ -320,6 +331,28 @@ export function registerFiscalRoutes(
           ? fiscalService.listByOrder(scope, orderId)
           : fiscalService.listRecent(scope, limit ?? 50),
       });
+    }
+  );
+
+  // Real bills the till closed but never fiscalised (it crashed or lost power between the payment
+  // and POST /fiscal/invoices), older than a few minutes. Read-only: nothing is issued here; the
+  // till or "Upravljanje lokalom" offers a button per bill, so no receipt is ever issued twice by
+  // a retry. Scoped by tenant and location.
+  gateway.get(
+    '/fiscal/unfiscalized',
+    {
+      schema: {
+        querystring: Type.Object(
+          { olderThanMinutes: Type.Optional(Type.Integer({ minimum: 1, maximum: 1440 })) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const scope = resolveTenantScope(request, reply, {});
+      if (!scope) return reply;
+      const { olderThanMinutes } = request.query as { olderThanMinutes?: number };
+      return reply.send({ bills: fiscalService.listUnfiscalized(scope, olderThanMinutes ?? 5) });
     }
   );
 
