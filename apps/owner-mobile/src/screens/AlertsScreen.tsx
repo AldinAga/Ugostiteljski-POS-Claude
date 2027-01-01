@@ -1,13 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  TouchableOpacity,
-  RefreshControl,
-  ActivityIndicator,
-} from 'react-native';
+import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { useBackToTop } from '../components/BackToTop';
@@ -38,6 +30,8 @@ import {
   summarizeAlerts,
 } from '../api/notificationsApi';
 import { formatDate } from '../utils';
+import { AckAction } from '../components/AckAction';
+import { currentWriteBlock, licenceRefusalText } from '../licence/licenceLock';
 import { alertBody, eventMeta } from '../utils/alertPresentation';
 
 type StatusFilter = 'all' | NotificationStatus;
@@ -118,6 +112,12 @@ export function AlertsScreen() {
   const summary = useMemo(() => summarizeAlerts(items), [items]);
 
   const onAcknowledge = useCallback(async (item: NotificationFeedItem) => {
+    // Backstop for a press that slipped past the disabled button: no request, no "confirmed" mark.
+    const block = currentWriteBlock();
+    if (block) {
+      setAckError(block.text);
+      return;
+    }
     setAcknowledging(item.deliveryId);
     setAckError(null);
     try {
@@ -126,8 +126,8 @@ export function AlertsScreen() {
       // refresh, and re-fetching the whole list for one ack would fight the
       // user's scroll position.
       setAckedIds((prev) => (prev.includes(item.deliveryId) ? prev : [...prev, item.deliveryId]));
-    } catch {
-      setAckError('Potvrda obaveštenja nije uspela. Pokušajte ponovo.');
+    } catch (err) {
+      setAckError(licenceRefusalText(err) ?? 'Potvrda obaveštenja nije uspela. Pokušajte ponovo.');
     } finally {
       setAcknowledging(null);
     }
@@ -288,26 +288,11 @@ export function AlertsScreen() {
               ) : null}
 
               {!acked ? (
-                <TouchableOpacity
-                  style={[styles.ackButton, { borderColor: theme.colors.accentText }]}
+                <AckAction
+                  title={item.title}
+                  busy={acknowledging === item.deliveryId}
                   onPress={() => void onAcknowledge(item)}
-                  disabled={acknowledging === item.deliveryId}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Potvrdi obaveštenje: ${item.title}`}
-                  accessibilityHint="Označava obaveštenje kao pročitano"
-                  accessibilityState={{ disabled: acknowledging === item.deliveryId }}
-                >
-                  {acknowledging === item.deliveryId ? (
-                    <ActivityIndicator size="small" color={theme.colors.accentText} />
-                  ) : (
-                    <>
-                      <Ionicons name="checkmark" size={16} color={theme.colors.accentText} />
-                      <Text style={[styles.ackButtonText, { color: theme.colors.accentText }]}>
-                        Potvrdi
-                      </Text>
-                    </>
-                  )}
-                </TouchableOpacity>
+                />
               ) : (
                 <Text
                   style={[styles.ackedText, { color: theme.colors.textSecondary }]}
@@ -396,20 +381,6 @@ const styles = StyleSheet.create({
   },
   eventLabel: {
     fontSize: 12,
-    fontWeight: '600',
-  },
-  ackButton: {
-    marginTop: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    minHeight: 44,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  ackButtonText: {
-    fontSize: 14,
     fontWeight: '600',
   },
   ackedText: {

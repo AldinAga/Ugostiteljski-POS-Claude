@@ -146,8 +146,12 @@ export function lockNotice(
     : GENERIC_BLOCK;
 }
 
-export const stateLabel = (s: LicenceState, reason?: string | null) =>
-  isBlocked(s, reason) ? blockNotice(reason).label : STATE_LABEL[s];
+export const stateLabel = (s: LicenceState, reason?: string | null, trial?: boolean) =>
+  isBlocked(s, reason)
+    ? blockNotice(reason).label
+    : trial && s === 'VALID'
+      ? 'Probna verzija'
+      : STATE_LABEL[s];
 
 export function stateExplanation(s: LicenceState, reason?: string | null): string {
   if (isBlocked(s, reason)) return blockNotice(reason).text;
@@ -164,12 +168,14 @@ export function stateExplanation(s: LicenceState, reason?: string | null): strin
 }
 
 /** Lead-in for the date on the licence card; an expired date must not read "važi do". */
-export const periodEndLabel = (s: LicenceState) =>
-  s === 'GRACE'
-    ? 'Prelazni rok traje do: '
-    : s === 'EXPIRED'
-      ? 'Licenca je istekla: '
-      : 'Licenca važi do: ';
+export const periodEndLabel = (s: LicenceState, trial?: boolean) =>
+  trial && s === 'VALID'
+    ? 'Probna verzija ističe: '
+    : s === 'GRACE'
+      ? 'Prelazni rok traje do: '
+      : s === 'EXPIRED'
+        ? 'Licenca je istekla: '
+        : 'Licenca važi do: ';
 
 /** Serbian plural: 1, 21, 31 ... dan (but 11 dana); everything else dana. */
 export const dayWord = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? 'dan' : 'dana');
@@ -230,9 +236,20 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
   if (status.state === 'VALID') {
     const days = daysLeft(status.currentPeriodEnd, now);
     const level = warningLevel(days);
-    if (days === null || level === 'none' || level === 'expired') return null;
+    if (days === null || level === 'expired') return null;
+    if (level === 'none' && !(status.trial && days > 0)) return null;
     // Never null here: daysLeft parsed the same value, so the date parses too.
     const until = formatDate(status.currentPeriodEnd)!;
+    // A trial always says so, from the first day; the 24 h warning below stays the louder one.
+    if (status.trial && level !== 'd1') {
+      return {
+        tone: level === 'd7' ? 'warn' : 'info',
+        level: level === 'none' ? 'd14' : level,
+        role: 'status',
+        dismissible: false,
+        text: `Probna verzija, ističe za ${days} ${dayWord(days)}, ${until} Obnovite je na vreme.`,
+      };
+    }
     if (level === 'd1') {
       return {
         tone: 'danger',
@@ -242,6 +259,7 @@ export function bannerFor(status: LicenceStatus | null | undefined, now: Date): 
         text: `Licenca ističe u roku od 24 sata, ${until} Obnovite je danas.`,
       };
     }
+    if (level === 'none') return null;
     return {
       tone: level === 'd7' ? 'warn' : 'info',
       level,

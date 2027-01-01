@@ -26,6 +26,19 @@ export function buildAuthMessage(ticket: string): string {
   return JSON.stringify({ type: 'auth', payload: { token: ticket } });
 }
 
+/**
+ * The gateway's own kitchen socket (T-044), for when the cloud ticket cannot be had: gateway
+ * ticket only, nothing from the cloud. The address is the proxied one with its path swapped.
+ */
+export async function openLocalWebSocket(
+  baseUrl: string
+): Promise<{ socket: WebSocket; ticket: string }> {
+  const ticket = await fetchGatewayWsTicket();
+  const local = baseUrl.replace(/\/ws\/kds(?=$|\?)/, '/ws/kds-local');
+  const address = `${local}${local.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(ticket)}`;
+  return { socket: new WebSocket(address), ticket };
+}
+
 /** Fetch a fresh single-use ticket before constructing each socket attempt. */
 export async function openAuthenticatedWebSocket(
   baseUrl: string

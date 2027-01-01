@@ -50,7 +50,10 @@ export function PfrOutageBanner() {
   // simply waiting its turn is not a fiscal processor that is down. Strictly `=== true`, so a
   // gateway that does not send the field says nothing rather than something wrong.
   const outage = status.outage === true && status.waiting > 0;
-  if (!outage && status.failedTerminal === 0) return null;
+  // A receipt parked for a check raises no failure event, so it is counted on its own: without it a
+  // parked receipt, which may exist at the PFR, would leave the banner hidden.
+  const toCheck = status.needsPfrCheck ?? 0;
+  if (!outage && status.failedTerminal === 0 && toCheck === 0) return null;
 
   return (
     <div className="banner banner--error" role="alert">
@@ -58,6 +61,14 @@ export function PfrOutageBanner() {
         <div>
           Fiskalni procesor nedostupan, računi čekaju ({status.waiting}). Šalju se sami čim uređaj
           proradi; plaćanja se i dalje naplaćuju.
+        </div>
+      )}
+      {toCheck > 0 && (
+        <div>
+          {toCheck === 1
+            ? 'Jedan račun treba proveriti u PFR-u da li je izdat.'
+            : `${toCheck} računa treba proveriti u PFR-u da li su izdati.`}{' '}
+          <Link to="/fiscal">Proverite „Nedavni računi“</Link>.
         </div>
       )}
       {status.failedTerminal > 0 && (

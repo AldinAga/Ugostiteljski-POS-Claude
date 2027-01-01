@@ -8,6 +8,7 @@ import { RestaurantsScreen } from '../screens/RestaurantsScreen';
 import { ReportsScreen } from '../screens/ReportsScreen';
 import { AlertsScreen } from '../screens/AlertsScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
+import { LicenceLockLayout } from '../components/LicenceLockLayout';
 import { useTheme } from '../stores/ThemeContext';
 import { MainTabParamList } from '../types';
 
@@ -28,6 +29,10 @@ export function MainTabNavigator() {
 
   return (
     <Tab.Navigator
+      // One licence banner for every tab; screens without a header keep it below the status bar.
+      screenLayout={({ options, children }) => (
+        <LicenceLockLayout safeTop={options.headerShown === false}>{children}</LicenceLockLayout>
+      )}
       screenOptions={({ route }) => ({
         tabBarIcon: ({ focused, color }) => {
           let iconName: keyof typeof Ionicons.glyphMap;

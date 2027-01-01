@@ -23,8 +23,8 @@ export interface RequestLicence {
    */
   parentNone?: boolean;
   /**
-   * Server time the lock began, set with state EXPIRED. The earlier of the cloud's own record of
-   * when it first saw the lock and the end of the grace window. Undefined = unknown: refuse.
+   * Server cutoff for offline orders under EXPIRED or a parent's NONE. Undefined means the cloud
+   * has no evidence of when the licence stopped entitling orders.
    */
   lockedSince?: Date;
 }
@@ -81,7 +81,9 @@ function earliest(...dates: Array<Date | null | undefined>): Date | undefined {
 
 export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestLicence {
   // No row, never checked (status NULL) and the parent's own 'none' all mean "not licensed".
-  if (row?.status === 'none') return { ...EMPTY, parentNone: true };
+  if (row?.status === 'none') {
+    return { ...EMPTY, parentNone: true, lockedSince: row.blockedSince ?? undefined };
+  }
   if (!row || !row.status) return EMPTY;
 
   // The lapsed states keep their name but carry no modules, so nothing can be entitled by accident.
@@ -90,9 +92,11 @@ export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestL
     modules: new Set(),
     limits: {},
     reason,
+    // Only a stored active verdict with a genuine expiry can provide its own cutoff. Dates
+    // attached to a first blocked verdict do not show that the tenant was ever entitled.
     lockedSince: earliest(
       row.blockedSince,
-      row.graceUntil && row.graceUntil.getTime() <= now.getTime() ? row.graceUntil : null
+      row.status === 'active' && reason === 'expired' ? row.graceUntil : null
     ),
     // Only a genuine expiry may be read after the fact (the owner's rule); a block is locked completely.
     lapsedReadable: reason === 'expired',

@@ -13,6 +13,7 @@ import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { formatMinorAmount, formatMinorInput, formatQuantity } from '@/lib/money';
 import { PageHeader } from '@/components/PageHeader';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import type { InventoryProduct } from '@/types';
 
 // Polja su type=number, pa traže tačku kao decimalni znak.
@@ -49,6 +50,8 @@ export default function ItemsPage() {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // React nulls event.currentTarget once the handler yields, so keep the form for the reset after the await.
+    const formEl = event.currentTarget;
     setError(null);
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name') ?? '').trim();
@@ -80,7 +83,7 @@ export default function ItemsPage() {
       }
       setShowForm(false);
       setEditing(null);
-      event.currentTarget.reset();
+      formEl.reset();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Čuvanje nije uspelo.');
     }
@@ -93,19 +96,23 @@ export default function ItemsPage() {
         description="Katalog artikala i njihove osnovne podatke."
         actions={
           canCreate && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditing(null);
-                setShowForm((open) => !open);
-              }}
-              className="btn-primary"
-            >
-              {showForm ? 'Zatvori' : 'Novi artikal'}
-            </button>
+            <WriteLock active={!showForm}>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(null);
+                  setShowForm((open) => !open);
+                }}
+                className="btn-primary"
+              >
+                {showForm ? 'Zatvori' : 'Novi artikal'}
+              </button>
+            </WriteLock>
           )
         }
       />
+
+      <WriteLockNotice />
 
       <div className="mb-4">
         <input
@@ -118,99 +125,101 @@ export default function ItemsPage() {
       </div>
 
       {showForm && (canCreate || (editing && canUpdate)) && (
-        <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2">
-          <input
-            name="name"
-            defaultValue={editing?.name}
-            required
-            placeholder="Naziv"
-            aria-label="Naziv"
-            className={fieldClass}
-          />
-          <select
-            name="unitOfMeasureId"
-            aria-label="Jedinica mere"
-            defaultValue={editing?.unitOfMeasureId}
-            required
-            className={fieldClass}
-          >
-            <option value="">Jedinica mere</option>
-            {units.map((unit) => (
-              <option key={unit.id} value={unit.id}>
-                {unit.name} ({unit.abbreviation})
-              </option>
-            ))}
-          </select>
-          <input
-            name="sku"
-            defaultValue={editing?.sku ?? ''}
-            placeholder="SKU"
-            aria-label="SKU"
-            className={fieldClass}
-          />
-          <input
-            name="barcode"
-            defaultValue={editing?.barcode ?? ''}
-            placeholder="Barkod"
-            aria-label="Barkod"
-            className={fieldClass}
-          />
-          <input
-            name="category"
-            defaultValue={editing?.category ?? ''}
-            placeholder="Kategorija"
-            aria-label="Kategorija"
-            className={fieldClass}
-          />
-          <input
-            name="reorderLevel"
-            type="number"
-            step="0.01"
-            defaultValue={editing?.reorderLevel ?? ''}
-            placeholder="Minimalna zaliha"
-            aria-label="Minimalna zaliha"
-            className={fieldClass}
-          />
-          <input
-            name="purchasePrice"
-            type="number"
-            step="0.01"
-            defaultValue={editing ? formatMinor(editing.purchasePriceMinor) : ''}
-            placeholder="Nabavna cena"
-            aria-label="Nabavna cena"
-            className={fieldClass}
-          />
-          <input
-            name="defaultCost"
-            type="number"
-            step="0.01"
-            defaultValue={editing ? formatMinor(editing.defaultCostMinor) : ''}
-            placeholder="Podrazumevani trošak"
-            aria-label="Podrazumevani trošak"
-            className={fieldClass}
-          />
-          <textarea
-            name="description"
-            defaultValue={editing?.description ?? ''}
-            placeholder="Opis"
-            aria-label="Opis"
-            className={`${fieldClass} md:col-span-2`}
-          />
-          <label className="flex min-h-11 items-center gap-2 text-sm">
-            <input name="isPerishable" type="checkbox" defaultChecked={editing?.isPerishable} />
-            Pokvarljivo
-          </label>
-          {error && (
-            <p role="alert" className="text-sm text-red-600 dark:text-red-400 md:col-span-2">
-              {error}
-            </p>
-          )}
-          <div className="md:col-span-2">
-            <button type="submit" className="btn-primary">
-              {editing ? 'Sačuvaj izmene' : 'Kreiraj artikal'}
-            </button>
-          </div>
-        </form>
+        <WriteLock>
+          <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2">
+            <input
+              name="name"
+              defaultValue={editing?.name}
+              required
+              placeholder="Naziv"
+              aria-label="Naziv"
+              className={fieldClass}
+            />
+            <select
+              name="unitOfMeasureId"
+              aria-label="Jedinica mere"
+              defaultValue={editing?.unitOfMeasureId}
+              required
+              className={fieldClass}
+            >
+              <option value="">Jedinica mere</option>
+              {units.map((unit) => (
+                <option key={unit.id} value={unit.id}>
+                  {unit.name} ({unit.abbreviation})
+                </option>
+              ))}
+            </select>
+            <input
+              name="sku"
+              defaultValue={editing?.sku ?? ''}
+              placeholder="SKU"
+              aria-label="SKU"
+              className={fieldClass}
+            />
+            <input
+              name="barcode"
+              defaultValue={editing?.barcode ?? ''}
+              placeholder="Barkod"
+              aria-label="Barkod"
+              className={fieldClass}
+            />
+            <input
+              name="category"
+              defaultValue={editing?.category ?? ''}
+              placeholder="Kategorija"
+              aria-label="Kategorija"
+              className={fieldClass}
+            />
+            <input
+              name="reorderLevel"
+              type="number"
+              step="0.01"
+              defaultValue={editing?.reorderLevel ?? ''}
+              placeholder="Minimalna zaliha"
+              aria-label="Minimalna zaliha"
+              className={fieldClass}
+            />
+            <input
+              name="purchasePrice"
+              type="number"
+              step="0.01"
+              defaultValue={editing ? formatMinor(editing.purchasePriceMinor) : ''}
+              placeholder="Nabavna cena"
+              aria-label="Nabavna cena"
+              className={fieldClass}
+            />
+            <input
+              name="defaultCost"
+              type="number"
+              step="0.01"
+              defaultValue={editing ? formatMinor(editing.defaultCostMinor) : ''}
+              placeholder="Podrazumevani trošak"
+              aria-label="Podrazumevani trošak"
+              className={fieldClass}
+            />
+            <textarea
+              name="description"
+              defaultValue={editing?.description ?? ''}
+              placeholder="Opis"
+              aria-label="Opis"
+              className={`${fieldClass} md:col-span-2`}
+            />
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input name="isPerishable" type="checkbox" defaultChecked={editing?.isPerishable} />
+              Pokvarljivo
+            </label>
+            {error && (
+              <p role="alert" className="text-sm text-red-600 dark:text-red-400 md:col-span-2">
+                {error}
+              </p>
+            )}
+            <div className="md:col-span-2">
+              <button type="submit" className="btn-primary">
+                {editing ? 'Sačuvaj izmene' : 'Kreiraj artikal'}
+              </button>
+            </div>
+          </form>
+        </WriteLock>
       )}
 
       <div className="overflow-x-auto admin-card">
@@ -277,17 +286,19 @@ export default function ItemsPage() {
                   <td className="px-4 py-3">{product.isActive ? 'Aktivan' : 'Neaktivan'}</td>
                   <td className="px-4 py-3 text-right">
                     {canUpdate && (
-                      <button
-                        type="button"
-                        className="min-h-11 px-2 text-primary-600 hover:underline dark:text-primary-300"
-                        aria-label={`Uredi ${product.name}`}
-                        onClick={() => {
-                          setEditing(product);
-                          setShowForm(true);
-                        }}
-                      >
-                        Uredi
-                      </button>
+                      <WriteLock>
+                        <button
+                          type="button"
+                          className="min-h-11 px-2 text-primary-600 hover:underline dark:text-primary-300"
+                          aria-label={`Uredi ${product.name}`}
+                          onClick={() => {
+                            setEditing(product);
+                            setShowForm(true);
+                          }}
+                        >
+                          Uredi
+                        </button>
+                      </WriteLock>
                     )}
                   </td>
                 </tr>

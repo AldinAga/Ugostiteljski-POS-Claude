@@ -21,6 +21,8 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
+import { useLicenceRefusalText } from '@/hooks/useLicenceLocked';
 import type { TableShape, VenueTable } from '@/types';
 
 // The editor's own logical coordinate space. Chosen to match the grid
@@ -187,6 +189,9 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
   const [dragPositions, setDragPositions] = useState<Record<string, { x: number; y: number }>>({});
   const draggingId = useRef<string | null>(null);
   const [editingTable, setEditingTable] = useState<VenueTable | 'new' | null>(null);
+  // Moving or editing a table is a write: under a lapsed licence the tokens stay readable but inert.
+  const refusal = useLicenceRefusalText();
+  const editable = canManage && refusal === null;
 
   const visibleTables = useMemo(() => tables.filter((t) => t.isActive), [tables]);
 
@@ -220,7 +225,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
   }
 
   function handlePointerDown(table: VenueTable, event: ReactPointerEvent<HTMLButtonElement>) {
-    if (!canManage) return;
+    if (!editable) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     draggingId.current = table.id;
     setDragPositions((prev) => ({ ...prev, [table.id]: positionOf(table) }));
@@ -249,7 +254,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
 
     if (!moved || !point) {
       clearDragPosition(table.id);
-      if (canManage) setEditingTable(table);
+      if (editable) setEditingTable(table);
       return;
     }
 
@@ -264,7 +269,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
   // Keyboard alternative to dragging: arrows nudge the table, Shift moves in larger steps,
   // Enter/Space opens the edit form. Each press saves, same as a finished drag.
   function handleKeyDown(table: VenueTable, event: ReactKeyboardEvent<HTMLButtonElement>) {
-    if (!canManage) return;
+    if (!editable) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       setEditingTable(table);
@@ -295,6 +300,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
 
   return (
     <div>
+      {canManage && <WriteLockNotice />}
       <div
         ref={canvasRef}
         className="relative w-full overflow-hidden rounded-2xl border border-gray-200 bg-gradient-to-br from-white to-gray-50 shadow-inner dark:border-slate-700 dark:from-slate-800 dark:to-slate-900"
@@ -326,7 +332,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
               onPointerUp={(e) => handlePointerUp(table, e)}
               onKeyDown={(e) => handleKeyDown(table, e)}
               aria-label={`${tableLabel(table)}, ${table.capacity} mesta, ${STATUS_LABEL[table.status]}, pozicija ${pos.x}, ${pos.y}${
-                canManage ? '. Strelicama pomerite sto, Enter za uređivanje.' : ''
+                editable ? '. Strelicama pomerite sto, Enter za uređivanje.' : ''
               }`}
               className={`group absolute flex -translate-x-1/2 -translate-y-1/2 flex-col focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 items-center justify-center border-2 bg-gradient-to-br from-white to-slate-200 text-center transition-shadow dark:from-slate-500 dark:to-slate-700 ${SHAPE_CLASS[shape]} ${
                 isDragging
@@ -354,13 +360,15 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <Legend />
         {canManage && (
-          <button
-            type="button"
-            className={primaryButtonClass}
-            onClick={() => setEditingTable('new')}
-          >
-            + Novi sto
-          </button>
+          <WriteLock>
+            <button
+              type="button"
+              className={primaryButtonClass}
+              onClick={() => setEditingTable('new')}
+            >
+              + Novi sto
+            </button>
+          </WriteLock>
         )}
       </div>
 
@@ -537,123 +545,137 @@ function TableFormModal({
       aria-modal="true"
       aria-labelledby="table-form-title"
     >
-      <form
-        onSubmit={onSubmit}
-        className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-800"
-      >
-        <h2
-          id="table-form-title"
-          className="mb-4 text-lg font-semibold text-gray-900 dark:text-white"
+      <>
+        <form
+          onSubmit={onSubmit}
+          className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-800"
         >
-          {table ? `Uredi ${tableLabel(table)}` : 'Novi sto'}
-        </h2>
+          <h2
+            id="table-form-title"
+            className="mb-4 text-lg font-semibold text-gray-900 dark:text-white"
+          >
+            {table ? `Uredi ${tableLabel(table)}` : 'Novi sto'}
+          </h2>
 
-        <div className="grid gap-3">
-          <div className="flex flex-col">
-            <label htmlFor="number" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Broj stola
-            </label>
-            <input
-              id="number"
-              name="number"
-              type="number"
-              min={1}
-              required
-              aria-invalid={numberInvalid || undefined}
-              aria-describedby={numberInvalid ? 'table-form-error' : undefined}
-              defaultValue={table?.number}
-              className={inputClass}
-            />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="name" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Naziv (opciono)
-            </label>
-            <input id="name" name="name" defaultValue={table?.name ?? ''} className={inputClass} />
-          </div>
-          <div className="flex flex-col">
-            <label htmlFor="capacity" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-              Kapacitet (broj mesta)
-            </label>
-            <input
-              id="capacity"
-              name="capacity"
-              type="number"
-              min={1}
-              defaultValue={table?.capacity ?? 4}
-              className={inputClass}
-            />
-          </div>
-          <div className="flex flex-col">
-            <span className="mb-1 text-xs text-gray-600 dark:text-gray-400">Oblik stola</span>
-            <div className="grid grid-cols-3 gap-2">
-              {(Object.keys(SHAPE_LABEL) as TableShape[]).map((option) => (
+          <WriteLockNotice />
+          <WriteLock>
+            <div className="grid gap-3">
+              <div className="flex flex-col">
+                <label htmlFor="number" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                  Broj stola
+                </label>
+                <input
+                  id="number"
+                  name="number"
+                  type="number"
+                  min={1}
+                  required
+                  aria-invalid={numberInvalid || undefined}
+                  aria-describedby={numberInvalid ? 'table-form-error' : undefined}
+                  defaultValue={table?.number}
+                  className={inputClass}
+                />
+              </div>
+              <div className="flex flex-col">
+                <label htmlFor="name" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                  Naziv (opciono)
+                </label>
+                <input
+                  id="name"
+                  name="name"
+                  defaultValue={table?.name ?? ''}
+                  className={inputClass}
+                />
+              </div>
+              <div className="flex flex-col">
+                <label htmlFor="capacity" className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+                  Kapacitet (broj mesta)
+                </label>
+                <input
+                  id="capacity"
+                  name="capacity"
+                  type="number"
+                  min={1}
+                  defaultValue={table?.capacity ?? 4}
+                  className={inputClass}
+                />
+              </div>
+              <div className="flex flex-col">
+                <span className="mb-1 text-xs text-gray-600 dark:text-gray-400">Oblik stola</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(Object.keys(SHAPE_LABEL) as TableShape[]).map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      onClick={() => setShape(option)}
+                      aria-pressed={shape === option}
+                      className={`flex flex-col items-center gap-1.5 rounded-lg border-2 py-2.5 text-xs transition ${
+                        shape === option
+                          ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300'
+                          : 'border-transparent bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-slate-700 dark:text-gray-300 dark:hover:bg-slate-600'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`border-2 border-current ${
+                          option === 'round'
+                            ? 'h-6 w-6 rounded-full'
+                            : option === 'square'
+                              ? 'h-6 w-6 rounded-md'
+                              : 'h-5 w-8 rounded-md'
+                        }`}
+                      />
+                      {SHAPE_LABEL[option]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </WriteLock>
+
+          {error && (
+            <p
+              id="table-form-error"
+              role="alert"
+              className="mt-3 text-sm text-red-700 dark:text-red-400"
+            >
+              {error}
+            </p>
+          )}
+
+          <div className="mt-5 flex items-center justify-between gap-2">
+            {table ? (
+              <WriteLock>
                 <button
-                  key={option}
                   type="button"
-                  onClick={() => setShape(option)}
-                  aria-pressed={shape === option}
-                  className={`flex flex-col items-center gap-1.5 rounded-lg border-2 py-2.5 text-xs transition ${
-                    shape === option
-                      ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300'
-                      : 'border-transparent bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-slate-700 dark:text-gray-300 dark:hover:bg-slate-600'
-                  }`}
+                  onClick={handleDeactivate}
+                  disabled={saving}
+                  className="min-h-11 rounded px-2 text-sm text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:opacity-50 dark:text-red-400"
                 >
-                  <span
-                    aria-hidden="true"
-                    className={`border-2 border-current ${
-                      option === 'round'
-                        ? 'h-6 w-6 rounded-full'
-                        : option === 'square'
-                          ? 'h-6 w-6 rounded-md'
-                          : 'h-5 w-8 rounded-md'
-                    }`}
-                  />
-                  {SHAPE_LABEL[option]}
+                  Deaktiviraj
                 </button>
-              ))}
+              </WriteLock>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={saving}
+                className="min-h-11 rounded-lg border px-4 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
+              >
+                Otkaži
+              </button>
+              <WriteLock>
+                <button type="submit" disabled={saving} className={primaryButtonClass}>
+                  {saving ? 'Čuvanje…' : 'Sačuvaj'}
+                </button>
+              </WriteLock>
             </div>
           </div>
-        </div>
-
-        {error && (
-          <p
-            id="table-form-error"
-            role="alert"
-            className="mt-3 text-sm text-red-700 dark:text-red-400"
-          >
-            {error}
-          </p>
-        )}
-
-        <div className="mt-5 flex items-center justify-between gap-2">
-          {table ? (
-            <button
-              type="button"
-              onClick={handleDeactivate}
-              disabled={saving}
-              className="min-h-11 rounded px-2 text-sm text-red-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600 disabled:opacity-50 dark:text-red-400"
-            >
-              Deaktiviraj
-            </button>
-          ) : (
-            <span />
-          )}
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={saving}
-              className="min-h-11 rounded-lg border px-4 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:text-gray-200"
-            >
-              Otkaži
-            </button>
-            <button type="submit" disabled={saving} className={primaryButtonClass}>
-              {saving ? 'Čuvanje…' : 'Sačuvaj'}
-            </button>
-          </div>
-        </div>
-      </form>
+        </form>
+      </>
     </div>
   );
 }

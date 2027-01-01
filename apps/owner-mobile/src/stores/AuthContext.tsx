@@ -3,6 +3,7 @@ import { User, AuthTokens, AuthState } from '../types';
 import { useSecureStorage } from '../hooks/useSecureStorage';
 import { STORAGE_KEYS } from '../constants';
 import { authApi, type DiscoveredTenant } from '../api/authApi';
+import { userFacingErrorText } from '../api/apiErrors';
 import { apiClient } from '../api/client';
 import { clearSessionData } from '../utils/sessionReset';
 import { config } from '../utils/config';
@@ -66,7 +67,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       .catch((err: unknown) =>
         setPushStatus({
           state: 'error',
-          reason: err instanceof Error ? err.message : 'registracija nije uspela',
+          reason: userFacingErrorText(err, 'registracija nije uspela'),
         })
       );
   }, [setPushStatus]);

@@ -328,6 +328,8 @@ describe('package adoption', () => {
         ).run();
         const service = new FiscalizationService(db, makeLogger(), {
           ...options,
+          // These pin the package's burst policy; the gateway's slow outage tail comes after it.
+          outageRetries: 0,
           provider: {
             issueInvoice: async () => {
               throw new FiscalProviderError('boom', true);

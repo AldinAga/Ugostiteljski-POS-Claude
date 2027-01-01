@@ -153,21 +153,29 @@ export class ParentSyncService {
       graceUntil: this.parseDate(tenantId, 'graceUntil', verdict.graceUntil),
       checkedAt: askedAt,
     };
-    // The server's own record of when the lock began: set the first time a check finds it locked,
-    // kept while it stays locked, cleared when it lifts. Never taken from the till.
-    const locked = resolveLicence(values as any, askedAt).state === 'EXPIRED';
+    const { state } = resolveLicence(values, askedAt);
+    const locked = state === 'EXPIRED' || state === 'NONE';
+    const prior = schema.tenantLicenceState;
+    // Only a previously entitled row can establish a cutoff. If the parent was unreachable
+    // until after grace ended, its next answer cannot extend the previous entitlement window.
     await this.db
-      .insert(schema.tenantLicenceState)
-      .values({ tenantId, ...values, blockedSince: locked ? askedAt : null })
+      .insert(prior)
+      .values({ tenantId, ...values, blockedSince: null })
       .onConflictDoUpdate({
-        target: schema.tenantLicenceState.tenantId,
+        target: prior.tenantId,
         set: {
           ...values,
           blockedSince: locked
-            ? sql`coalesce(${schema.tenantLicenceState.blockedSince}, ${askedAt.toISOString()}::timestamptz)`
+            ? sql`coalesce(${prior.blockedSince}, case
+                when ${prior.status} = 'active'
+                  and ${prior.graceUntil} is not null
+                  and lower(trim(coalesce(${prior.subscriptionStatus}, '')))
+                    not in ('cancelled', 'canceled', 'revoked', 'suspended')
+                then least(excluded.checked_at, coalesce(${prior.graceUntil}, excluded.checked_at))
+              end)`
             : null,
         },
-        setWhere: sql`${schema.tenantLicenceState.checkedAt} is null or ${schema.tenantLicenceState.checkedAt} <= excluded.checked_at`,
+        setWhere: sql`${prior.checkedAt} is null or ${prior.checkedAt} <= excluded.checked_at`,
       });
   }
 

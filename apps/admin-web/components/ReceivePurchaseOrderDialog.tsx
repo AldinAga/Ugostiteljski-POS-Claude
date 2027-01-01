@@ -3,6 +3,8 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import type { ReceiveDialogProps } from '@/types/procurement';
 import { formatQuantity } from '@/lib/money';
+import { useLicenceLocked } from '@/hooks/useLicenceLocked';
+import { WriteLockNotice } from '@/components/licence/WriteLock';
 
 const remainingOf = (line: { quantity: string | number; receivedQuantity: string | number }) =>
   Math.max(Number(line.quantity) - Number(line.receivedQuantity || 0), 0);
@@ -16,6 +18,8 @@ export default function ReceivePurchaseOrderDialog({
   onSubmit,
 }: ReceiveDialogProps) {
   const lines = order.lines ?? [];
+  // Only the confirm button is off: "Odustani" must stay usable so the dialog can always be left.
+  const locked = useLicenceLocked();
   const [warehouseId, setWarehouseId] = useState(order.warehouseId ?? '');
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(lines.map((l) => [l.id, String(remainingOf(l))]))
@@ -132,6 +136,7 @@ export default function ReceivePurchaseOrderDialog({
           </tbody>
         </table>
 
+        <WriteLockNotice />
         {message && (
           <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {message}
@@ -146,7 +151,7 @@ export default function ReceivePurchaseOrderDialog({
           >
             Odustani
           </button>
-          <button type="submit" disabled={pending} className="btn-primary min-h-11">
+          <button type="submit" disabled={pending || locked} className="btn-primary min-h-11">
             {pending ? 'Prijem u toku…' : 'Potvrdi prijem'}
           </button>
         </div>

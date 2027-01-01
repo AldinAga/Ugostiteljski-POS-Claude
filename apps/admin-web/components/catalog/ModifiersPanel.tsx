@@ -15,6 +15,7 @@ import {
 import { usePermission } from '@/components/PermissionGate';
 import { PERMISSIONS } from '@/lib/permissions';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { formatMinorAmount } from '@/lib/money';
 import {
   groupRule,
@@ -93,80 +94,88 @@ function GroupForm({
       aria-label={group ? `Izmena grupe ${group.name}` : 'Nova grupa modifikatora'}
       className="grid gap-3 rounded-xl border bg-white/70 p-4 dark:border-gray-700 dark:bg-gray-800/60 sm:grid-cols-2"
     >
-      <div className="flex flex-col">
-        <label htmlFor={`mg-name-${id}`} className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-          Naziv grupe
-        </label>
-        <input
-          id={`mg-name-${id}`}
-          name="name"
-          required
-          defaultValue={group?.name ?? ''}
-          placeholder="npr. Pečenost"
-          className={inputClass}
-        />
-      </div>
-      <div className="flex flex-col">
-        <label htmlFor={`mg-code-${id}`} className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-          Šifra (jedinstvena)
-        </label>
-        <input
-          id={`mg-code-${id}`}
-          name="code"
-          required
-          defaultValue={group?.code ?? ''}
-          placeholder="npr. pecenost"
-          className={inputClass}
-        />
-      </div>
-      <div className="flex flex-col">
-        <label htmlFor={`mg-min-${id}`} className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-          Najmanje izbora
-        </label>
-        <input
-          id={`mg-min-${id}`}
-          name="minSelect"
-          type="number"
-          min="0"
-          step="1"
-          defaultValue={group?.minSelect ?? 0}
-          className={inputClass}
-        />
-      </div>
-      <div className="flex flex-col">
-        <label htmlFor={`mg-max-${id}`} className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-          Najviše izbora
-        </label>
-        <input
-          id={`mg-max-${id}`}
-          name="maxSelect"
-          type="number"
-          min="0"
-          step="1"
-          required={!unlimited}
-          disabled={unlimited}
-          defaultValue={group?.maxSelect ?? 1}
-          className={inputClass}
-        />
-        <label className="mt-2 flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+      <WriteLock>
+        <div className="flex flex-col">
+          <label
+            htmlFor={`mg-name-${id}`}
+            className="mb-1 text-xs text-gray-600 dark:text-gray-400"
+          >
+            Naziv grupe
+          </label>
           <input
-            name="maxUnlimited"
-            type="checkbox"
-            checked={unlimited}
-            onChange={(e) => setUnlimited(e.target.checked)}
+            id={`mg-name-${id}`}
+            name="name"
+            required
+            defaultValue={group?.name ?? ''}
+            placeholder="npr. Pečenost"
+            className={inputClass}
           />
-          Neograničeno
+        </div>
+        <div className="flex flex-col">
+          <label
+            htmlFor={`mg-code-${id}`}
+            className="mb-1 text-xs text-gray-600 dark:text-gray-400"
+          >
+            Šifra (jedinstvena)
+          </label>
+          <input
+            id={`mg-code-${id}`}
+            name="code"
+            required
+            defaultValue={group?.code ?? ''}
+            placeholder="npr. pecenost"
+            className={inputClass}
+          />
+        </div>
+        <div className="flex flex-col">
+          <label htmlFor={`mg-min-${id}`} className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+            Najmanje izbora
+          </label>
+          <input
+            id={`mg-min-${id}`}
+            name="minSelect"
+            type="number"
+            min="0"
+            step="1"
+            defaultValue={group?.minSelect ?? 0}
+            className={inputClass}
+          />
+        </div>
+        <div className="flex flex-col">
+          <label htmlFor={`mg-max-${id}`} className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+            Najviše izbora
+          </label>
+          <input
+            id={`mg-max-${id}`}
+            name="maxSelect"
+            type="number"
+            min="0"
+            step="1"
+            required={!unlimited}
+            disabled={unlimited}
+            defaultValue={group?.maxSelect ?? 1}
+            className={inputClass}
+          />
+          <label className="mt-2 flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+            <input
+              name="maxUnlimited"
+              type="checkbox"
+              checked={unlimited}
+              onChange={(e) => setUnlimited(e.target.checked)}
+            />
+            Neograničeno
+          </label>
+        </div>
+        <label className="flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200 sm:col-span-2">
+          <input
+            name="isRequired"
+            type="checkbox"
+            defaultChecked={group?.isRequired ?? false}
+            className="h-5 w-5"
+          />
+          Obavezan izbor (konobar mora izabrati pre slanja u kuhinju)
         </label>
-      </div>
-      <label className="flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200 sm:col-span-2">
-        <input
-          name="isRequired"
-          type="checkbox"
-          defaultChecked={group?.isRequired ?? false}
-          className="h-5 w-5"
-        />
-        Obavezan izbor (konobar mora izabrati pre slanja u kuhinju)
-      </label>
+      </WriteLock>
       {shown && (
         <p role="alert" className="text-sm text-red-600 dark:text-red-400 sm:col-span-2">
           {shown}
@@ -176,9 +185,11 @@ function GroupForm({
         <button type="button" onClick={onCancel} disabled={saving} className={ghostBtn}>
           Otkaži
         </button>
-        <button type="submit" disabled={saving} className="btn-primary press">
-          {saving ? 'Čuvanje…' : 'Sačuvaj grupu'}
-        </button>
+        <WriteLock>
+          <button type="submit" disabled={saving} className="btn-primary press">
+            {saving ? 'Čuvanje…' : 'Sačuvaj grupu'}
+          </button>
+        </WriteLock>
       </div>
     </form>
   );
@@ -222,47 +233,57 @@ function ModifierForm({
       aria-label={modifier ? `Izmena opcije ${modifier.name}` : 'Nova opcija'}
       className="flex flex-wrap items-end gap-3 rounded-lg bg-gray-50 p-3 dark:bg-gray-900/50"
     >
-      <div className="flex min-w-40 flex-1 flex-col">
-        <label htmlFor={`mo-name-${id}`} className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-          Naziv opcije
+      <WriteLock>
+        <div className="flex min-w-40 flex-1 flex-col">
+          <label
+            htmlFor={`mo-name-${id}`}
+            className="mb-1 text-xs text-gray-600 dark:text-gray-400"
+          >
+            Naziv opcije
+          </label>
+          <input
+            id={`mo-name-${id}`}
+            name="name"
+            required
+            defaultValue={modifier?.name ?? ''}
+            className={inputClass}
+          />
+        </div>
+        <div className="flex w-32 flex-col">
+          <label
+            htmlFor={`mo-price-${id}`}
+            className="mb-1 text-xs text-gray-600 dark:text-gray-400"
+          >
+            Doplata
+          </label>
+          <input
+            id={`mo-price-${id}`}
+            name="price"
+            inputMode="decimal"
+            defaultValue={modifier ? minorToInput(modifier.priceDeltaMinor) : ''}
+            placeholder="0,00"
+            className={inputClass}
+          />
+        </div>
+        <label className="flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+          <input
+            name="isDefault"
+            type="checkbox"
+            defaultChecked={modifier?.isDefault ?? false}
+            className="h-5 w-5"
+          />
+          Podrazumevano
         </label>
-        <input
-          id={`mo-name-${id}`}
-          name="name"
-          required
-          defaultValue={modifier?.name ?? ''}
-          className={inputClass}
-        />
-      </div>
-      <div className="flex w-32 flex-col">
-        <label htmlFor={`mo-price-${id}`} className="mb-1 text-xs text-gray-600 dark:text-gray-400">
-          Doplata
-        </label>
-        <input
-          id={`mo-price-${id}`}
-          name="price"
-          inputMode="decimal"
-          defaultValue={modifier ? minorToInput(modifier.priceDeltaMinor) : ''}
-          placeholder="0,00"
-          className={inputClass}
-        />
-      </div>
-      <label className="flex min-h-10 items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
-        <input
-          name="isDefault"
-          type="checkbox"
-          defaultChecked={modifier?.isDefault ?? false}
-          className="h-5 w-5"
-        />
-        Podrazumevano
-      </label>
+      </WriteLock>
       <div className="flex gap-2">
         <button type="button" onClick={onCancel} disabled={saving} className={ghostBtn}>
           Otkaži
         </button>
-        <button type="submit" disabled={saving} className="btn-primary press">
-          {saving ? 'Čuvanje…' : 'Sačuvaj'}
-        </button>
+        <WriteLock>
+          <button type="submit" disabled={saving} className="btn-primary press">
+            {saving ? 'Čuvanje…' : 'Sačuvaj'}
+          </button>
+        </WriteLock>
       </div>
       {shown && (
         <p role="alert" className="w-full text-sm text-red-600 dark:text-red-400">
@@ -350,38 +371,40 @@ function ModifierRow({
         {modifier.isActive ? '' : `Opcija ${modifier.name} je sakrivena.`}
       </span>
       {canManage && (
-        <div className="flex">
-          <button
-            type="button"
-            aria-label={`Uredi opciju ${modifier.name}`}
-            onClick={() => setEditing(true)}
-            className={iconBtn}
-          >
-            <Pencil className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label={`${modifier.isActive ? 'Sakrij' : 'Prikaži'} opciju ${modifier.name}`}
-            title={modifier.isActive ? 'Sakrij (može se vratiti)' : 'Prikaži ponovo'}
-            onClick={toggleActive}
-            className={iconBtn}
-          >
-            {modifier.isActive ? (
-              <EyeOff className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Eye className="h-4 w-4" aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
-            aria-label={`Trajno obriši opciju ${modifier.name}`}
-            title="Trajno obriši"
-            onClick={hardDelete}
-            className={`${iconBtn} !text-red-600 dark:!text-red-400`}
-          >
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+        <WriteLock>
+          <div className="flex">
+            <button
+              type="button"
+              aria-label={`Uredi opciju ${modifier.name}`}
+              onClick={() => setEditing(true)}
+              className={iconBtn}
+            >
+              <Pencil className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label={`${modifier.isActive ? 'Sakrij' : 'Prikaži'} opciju ${modifier.name}`}
+              title={modifier.isActive ? 'Sakrij (može se vratiti)' : 'Prikaži ponovo'}
+              onClick={toggleActive}
+              className={iconBtn}
+            >
+              {modifier.isActive ? (
+                <EyeOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Eye className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label={`Trajno obriši opciju ${modifier.name}`}
+              title="Trajno obriši"
+              onClick={hardDelete}
+              className={`${iconBtn} !text-red-600 dark:!text-red-400`}
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </WriteLock>
       )}
       {dialog}
     </li>
@@ -454,43 +477,45 @@ function GroupCard({ group, canManage }: { group: ModifierGroup; canManage: bool
             {group.isActive ? '' : `Grupa ${group.name} je sakrivena.`}
           </span>
           {canManage && (
-            <div className="ml-auto flex flex-wrap gap-1">
-              <button
-                type="button"
-                aria-label={`Uredi grupu ${group.name}`}
-                onClick={() => setEditing(true)}
-                className={iconBtn}
-              >
-                <Pencil className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={toggleActive}
-                disabled={update.isPending}
-                className={`${ghostBtn} flex items-center gap-1.5`}
-              >
-                {group.isActive ? (
-                  <EyeOff className="h-4 w-4" aria-hidden="true" />
-                ) : (
-                  <Eye className="h-4 w-4" aria-hidden="true" />
-                )}
-                <span>
-                  {group.isActive ? 'Sakrij' : 'Prikaži'}
-                  <span className="sr-only"> grupu {group.name}</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={hardDelete}
-                disabled={remove.isPending}
-                className={`${ghostBtn} flex items-center gap-1.5 !text-red-600 dark:!text-red-400`}
-              >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                <span>
-                  Trajno obriši<span className="sr-only"> grupu {group.name}</span>
-                </span>
-              </button>
-            </div>
+            <WriteLock>
+              <div className="ml-auto flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  aria-label={`Uredi grupu ${group.name}`}
+                  onClick={() => setEditing(true)}
+                  className={iconBtn}
+                >
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleActive}
+                  disabled={update.isPending}
+                  className={`${ghostBtn} flex items-center gap-1.5`}
+                >
+                  {group.isActive ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    {group.isActive ? 'Sakrij' : 'Prikaži'}
+                    <span className="sr-only"> grupu {group.name}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={hardDelete}
+                  disabled={remove.isPending}
+                  className={`${ghostBtn} flex items-center gap-1.5 !text-red-600 dark:!text-red-400`}
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    Trajno obriši<span className="sr-only"> grupu {group.name}</span>
+                  </span>
+                </button>
+              </div>
+            </WriteLock>
           )}
         </div>
       )}
@@ -530,18 +555,20 @@ function GroupCard({ group, canManage }: { group: ModifierGroup; canManage: bool
             />
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setFormError(null);
-              setAdding(true);
-            }}
-            className={`${ghostBtn} mt-2 flex items-center gap-1.5`}
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Nova opcija
-            <span className="sr-only"> u grupi {group.name}</span>
-          </button>
+          <WriteLock>
+            <button
+              type="button"
+              onClick={() => {
+                setFormError(null);
+                setAdding(true);
+              }}
+              className={`${ghostBtn} mt-2 flex items-center gap-1.5`}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Nova opcija
+              <span className="sr-only"> u grupi {group.name}</span>
+            </button>
+          </WriteLock>
         ))}
       {dialog}
     </article>
@@ -569,19 +596,22 @@ export function ModifiersPanel() {
           </p>
         </div>
         {canManage && !creating && (
-          <button
-            type="button"
-            onClick={() => {
-              setFormError(null);
-              setCreating(true);
-            }}
-            className="btn-primary press flex items-center gap-1.5"
-          >
-            <Plus className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
-            Nova grupa
-          </button>
+          <WriteLock>
+            <button
+              type="button"
+              onClick={() => {
+                setFormError(null);
+                setCreating(true);
+              }}
+              className="btn-primary press flex items-center gap-1.5"
+            >
+              <Plus className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+              Nova grupa
+            </button>
+          </WriteLock>
         )}
       </div>
+      {canManage && <WriteLockNotice />}
 
       {creating && (
         <div className="mb-4">

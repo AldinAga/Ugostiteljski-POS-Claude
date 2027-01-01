@@ -9,7 +9,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { KdsBumpOutcome, KdsOfflineSyncService } from './kds-offline-sync.service';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
 import {
@@ -26,7 +26,7 @@ import {
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
 import { parseEventTime } from './event-time';
 import { FiscalMirrorService } from '../fiscal/fiscal-mirror.service';
-import { LicenceStateService, type RequestLicence } from '../licence/licence-state.service';
+import { LicenceStateService } from '../licence/licence-state.service';
 import { licenceRefusal } from '../licence/licence-refusal';
 
 /** The acting-employee fields every offline void event carries. */
@@ -107,6 +107,8 @@ interface OrderCreatedOfflinePayload {
   businessDate?: string;
   /** Gateway-stamped creation time (ISO, Z); used only to accept a late order made before a licence lock. */
   createdAt?: string;
+  /** fiscal (default), training or non_fiscal: set while the till is in training mode. */
+  receiptKind?: string | null;
 }
 
 /** Shape of the payload sent for `order.item_added.offline` events (see Site Gateway's
@@ -159,7 +161,18 @@ interface OrderPaymentRecordedOfflinePayload {
   /** Split by items: which lines of the bill this one tender pays (sum = amountMinor). Absent or
    * empty = the old whole-amount payment. Older clouds ignore the field. */
   allocations?: Array<{ orderItemId: string; amountMinor: number }> | null;
+  /** What the closing receipt of the bill was: fiscal (default), training or non_fiscal. Older
+   * gateways omit it, which means fiscal. */
+  receiptKind?: string | null;
 }
+
+/** Payload of `fiscal.training_closed`: the location's first real fiscal receipt was issued. */
+interface FiscalTrainingClosedPayload {
+  closedAt: string;
+  firstDocumentId?: string | null;
+}
+
+const RECEIPT_KINDS = ['fiscal', 'training', 'non_fiscal'] as const;
 
 /** Shape of the payload sent for `order.payment_voided.offline` (Site Gateway's
  * LocalOrderService.voidPayment). */
@@ -179,6 +192,8 @@ interface OrderItemVoidedOfflinePayload extends OfflineVoidActor {
   locationId?: string;
   employeeId?: string | null;
   reason?: string | null;
+  /** Only when this void closed the bill: fiscal, training or non_fiscal. */
+  receiptKind?: string | null;
   /** Whether the item was already sent to the kitchen when the gateway voided it. */
   wasSent?: boolean;
 }
@@ -400,6 +415,8 @@ export class SyncService {
         return this.applyOrderPaymentVoidedOffline(tenantId, deviceId, dto);
       case 'order.item_voided.offline':
         return this.applyOrderItemVoidedOffline(tenantId, deviceId, dto);
+      case 'fiscal.training_closed':
+        return this.applyFiscalTrainingClosed(tenantId, deviceId, dto, deviceLocationId);
       case 'fiscal.document.created':
       case 'fiscal.document.failed':
         return this.applyFiscalDocument(tenantId, deviceId, dto, deviceLocationId);
@@ -546,6 +563,144 @@ export class SyncService {
   }
 
   /**
+   * Marks the order with the kind of receipt the gateway says it was closed with.
+   *  - No kind: nothing is known, nothing changes (partial payments, older gateways).
+   *  - Unknown kind: ignored with a warning, so a newer gateway never stalls an outbox that carries
+   *    money; the bill stays as it was.
+   *  - fiscal: the bill was fiscalized, so it counts, even if it was opened in training mode.
+   *  - training / non_fiscal: refused when the cloud already holds a real fiscal document for this
+   *    bill, and training also when it was rung up after the location's training mode closed for good. A refusal
+   *    never drops the payment: it is recorded, the bill counts as fiscal and an audit row says why.
+   */
+  private async markReceiptKind(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    orderId: string,
+    kind: string | null | undefined
+  ): Promise<void> {
+    if (!kind) return;
+    if (!(RECEIPT_KINDS as readonly string[]).includes(kind)) {
+      this.logger.warn(`Ignoring unknown receiptKind ${kind} on order ${orderId}`);
+      return;
+    }
+    const mine = and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId));
+    const setKind = (value: string) =>
+      this.db
+        .update(schema.orders)
+        .set({ receiptKind: value })
+        .where(and(mine, sql`${schema.orders.receiptKind} <> ${value}`));
+    if (kind === 'fiscal') {
+      await setKind('fiscal');
+      return;
+    }
+    const [order] = await this.db
+      .select({ locationId: schema.orders.locationId })
+      .from(schema.orders)
+      .where(mine)
+      .limit(1);
+    if (!order) return;
+    const conflict = await this.receiptKindConflict(
+      tenantId,
+      orderId,
+      order.locationId,
+      kind,
+      dto.occurredAt
+    );
+    if (!conflict) {
+      await setKind(kind);
+      return;
+    }
+    await setKind('fiscal');
+    this.logger.warn(`Refused receiptKind ${kind} on order ${orderId}: ${conflict}`);
+    await this.db.insert(schema.auditLogs).values({
+      tenantId,
+      actorType: 'device',
+      actorId: deviceId,
+      action: 'sync.receipt_kind_refused',
+      resourceType: 'order',
+      resourceId: orderId,
+      metadata: { eventId: dto.eventId, eventType: dto.eventType, kind, reason: conflict },
+    });
+  }
+
+  private async receiptKindConflict(
+    tenantId: string,
+    orderId: string,
+    locationId: string,
+    kind: string,
+    occurredAt: string | undefined
+  ): Promise<string | null> {
+    const [doc] = await this.db
+      .select({ id: schema.fiscalDocuments.id })
+      .from(schema.fiscalDocuments)
+      .where(
+        and(
+          eq(schema.fiscalDocuments.tenantId, tenantId),
+          eq(schema.fiscalDocuments.orderId, orderId),
+          eq(schema.fiscalDocuments.status, 'succeeded'),
+          sql`${schema.fiscalDocuments.invoiceType} <> 'Training'`
+        )
+      )
+      .limit(1);
+    if (doc) return 'order_already_fiscalized';
+    if (kind !== 'training') return null;
+    const [closed] = await this.db
+      .select({ at: schema.fiscalLocationSettings.fiscalTrainingClosedAt })
+      .from(schema.fiscalLocationSettings)
+      .where(
+        and(
+          eq(schema.fiscalLocationSettings.tenantId, tenantId),
+          eq(schema.fiscalLocationSettings.locationId, locationId)
+        )
+      )
+      .limit(1);
+    if (!closed?.at) return null;
+    // A training bill rung up BEFORE the first real receipt may reach the cloud after it (offline
+    // outbox); that one is legitimate. Anything stamped at or after the closing, or without a
+    // usable time, is refused.
+    const at = occurredAt ? new Date(occurredAt).getTime() : NaN;
+    return at < closed.at.getTime() ? null : 'training_closed_for_location';
+  }
+
+  /**
+   * The location's first real fiscal receipt (the gateway closes its training mode with it). Written
+   * once and never changed: a redelivery or a second event leaves the stored value alone, and the
+   * location is the device's own, never a body field. The gateway checks this value before it lets
+   * training mode be switched on again, so it must outlive the gateway's local copy.
+   */
+  private async applyFiscalTrainingClosed(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    deviceLocationId?: string
+  ): Promise<ApplyOutcome> {
+    const payload = dto.payload as unknown as FiscalTrainingClosedPayload;
+    const closedAt = new Date(payload?.closedAt);
+    if (!deviceLocationId || Number.isNaN(closedAt.getTime())) {
+      return { rejected: 'invalid_training_closed' };
+    }
+    const t = schema.fiscalLocationSettings;
+    await this.db
+      .insert(t)
+      .values({
+        tenantId,
+        locationId: deviceLocationId,
+        fiscalTrainingClosedAt: closedAt,
+        fiscalTrainingFirstDocumentId: payload.firstDocumentId ?? null,
+      })
+      .onConflictDoUpdate({
+        target: [t.tenantId, t.locationId],
+        set: {
+          fiscalTrainingClosedAt: closedAt,
+          fiscalTrainingFirstDocumentId: payload.firstDocumentId ?? null,
+        },
+        setWhere: sql`${t.fiscalTrainingClosedAt} IS NULL`,
+      });
+    return {};
+  }
+
+  /**
    * A storno event names its approver (`approved_by_employee_id`) next to the raw approval token.
    * The approver is mirrored only when the token verifies for exactly that approver and the
    * document's employee as requester; anything else mirrors the document WITHOUT an approver,
@@ -601,8 +756,7 @@ export class SyncService {
    * createdAt: refuse (the gateway keeps the event queued). A gateway that lies about createdAt
    * can still claim a time inside a lock window it was not offline for.
    */
-  private madeBeforeTheLock(createdAt: unknown, licence: RequestLicence): boolean {
-    if (licence.state !== 'EXPIRED' || !licence.lockedSince) return false;
+  private madeBeforeTheLock(createdAt: unknown, lockedSince: Date): createdAt is string {
     if (
       typeof createdAt !== 'string' ||
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(createdAt)
@@ -611,7 +765,7 @@ export class SyncService {
     }
     const at = Date.parse(createdAt);
     if (Number.isNaN(at) || at < Date.UTC(2020, 0, 1) || at > Date.now()) return false;
-    return at + 1000 < licence.lockedSince.getTime();
+    return at + 1000 < lockedSince.getTime();
   }
 
   /**
@@ -630,6 +784,7 @@ export class SyncService {
   ): Promise<void> {
     const payload = dto.payload as unknown as OrderCreatedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+    let lateAcceptance: { createdAt: string; lockedSince: string } | undefined;
 
     // Owner ruling: what exists is finished, new work is locked. A NEW bill is refused with 402
     // under an expiry or a block (the gateway keeps it queued and resends it once the licence is
@@ -642,8 +797,13 @@ export class SyncService {
           .from(schema.orders)
           .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)))
           .limit(1);
-        if (!known && !this.madeBeforeTheLock((dto.payload as any)?.createdAt, licence))
-          throw licenceRefusal(licence);
+        if (!known) {
+          const { lockedSince } = licence;
+          if (!lockedSince || !this.madeBeforeTheLock(payload.createdAt, lockedSince)) {
+            throw licenceRefusal(licence);
+          }
+          lateAcceptance = { createdAt: payload.createdAt, lockedSince: lockedSince.toISOString() };
+        }
       }
     }
 
@@ -678,7 +838,27 @@ export class SyncService {
         currency: payload.currency,
         note: payload.note ?? undefined,
         businessDate: payload.businessDate,
+        onCreated: lateAcceptance
+          ? async (tx) => {
+              await tx.insert(schema.auditLogs).values({
+                tenantId,
+                actorType: 'device',
+                actorId: deviceId,
+                action: 'order_accepted_late',
+                resourceType: 'order',
+                resourceId: clientOrderId,
+                locationId: payload.locationId,
+                metadata: {
+                  ...lateAcceptance,
+                  eventId: dto.eventId,
+                  claimedGatewayId: dto.gatewayId,
+                },
+              });
+            }
+          : undefined,
       });
+      // A bill opened in training mode is marked from the start, so an unpaid one never counts either.
+      await this.markReceiptKind(tenantId, deviceId, dto, clientOrderId, payload.receiptKind);
     } catch (error) {
       this.logger.error(
         `Failed to apply order.created.offline for clientOrderId=${clientOrderId}: ${
@@ -866,6 +1046,8 @@ export class SyncService {
         // overlapping sync payment is recorded (and logged) instead of rejected.
         enforceRemaining: false,
       });
+      // The closing payment names the kind; earlier partial payments follow the order, so they are re-booked with it.
+      await this.markReceiptKind(tenantId, deviceId, dto, clientOrderId, payload.receiptKind);
     } catch (error) {
       this.logger.error(
         `Failed to apply order.payment_recorded.offline for clientOrderId=${clientOrderId} clientPaymentId=${clientPaymentId}: ${
@@ -984,6 +1166,8 @@ export class SyncService {
         // the gateway's sent event preceded this void and the claim is wrong.
         allowSent: wasSent,
       });
+      // Present only when this void closed the bill (it was reduced to what is already paid).
+      await this.markReceiptKind(tenantId, deviceId, dto, clientOrderId, payload.receiptKind);
       return {};
     } catch (error) {
       if (error instanceof OrderNotOpenError) {

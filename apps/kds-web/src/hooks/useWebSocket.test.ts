@@ -1,13 +1,20 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useKDSStore } from '@/stores/kdsStore';
-import { openAuthenticatedWebSocket } from '@/utils/wsAuth';
-import { useWebSocket } from './useWebSocket';
+import { openAuthenticatedWebSocket, openLocalWebSocket } from '@/utils/wsAuth';
+import { servedByGateway } from '@/utils/gatewayMode';
+import { fetchWsTicket } from '@/utils/sessionAuth';
+import { LOCAL_CLOUD_RETRY_MS, useWebSocket } from './useWebSocket';
 
 vi.mock('@/utils/wsAuth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/utils/wsAuth')>();
-  return { ...actual, openAuthenticatedWebSocket: vi.fn() };
+  return { ...actual, openAuthenticatedWebSocket: vi.fn(), openLocalWebSocket: vi.fn() };
 });
+vi.mock('@/utils/gatewayMode', () => ({ servedByGateway: vi.fn(() => false) }));
+vi.mock('@/utils/sessionAuth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/sessionAuth')>()),
+  fetchWsTicket: vi.fn(),
+}));
 
 class FakeWebSocket {
   static OPEN = 1;
@@ -52,6 +59,114 @@ beforeEach(() => {
   useKDSStore.setState({ wsConnected: false, isConnected: false } as Partial<
     ReturnType<typeof useKDSStore.getState>
   >);
+});
+
+describe('useWebSocket on the gateway local socket (T-044)', () => {
+  const localSocket = vi.mocked(openLocalWebSocket);
+
+  beforeEach(() => {
+    vi.mocked(servedByGateway).mockReturnValue(true);
+    vi.mocked(fetchWsTicket).mockReset();
+    localSocket.mockReset();
+    localSocket.mockImplementation(async (url) => ({
+      socket: new FakeWebSocket(url.replace('/ws/kds', '/ws/kds-local')) as unknown as WebSocket,
+      ticket: 'gw-ticket',
+    }));
+    useKDSStore.setState({ wsLocal: false } as never);
+  });
+
+  afterEach(() => {
+    vi.mocked(servedByGateway).mockReturnValue(false);
+  });
+
+  it('a lost cloud link opens the local socket; wsLocal only after its first frame', async () => {
+    openSocket.mockRejectedValue(new TypeError('Failed to fetch'));
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds' }));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    expect(FakeWebSocket.instances[0]!.url).toBe('ws://app/ws/kds-local');
+    act(() => FakeWebSocket.instances[0]!.open());
+    expect(useKDSStore.getState().wsLocal).toBe(false);
+    expect(useKDSStore.getState().wsConnected).toBe(false);
+    act(() =>
+      FakeWebSocket.instances[0]!.onmessage?.({ data: '{"type":"board:sync"}' } as MessageEvent)
+    );
+    expect(useKDSStore.getState().wsLocal).toBe(true);
+    expect(useKDSStore.getState().wsConnected).toBe(true);
+  });
+
+  it('a failure that is not a lost link does not fall back to the local socket', async () => {
+    openSocket.mockRejectedValue({ response: { status: 403, data: {} } });
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 60_000 }));
+    await act(async () => Promise.resolve());
+    expect(localSocket).not.toHaveBeenCalled();
+  });
+
+  it('without a gateway there is no local socket either', async () => {
+    vi.mocked(servedByGateway).mockReturnValue(false);
+    openSocket.mockRejectedValue(new TypeError('Failed to fetch'));
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 60_000 }));
+    await act(async () => Promise.resolve());
+    expect(localSocket).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['403', { response: { status: 403, data: {} } }],
+    ['423', { response: { status: 423, data: {} } }],
+    [
+      'TERMINAL_PENDING',
+      { response: { status: 503, data: { error: { code: 'TERMINAL_PENDING' } } } },
+    ],
+  ])(
+    'a %s answer on the 30 s probe leaves the local socket and drops the live flags',
+    async (_n, refusal) => {
+      vi.useFakeTimers();
+      openSocket.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      openSocket.mockRejectedValue(refusal);
+      vi.mocked(fetchWsTicket).mockRejectedValue(refusal);
+      renderHook(() => useWebSocket({ url: 'ws://app/ws/kds', reconnectInterval: 60_000 }));
+      await act(async () => Promise.resolve());
+      act(() => FakeWebSocket.instances[0]!.open());
+      act(() =>
+        FakeWebSocket.instances[0]!.onmessage?.({ data: '{"type":"board:sync"}' } as MessageEvent)
+      );
+      expect(useKDSStore.getState().wsLocal).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LOCAL_CLOUD_RETRY_MS);
+      });
+      expect(useKDSStore.getState().wsLocal).toBe(false);
+      expect(useKDSStore.getState().wsConnected).toBe(false);
+      expect(FakeWebSocket.instances[0]!.readyState).toBe(3);
+      expect(localSocket).toHaveBeenCalledTimes(1); // the refusal did not fall back to local again
+    }
+  );
+
+  it('tries the cloud every 30 s and moves over once a ticket comes back', async () => {
+    vi.useFakeTimers();
+    openSocket.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    vi.mocked(fetchWsTicket).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    vi.mocked(fetchWsTicket).mockResolvedValue('cloud-ticket');
+    renderHook(() => useWebSocket({ url: 'ws://app/ws/kds' }));
+    await act(async () => Promise.resolve());
+    act(() => FakeWebSocket.instances[0]!.open());
+    act(() =>
+      FakeWebSocket.instances[0]!.onmessage?.({ data: '{"type":"board:sync"}' } as MessageEvent)
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCAL_CLOUD_RETRY_MS);
+    });
+    // First probe failed: still on the local socket, no new socket yet.
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(useKDSStore.getState().wsLocal).toBe(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LOCAL_CLOUD_RETRY_MS);
+    });
+    // Second probe worked: the cloud socket is opened.
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(FakeWebSocket.instances[1]!.url).toBe('ws://app/ws/kds');
+    // The local socket is gone: the header must not keep claiming it is live.
+    expect(useKDSStore.getState().wsLocal).toBe(false);
+    expect(useKDSStore.getState().wsConnected).toBe(false);
+  });
 });
 
 describe('useWebSocket', () => {

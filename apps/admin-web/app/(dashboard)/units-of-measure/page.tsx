@@ -12,6 +12,7 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import { PageHeader } from '@/components/PageHeader';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { UNIT_TYPE_LABELS, formatQuantity, unitTypeLabel } from '@/lib/money';
 import type { CreateUnitOfMeasureDto, UnitOfMeasure } from '@/types';
 
@@ -100,24 +101,28 @@ export default function UnitsOfMeasurePage() {
   }
 
   return (
-    <div>
+    <>
       <PageHeader
         title="Jedinice mere"
         actions={
           canManage && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditing(null);
-                setShowForm((open) => !open);
-              }}
-              className="btn-primary min-h-11"
-            >
-              {showForm ? 'Zatvori' : 'Nova jedinica mere'}
-            </button>
+            <WriteLock active={!showForm}>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(null);
+                  setShowForm((open) => !open);
+                }}
+                className="btn-primary min-h-11"
+              >
+                {showForm ? 'Zatvori' : 'Nova jedinica mere'}
+              </button>
+            </WriteLock>
           )
         }
       />
+
+      <WriteLockNotice />
 
       {error && (
         <p id="unit-error" role="alert" className="mb-4 text-sm text-red-700 dark:text-red-400">
@@ -126,80 +131,82 @@ export default function UnitsOfMeasurePage() {
       )}
 
       {canManage && showForm && (
-        <form
-          key={editing?.id ?? 'create'}
-          onSubmit={onSubmit}
-          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
-        >
-          <input
-            name="code"
-            aria-label="Kod"
-            aria-invalid={invalid.includes('code') || undefined}
-            aria-describedby={invalid.includes('code') ? 'unit-error' : undefined}
-            defaultValue={editing?.code ?? ''}
-            required
-            placeholder="Kod (npr. kg, g, pcs)"
-            className={inputClass}
-          />
-          <input
-            name="name"
-            aria-label="Naziv"
-            aria-invalid={invalid.includes('name') || undefined}
-            aria-describedby={invalid.includes('name') ? 'unit-error' : undefined}
-            defaultValue={editing?.name ?? ''}
-            required
-            placeholder="Naziv (npr. Kilogram)"
-            className={inputClass}
-          />
-          <input
-            name="abbreviation"
-            aria-label="Skraćenica"
-            aria-invalid={invalid.includes('abbreviation') || undefined}
-            aria-describedby={invalid.includes('abbreviation') ? 'unit-error' : undefined}
-            defaultValue={editing?.abbreviation ?? ''}
-            required
-            placeholder="Skraćenica (npr. kg)"
-            className={inputClass}
-          />
-          {editing ? (
-            <p className="rounded border px-3 py-2 dark:border-gray-600 dark:text-gray-200">
-              Tip: {editing.type ? unitTypeLabel(editing.type) : '—'}
-            </p>
-          ) : (
-            <select name="type" defaultValue="count" aria-label="Tip" className={inputClass}>
-              {Object.entries(UNIT_TYPE_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          )}
-          <input
-            name="baseUnitId"
-            aria-label="Bazna jedinica mere (ID)"
-            defaultValue={editing?.baseUnitId ?? ''}
-            placeholder="Bazna jedinica mere (ID)"
-            className={inputClass}
-          />
-          <input
-            name="conversionFactor"
-            aria-label="Faktor konverzije"
-            type="number"
-            step="any"
-            defaultValue={
-              editing?.conversionFactorToBase
-                ? trimTrailingZeros(String(editing.conversionFactorToBase))
-                : ''
-            }
-            placeholder="Faktor konverzije"
-            className={inputClass}
-          />
-          <div className="md:col-span-2">
-            <button type="submit" className="btn-primary min-h-11">
-              {editing ? 'Sačuvaj izmene' : 'Kreiraj jedinicu mere'}
-            </button>
-          </div>
-        </form>
+        <WriteLock>
+          <form
+            key={editing?.id ?? 'create'}
+            onSubmit={onSubmit}
+            className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
+          >
+            <input
+              name="code"
+              aria-label="Kod"
+              aria-invalid={invalid.includes('code') || undefined}
+              aria-describedby={invalid.includes('code') ? 'unit-error' : undefined}
+              defaultValue={editing?.code ?? ''}
+              required
+              placeholder="Kod (npr. kg, g, pcs)"
+              className={inputClass}
+            />
+            <input
+              name="name"
+              aria-label="Naziv"
+              aria-invalid={invalid.includes('name') || undefined}
+              aria-describedby={invalid.includes('name') ? 'unit-error' : undefined}
+              defaultValue={editing?.name ?? ''}
+              required
+              placeholder="Naziv (npr. Kilogram)"
+              className={inputClass}
+            />
+            <input
+              name="abbreviation"
+              aria-label="Skraćenica"
+              aria-invalid={invalid.includes('abbreviation') || undefined}
+              aria-describedby={invalid.includes('abbreviation') ? 'unit-error' : undefined}
+              defaultValue={editing?.abbreviation ?? ''}
+              required
+              placeholder="Skraćenica (npr. kg)"
+              className={inputClass}
+            />
+            {editing ? (
+              <p className="rounded border px-3 py-2 dark:border-gray-600 dark:text-gray-200">
+                Tip: {editing.type ? unitTypeLabel(editing.type) : '—'}
+              </p>
+            ) : (
+              <select name="type" defaultValue="count" aria-label="Tip" className={inputClass}>
+                {Object.entries(UNIT_TYPE_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
+            <input
+              name="baseUnitId"
+              aria-label="Bazna jedinica mere (ID)"
+              defaultValue={editing?.baseUnitId ?? ''}
+              placeholder="Bazna jedinica mere (ID)"
+              className={inputClass}
+            />
+            <input
+              name="conversionFactor"
+              aria-label="Faktor konverzije"
+              type="number"
+              step="any"
+              defaultValue={
+                editing?.conversionFactorToBase
+                  ? trimTrailingZeros(String(editing.conversionFactorToBase))
+                  : ''
+              }
+              placeholder="Faktor konverzije"
+              className={inputClass}
+            />
+            <div className="md:col-span-2">
+              <button type="submit" className="btn-primary min-h-11">
+                {editing ? 'Sačuvaj izmene' : 'Kreiraj jedinicu mere'}
+              </button>
+            </div>
+          </form>
+        </WriteLock>
       )}
 
       <div className="overflow-x-auto admin-card">
@@ -258,7 +265,7 @@ export default function UnitsOfMeasurePage() {
                   <td className="px-4 py-3">{formatQuantity(unit.conversionFactorToBase)}</td>
                   <td className="px-4 py-3 text-right">
                     {canManage && (
-                      <>
+                      <WriteLock>
                         <button
                           type="button"
                           aria-label={`Uredi ${unit.name}`}
@@ -278,7 +285,7 @@ export default function UnitsOfMeasurePage() {
                         >
                           Obriši
                         </button>
-                      </>
+                      </WriteLock>
                     )}
                   </td>
                 </tr>
@@ -287,6 +294,6 @@ export default function UnitsOfMeasurePage() {
           </table>
         )}
       </div>
-    </div>
+    </>
   );
 }

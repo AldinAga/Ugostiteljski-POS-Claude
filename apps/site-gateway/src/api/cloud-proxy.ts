@@ -245,6 +245,89 @@ export function rewriteSetCookie(cookie: string): string {
 export const DEFAULT_CLOUD_READ_TIMEOUT_MS = 20_000;
 export const DEFAULT_CLOUD_WRITE_TIMEOUT_MS = 28_000;
 
+export interface TerminalLinkChecks {
+  linkRevoked: () => boolean;
+  offlineLinkPossible: () => boolean;
+  offlineLinkMisses: (deviceId: string) => number;
+}
+
+export interface TerminalLinkRefusal {
+  status: 401 | 503;
+  code: 'DEVICE_UNAUTHORIZED' | 'TERMINAL_NOT_LINKED' | 'TERMINAL_PENDING';
+  message: string;
+}
+
+/**
+ * Whether this terminal may use the cloud-bound routes right now, or why not. The proxy's onRequest
+ * hook and the kitchen socket (api/kds-local-socket.ts) both call it, so a screen the REST routes
+ * refuse (gateway replaced, terminal still pending or never linked) gets no socket either.
+ * The order matters: a revoked gateway answers before anything else.
+ */
+export function judgeTerminalLink(
+  device: FastifyRequest['device'],
+  checks: TerminalLinkChecks
+): TerminalLinkRefusal | null {
+  if (checks.linkRevoked()) {
+    // First, before anything else: forwarding would send the dead gateway credential to the
+    // cloud on every poll, where it only counts as a failure. TERMINAL_NOT_LINKED makes a
+    // till and a kitchen screen drop their credential and show the approval screen.
+    return { status: 503, code: 'TERMINAL_NOT_LINKED', message: GATEWAY_UNLINKED_MESSAGE };
+  }
+  if (!device) {
+    return {
+      status: 401,
+      code: 'DEVICE_UNAUTHORIZED',
+      message: 'Valid X-Device-ID and X-Device-Credential headers are required',
+    };
+  }
+  if (
+    !device.cloudDeviceId &&
+    device.origin === 'local' &&
+    (device.deviceType === 'pos' || device.deviceType === 'kds') &&
+    UUID.test(device.id)
+  ) {
+    // Approved on a till while the internet was down. It is only "pending" while a link
+    // can still come: a heartbeat worker that is running and not revoked will report the row,
+    // and the cloud lists it. Otherwise the wait would be a promise nobody can keep.
+    if (!checks.offlineLinkPossible()) {
+      return {
+        status: 503,
+        code: 'TERMINAL_NOT_LINKED',
+        message:
+          'Ovaj uređaj ne može da se poveže sa oblakom jer gateway nije povezan sa oblakom. Povežite gateway, pa zatražite odobrenje ponovo.',
+      };
+    }
+    if (checks.offlineLinkMisses(device.id) >= OFFLINE_LINK_MAX_MISSES) {
+      // The cloud answered several heartbeats without listing it (an id it already holds is
+      // never taken over). Treated as a rejection, so the screen goes back to asking for approval.
+      return {
+        status: 503,
+        code: 'TERMINAL_NOT_LINKED',
+        message:
+          'Oblak nije prihvatio ovaj uređaj. Zatražite odobrenje ponovo i odobrite ga u Upravljanju lokalom → Povezivanje restorana.',
+      };
+    }
+    // Not a dead terminal, so the code differs from TERMINAL_NOT_LINKED (which makes a till
+    // drop its credential).
+    return {
+      status: 503,
+      code: 'TERMINAL_PENDING',
+      message: 'Uređaj se još povezuje sa oblakom. Sačekajte malo.',
+    };
+  }
+  if (!device.cloudDeviceId) {
+    // Paired on this gateway only (before cloud pairing existed): the cloud has no such
+    // terminal, so forwarding would be refused there with a confusing error. Say so here.
+    return {
+      status: 503,
+      code: 'TERMINAL_NOT_LINKED',
+      message:
+        'Ovaj uređaj nije povezan sa oblakom. Zatražite odobrenje ponovo; vlasnik ili menadžer ga odobri u Upravljanju lokalom → Povezivanje restorana.',
+    };
+  }
+  return null;
+}
+
 export async function registerCloudProxy(
   gateway: FastifyInstance,
   options: CloudProxyOptions
@@ -299,70 +382,15 @@ export async function registerCloudProxy(
       return reply.send(error);
     });
     scope.addHook('onRequest', async (request, reply) => {
-      if (linkRevoked()) {
-        // First, before anything else: forwarding would send the dead gateway credential to the
-        // cloud on every poll, where it only counts as a failure. TERMINAL_NOT_LINKED makes a
-        // till and a kitchen screen drop their credential and show the approval screen.
+      const refusal = judgeTerminalLink(request.device, {
+        linkRevoked,
+        offlineLinkPossible,
+        offlineLinkMisses,
+      });
+      if (refusal) {
         return reply
-          .status(503)
-          .send({ error: { code: 'TERMINAL_NOT_LINKED', message: GATEWAY_UNLINKED_MESSAGE } });
-      }
-      if (!request.device) {
-        return reply.status(401).send({
-          error: {
-            code: 'DEVICE_UNAUTHORIZED',
-            message: 'Valid X-Device-ID and X-Device-Credential headers are required',
-          },
-        });
-      }
-      if (
-        !request.device.cloudDeviceId &&
-        request.device.origin === 'local' &&
-        (request.device.deviceType === 'pos' || request.device.deviceType === 'kds') &&
-        UUID.test(request.device.id)
-      ) {
-        // Approved on a till while the internet was down. It is only "pending" while a link
-        // can still come: a heartbeat worker that is running and not revoked will report the row,
-        // and the cloud lists it. Otherwise the wait would be a promise nobody can keep.
-        if (!offlineLinkPossible()) {
-          return reply.status(503).send({
-            error: {
-              code: 'TERMINAL_NOT_LINKED',
-              message:
-                'Ovaj uređaj ne može da se poveže sa oblakom jer gateway nije povezan sa oblakom. Povežite gateway, pa zatražite odobrenje ponovo.',
-            },
-          });
-        }
-        if (offlineLinkMisses(request.device.id) >= OFFLINE_LINK_MAX_MISSES) {
-          // The cloud answered several heartbeats without listing it (an id it already holds is
-          // never taken over). Treated as a rejection, so the screen goes back to asking for approval.
-          return reply.status(503).send({
-            error: {
-              code: 'TERMINAL_NOT_LINKED',
-              message:
-                'Oblak nije prihvatio ovaj uređaj. Zatražite odobrenje ponovo i odobrite ga u Upravljanju lokalom → Povezivanje restorana.',
-            },
-          });
-        }
-        // Not a dead terminal, so the code differs from TERMINAL_NOT_LINKED (which makes a till
-        // drop its credential).
-        return reply.status(503).send({
-          error: {
-            code: 'TERMINAL_PENDING',
-            message: 'Uređaj se još povezuje sa oblakom. Sačekajte malo.',
-          },
-        });
-      }
-      if (!request.device.cloudDeviceId) {
-        // Paired on this gateway only (before cloud pairing existed): the cloud has no such
-        // terminal, so forwarding would be refused there with a confusing error. Say so here.
-        return reply.status(503).send({
-          error: {
-            code: 'TERMINAL_NOT_LINKED',
-            message:
-              'Ovaj uređaj nije povezan sa oblakom. Zatražite odobrenje ponovo; vlasnik ili menadžer ga odobri u Upravljanju lokalom → Povezivanje restorana.',
-          },
-        });
+          .status(refusal.status)
+          .send({ error: { code: refusal.code, message: refusal.message } });
       }
       if (
         judgeOrigin(

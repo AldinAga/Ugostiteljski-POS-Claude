@@ -203,6 +203,7 @@ describe('FiscalizationService', () => {
       const service = new FiscalizationService(db, logger, {
         provider,
         maxAttempts: 2,
+        outageRetries: 0,
         baseBackoffMs: 0,
       });
       const first = await service.issue(baseIssueInput());

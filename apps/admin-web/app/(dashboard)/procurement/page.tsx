@@ -30,6 +30,7 @@ import type { ReceiveSubmit } from '@/types/procurement';
 import StockCountsTab from '@/components/stockcount/StockCountsTab';
 import ReorderSuggestions from '@/components/procurement/ReorderSuggestions';
 import { PageHeader } from '@/components/PageHeader';
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { formatMinorAmount } from '@/lib/money';
 
 const PO_STATUS: Record<string, string> = {
@@ -179,6 +180,7 @@ export default function ProcurementPage() {
         ))}
       </div>
 
+      <WriteLockNotice />
       {error && (
         <p role="alert" className="mb-4 text-sm text-red-600 dark:text-red-400">
           {error}
@@ -193,118 +195,123 @@ export default function ProcurementPage() {
       {tab === 'orders' && (
         <div className="space-y-6">
           {canCreatePo && (
-            <form onSubmit={onCreateOrder} className="space-y-3 admin-card p-6">
-              <h2 className="font-semibold text-gray-900 dark:text-white">Nova narudžbenica</h2>
-              <div className="grid gap-3 md:grid-cols-3 md:items-end md:[&>select]:mb-5">
-                <select
-                  name="supplierId"
-                  aria-label="Dobavljač"
-                  className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-                >
-                  <option value="">Dobavljač</option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  name="warehouseId"
-                  aria-label="Skladište"
-                  className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-                >
-                  <option value="">Skladište</option>
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
-                    </option>
-                  ))}
-                </select>
-                <div className="flex flex-col">
-                  <label
-                    htmlFor="po-expected-delivery"
-                    className="mb-1 text-xs text-gray-500 dark:text-gray-400"
-                  >
-                    Očekivana isporuka
-                  </label>
-                  <DateField
-                    key={orderFormVersion}
-                    id="po-expected-delivery"
-                    name="expectedDeliveryDate"
-                    optional
-                  />
-                </div>
-              </div>
-              {lines.map((line, index) => (
-                <div key={index} className="grid gap-3 md:grid-cols-3">
+            <WriteLock>
+              <form onSubmit={onCreateOrder} className="space-y-3 admin-card p-6">
+                <h2 className="font-semibold text-gray-900 dark:text-white">Nova narudžbenica</h2>
+                <div className="grid gap-3 md:grid-cols-3 md:items-end md:[&>select]:mb-5">
                   <select
-                    value={line.inventoryProductId}
-                    aria-label={`Artikal, stavka ${index + 1}`}
-                    onChange={(e) => {
-                      const next = [...lines];
-                      next[index] = { ...next[index], inventoryProductId: e.target.value };
-                      setLines(next);
-                    }}
+                    name="supplierId"
+                    aria-label="Dobavljač"
                     className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
                   >
-                    <option value="">Artikal</option>
-                    {productOptions.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
+                    <option value="">Dobavljač</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
                       </option>
                     ))}
                   </select>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={line.quantity}
-                    onChange={(e) => {
-                      const next = [...lines];
-                      next[index] = { ...next[index], quantity: Number(e.target.value) };
-                      setLines(next);
-                    }}
+                  <select
+                    name="warehouseId"
+                    aria-label="Skladište"
                     className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-                    placeholder="Količina"
-                    aria-label={`Količina, stavka ${index + 1}`}
-                  />
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={line.unitCostMinor}
-                    onChange={(e) => {
-                      const next = [...lines];
-                      next[index] = { ...next[index], unitCostMinor: Number(e.target.value) };
-                      setLines(next);
-                    }}
-                    className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-                    placeholder="Cena (minor)"
-                    aria-label={`Cena po jedinici (minor), stavka ${index + 1}`}
-                  />
+                  >
+                    <option value="">Skladište</option>
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex flex-col">
+                    <label
+                      htmlFor="po-expected-delivery"
+                      className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                    >
+                      Očekivana isporuka
+                    </label>
+                    <DateField
+                      key={orderFormVersion}
+                      id="po-expected-delivery"
+                      name="expectedDeliveryDate"
+                      optional
+                    />
+                  </div>
                 </div>
-              ))}
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLines([...lines, { inventoryProductId: '', quantity: 1, unitCostMinor: 0 }])
-                  }
-                  className="min-h-11 rounded border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:focus-visible:ring-primary-500"
-                >
-                  Dodaj stavku
-                </button>
-                <button type="submit" className="btn-primary">
-                  Kreiraj nacrt
-                </button>
-              </div>
-              <input
-                name="note"
-                aria-label="Napomena"
-                placeholder="Napomena"
-                className="w-full rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
-              />
-            </form>
+                {lines.map((line, index) => (
+                  <div key={index} className="grid gap-3 md:grid-cols-3">
+                    <select
+                      value={line.inventoryProductId}
+                      aria-label={`Artikal, stavka ${index + 1}`}
+                      onChange={(e) => {
+                        const next = [...lines];
+                        next[index] = { ...next[index], inventoryProductId: e.target.value };
+                        setLines(next);
+                      }}
+                      className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                    >
+                      <option value="">Artikal</option>
+                      {productOptions.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={line.quantity}
+                      onChange={(e) => {
+                        const next = [...lines];
+                        next[index] = { ...next[index], quantity: Number(e.target.value) };
+                        setLines(next);
+                      }}
+                      className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                      placeholder="Količina"
+                      aria-label={`Količina, stavka ${index + 1}`}
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={line.unitCostMinor}
+                      onChange={(e) => {
+                        const next = [...lines];
+                        next[index] = { ...next[index], unitCostMinor: Number(e.target.value) };
+                        setLines(next);
+                      }}
+                      className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                      placeholder="Cena (minor)"
+                      aria-label={`Cena po jedinici (minor), stavka ${index + 1}`}
+                    />
+                  </div>
+                ))}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLines([
+                        ...lines,
+                        { inventoryProductId: '', quantity: 1, unitCostMinor: 0 },
+                      ])
+                    }
+                    className="min-h-11 rounded border px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:border-gray-600 dark:focus-visible:ring-primary-500"
+                  >
+                    Dodaj stavku
+                  </button>
+                  <button type="submit" className="btn-primary">
+                    Kreiraj nacrt
+                  </button>
+                </div>
+                <input
+                  name="note"
+                  aria-label="Napomena"
+                  placeholder="Napomena"
+                  className="w-full rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                />
+              </form>
+            </WriteLock>
           )}
 
           <div className="admin-card p-4">
@@ -363,40 +370,42 @@ export default function ProcurementPage() {
                         <td>{PO_STATUS[order.status] ?? order.status}</td>
                         <td>{formatMinorAmount(order.totalMinor)}</td>
                         <td className="space-x-2 text-right">
-                          {canSubmitPo && order.status === 'draft' && (
-                            <button
-                              type="button"
-                              className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
-                              aria-label={`Pošalji narudžbenicu #${order.orderNumber}`}
-                              onClick={() => runAction('submit', order)}
-                            >
-                              Pošalji
-                            </button>
-                          )}
-                          {canReceivePo && RECEIVABLE_STATUSES.includes(order.status) && (
-                            <button
-                              type="button"
-                              className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
-                              aria-label={`Primi robu za narudžbenicu #${order.orderNumber}`}
-                              onClick={() => {
-                                setReceiveError(null);
-                                setSuccess(null);
-                                setReceiving(order);
-                              }}
-                            >
-                              Primi
-                            </button>
-                          )}
-                          {canCancelPo && !['received', 'cancelled'].includes(order.status) && (
-                            <button
-                              type="button"
-                              className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-red-600 dark:text-red-400"
-                              aria-label={`Otkaži narudžbenicu #${order.orderNumber}`}
-                              onClick={() => runAction('cancel', order)}
-                            >
-                              Otkaži
-                            </button>
-                          )}
+                          <WriteLock>
+                            {canSubmitPo && order.status === 'draft' && (
+                              <button
+                                type="button"
+                                className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                                aria-label={`Pošalji narudžbenicu #${order.orderNumber}`}
+                                onClick={() => runAction('submit', order)}
+                              >
+                                Pošalji
+                              </button>
+                            )}
+                            {canReceivePo && RECEIVABLE_STATUSES.includes(order.status) && (
+                              <button
+                                type="button"
+                                className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-primary-600"
+                                aria-label={`Primi robu za narudžbenicu #${order.orderNumber}`}
+                                onClick={() => {
+                                  setReceiveError(null);
+                                  setSuccess(null);
+                                  setReceiving(order);
+                                }}
+                              >
+                                Primi
+                              </button>
+                            )}
+                            {canCancelPo && !['received', 'cancelled'].includes(order.status) && (
+                              <button
+                                type="button"
+                                className="inline-flex min-h-11 items-center rounded px-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:focus-visible:ring-primary-500 text-red-600 dark:text-red-400"
+                                aria-label={`Otkaži narudžbenicu #${order.orderNumber}`}
+                                onClick={() => runAction('cancel', order)}
+                              >
+                                Otkaži
+                              </button>
+                            )}
+                          </WriteLock>
                         </td>
                       </tr>
                     ))}

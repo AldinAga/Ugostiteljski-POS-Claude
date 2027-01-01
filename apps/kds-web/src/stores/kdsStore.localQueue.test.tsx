@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
+  BUMP_FAILED_MESSAGE,
   BUMP_UNKNOWN_NOTICE_MS,
   QUEUED_BUMP_HOLD_MS,
   RECALL_FAILED_MESSAGE,
@@ -92,6 +93,7 @@ beforeEach(() => {
     licenceLockSeq: 0,
     boardRefreshSeq: 0,
     bumpOutcomeUnknownAt: null,
+    recallFailedNotice: null,
     error: null,
     readFailed: false,
     isConnected: true,
@@ -500,6 +502,29 @@ describe('recall 409 KDS_RECALL_NEEDS_CLOUD (the gateway will not undo a ready i
     now.mockReturnValue(7_000_000 + RECALL_NOTICE_MS);
     renderStation();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+  });
+});
+
+describe('bump that fails otherwise: the button flips back AND the cook is told', () => {
+  beforeEach(() => {
+    useKDSStore.setState({
+      recallFailedNotice: null,
+      orders: [order('o1', [item('i1', 'sent')])],
+    } as never);
+  });
+
+  it('a refusal that is not a lock rolls the item back and shows a notice', async () => {
+    bump.mockRejectedValue({ response: { status: 500, data: {} } });
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+    expect(statusOf('i1')).toBe('sent');
+    expect(useKDSStore.getState().recallFailedNotice?.text).toBe(BUMP_FAILED_MESSAGE);
+    expect(useKDSStore.getState().bumpingIds).toEqual([]);
+  });
+
+  it('a licence lock shows the lock, not this notice', async () => {
+    bump.mockRejectedValue({ response: { status: 402, data: { code: 'KDS_LICENCE_LOCKED' } } });
+    await useKDSStore.getState().bumpItem('o1', 'i1', 'preparing');
+    expect(useKDSStore.getState().recallFailedNotice).toBeNull();
   });
 });
 

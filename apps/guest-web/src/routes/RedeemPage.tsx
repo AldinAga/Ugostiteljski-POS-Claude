@@ -53,6 +53,8 @@ export function RedeemPage() {
         if (cancelled) return;
         const status = axios.isAxiosError(err) ? err.response?.status : undefined;
         if (isServiceUnavailable(err) && !isExpiredOnly(err)) setUnavailable(true);
+        else if (status === 401)
+          setError('redeem.invalid'); // old, revoked or foreign code
         else setError(status === 404 ? 'redeem.tableUnavailable' : 'redeem.failed');
       });
     return () => {

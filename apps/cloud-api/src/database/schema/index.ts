@@ -763,6 +763,8 @@ export const orders = pgTable(
       .references(() => locations.id, { onDelete: 'restrict' }),
     tableId: uuid('table_id').references(() => tables.id, { onDelete: 'set null' }),
     areaId: uuid('area_id').references(() => areas.id, { onDelete: 'set null' }),
+    // fiscal | training | non_fiscal (migration 0069): training is outside turnover and VAT.
+    receiptKind: varchar('receipt_kind', { length: 16 }).notNull().default('fiscal'),
     employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
     orderNumber: integer('order_number').notNull(),
     externalRef: varchar('external_ref', { length: 100 }),
@@ -3484,7 +3486,7 @@ export const tenantLicenceState = pgTable('tenant_licence_state', {
   currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
   graceUntil: timestamp('grace_until', { withTimezone: true }),
   checkedAt: timestamp('checked_at', { withTimezone: true }),
-  // 0069: server time the cloud first saw this licence locked; NULL while not locked.
+  // 0070: cutoff for offline orders after a known licence blocks; NULL when no cutoff was recorded.
   blockedSince: timestamp('blocked_since', { withTimezone: true }),
 });
 
@@ -3603,6 +3605,9 @@ export const fiscalLocationSettings = pgTable(
     // The threshold of applied_version, copied in the same UPDATE that records the acknowledgement
     // (migration 0060). Null until one is acknowledged.
     appliedThresholdMinor: integer('applied_threshold_minor'),
+    // Set once by the first real fiscal receipt of the location and never cleared (migration 0069).
+    fiscalTrainingClosedAt: timestamp('fiscal_training_closed_at', { withTimezone: true }),
+    fiscalTrainingFirstDocumentId: varchar('fiscal_training_first_document_id', { length: 100 }),
   },
   (table) => [
     primaryKey({

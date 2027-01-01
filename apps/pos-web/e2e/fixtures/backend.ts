@@ -257,6 +257,8 @@ interface ServerPayment {
   reference: string | null;
   employeeId: string;
   cashSessionId: string | null;
+  /** Split by items: what part of which line this payment covers (absent = a whole-bill payment). */
+  allocations?: Array<{ orderItemId?: string; amountMinor: number }>;
 }
 
 interface ServerOrder {
@@ -298,6 +300,28 @@ function summaryResponse(order: ServerOrder) {
     closed: totalMinor > 0 && paidMinor >= totalMinor,
     payments: captured.map((p) => paymentResponse(order, p)),
   };
+}
+
+function itemBalances(order: ServerOrder) {
+  const allocatedBy = new Map<string, number>();
+  for (const p of order.payments.filter((x) => x.status === 'captured')) {
+    for (const a of p.allocations ?? []) {
+      if (a.orderItemId) {
+        allocatedBy.set(a.orderItemId, (allocatedBy.get(a.orderItemId) ?? 0) + a.amountMinor);
+      }
+    }
+  }
+  return order.items
+    .filter((i) => i.status !== 'voided')
+    .map((i) => {
+      const allocatedMinor = allocatedBy.get(i.id) ?? 0;
+      return {
+        orderItemId: i.id,
+        lineTotalMinor: i.lineTotalMinor,
+        allocatedMinor,
+        remainingMinor: i.lineTotalMinor - allocatedMinor,
+      };
+    });
 }
 
 function orderResponse(order: ServerOrder) {
@@ -856,6 +880,18 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
         return;
       }
 
+      // Contract: GET /orders/:id/item-balances (cloud-api order controller, mirrored by the
+      // gateway) -> [{ orderItemId, lineTotalMinor, allocatedMinor, remainingMinor }], one row per
+      // live line. allocatedMinor sums the captured payments' allocations on that line.
+      if (method === 'GET' && /^\/orders\/[^/]+\/item-balances$/.test(path)) {
+        if (!order) {
+          await json(route, 404, { error: 'Porudžbina nije pronađena' });
+          return;
+        }
+        await json(route, 200, itemBalances(order));
+        return;
+      }
+
       // Contract: order-routes.ts (POST /orders/:localOrderId/payments) -> 201
       // { ...toPaymentResponse, summary }. Cash and card; business refusals are 409 with a
       // `code` (sendGuardError), and a repeated `id` is an idempotent replay.
@@ -867,6 +903,7 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           reference?: string;
           employeeId?: string;
           cashSessionId?: string;
+          allocations?: Array<{ orderItemId?: string; amountMinor: number }>;
         } | null;
         if (!order) {
           await json(route, 404, { error: 'Porudžbina nije pronađena' });
@@ -894,6 +931,27 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           });
           return;
         }
+        // Contract: allocations sum to the amount and none may exceed what its line still owes
+        // (the real routes answer 409 for both).
+        const allocations = body?.allocations;
+        if (allocations && allocations.length > 0) {
+          const allocated = allocations.reduce((sum, a) => sum + a.amountMinor, 0);
+          if (allocated !== amountMinor) {
+            await json(route, 409, {
+              error: 'Raspodela se ne slaže sa iznosom',
+              code: 'ALLOCATION_SUM_MISMATCH',
+            });
+            return;
+          }
+          const owed = new Map(itemBalances(order).map((b) => [b.orderItemId, b.remainingMinor]));
+          if (allocations.some((a) => a.amountMinor > (owed.get(a.orderItemId ?? '') ?? 0))) {
+            await json(route, 409, {
+              error: 'Stavka je već plaćena',
+              code: 'ALLOCATION_EXCEEDS_REMAINING',
+            });
+            return;
+          }
+        }
         const payment: ServerPayment = {
           id: body?.id ?? `payment-${order.payments.length + 1}`,
           methodType: body?.methodType ?? 'cash',
@@ -902,6 +960,7 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           reference: body?.reference ?? null,
           employeeId: body?.employeeId ?? EMPLOYEE_ID,
           cashSessionId: body?.cashSessionId ?? null,
+          ...(allocations && allocations.length > 0 ? { allocations } : {}),
         };
         order.payments.push(payment);
         await json(route, 201, {
