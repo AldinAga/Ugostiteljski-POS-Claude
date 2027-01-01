@@ -1,6 +1,6 @@
 // Expo single-page exports load their entry from the same origin under /_expo/static/js/web/.
-import { readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 const PAGE_URL = new URL('https://expo-export.invalid/');
 const BUNDLE_PATH = /^\/_expo\/static\/js\/web\/[\w.-]+\.js$/;
@@ -65,7 +65,13 @@ function entryScriptProblem(html, dist) {
       .replace(/[\t\r\n]/g, '');
     if (!src || !URL.canParse(src, PAGE_URL)) continue;
     const url = new URL(src, PAGE_URL);
-    if (!BUNDLE_PATH.test(url.pathname)) continue;
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      continue;
+    }
+    if (!BUNDLE_PATH.test(pathname)) continue;
     // The deployment host varies, so the export must reference its own files by path.
     if (url.origin !== PAGE_URL.origin || /^(?:[\w+.-]+:|[/\\]{2})/.test(src)) {
       return `CSP script-src 'self' blokira ulaznu skriptu sa druge adrese (${src}).`;
@@ -74,8 +80,18 @@ function entryScriptProblem(html, dist) {
     if (!src.startsWith('/')) {
       return `Putanja ulazne skripte mora da počinje znakom / (${src}).`;
     }
-    if (!statSync(join(dist, url.pathname.slice(1)), { throwIfNoEntry: false })?.isFile()) {
-      return `U web izvozu nedostaje datoteka ulazne skripte ${url.pathname}.`;
+    const bundle = join(dist, pathname.slice(1));
+    const stats = statSync(bundle, { throwIfNoEntry: false });
+    if (!stats?.isFile()) {
+      return `U web izvozu nedostaje datoteka ulazne skripte ${pathname}.`;
+    }
+    // An exported symlink must also resolve inside the directory being packaged.
+    const target = relative(realpathSync(dist), realpathSync(bundle));
+    if (isAbsolute(target) || target.startsWith(`..${sep}`)) {
+      return `Datoteka ulazne skripte je izvan web izvoza (${pathname}).`;
+    }
+    if (stats.size === 0) {
+      return `Datoteka ulazne skripte je prazna (${pathname}).`;
     }
     hasEntry = true;
   }

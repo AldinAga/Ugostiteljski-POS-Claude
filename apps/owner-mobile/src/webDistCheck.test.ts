@@ -18,13 +18,13 @@ describe('check-web-dist', () => {
     rmSync(dist, { recursive: true, force: true });
   });
 
-  function check(html: string, withBundle = true) {
+  function check(html: string, bundleContents: string | null = 'globalThis.appStarted = true;') {
     const index = join(dist, 'index.html');
     writeFileSync(index, html);
-    if (withBundle) {
+    if (bundleContents !== null) {
       const bundle = join(dist, BUNDLE);
       mkdirSync(dirname(bundle), { recursive: true });
-      writeFileSync(bundle, 'globalThis.appStarted = true;');
+      writeFileSync(bundle, bundleContents);
     }
     return spawnSync(process.execPath, [CHECKER, index], { encoding: 'utf8' });
   }
@@ -39,10 +39,28 @@ describe('check-web-dist', () => {
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
   });
+  it('prihvata ispravno kodiranu putanju ulazne skripte', () => {
+    const result = check(ENTRY.replace('index-', 'index%2D'));
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+  it.each(['index%252Dabc123.js', 'index%ZZabc123.js', 'nested%2F..%2Findex-abc123.js'])(
+    'odbija nevažeću putanju ulazne skripte %s',
+    (filename) => {
+      const result = check(ENTRY.replace('index-abc123.js', filename));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/nema ulazne skripte/i);
+    }
+  );
   it('odbija izvoz bez datoteke ulazne skripte', () => {
-    const result = check(`<body>${ENTRY}</body>`, false);
+    const result = check(`<body>${ENTRY}</body>`, null);
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/nedostaje.*index-abc123\.js/i);
+  });
+  it('odbija praznu datoteku ulazne skripte', () => {
+    const result = check(`<body>${ENTRY}</body>`, '');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/prazna.*index-abc123\.js/i);
   });
   it('odbija ulaznu skriptu unutar ugnježdenih template tagova', () => {
     const result = check(`<body><template><template></template>${ENTRY}</template></body>`);
