@@ -17,6 +17,8 @@ import {
 } from '../../test-support/employee-assertion.js';
 import { registerFiscalRoutes } from './fiscal-routes.js';
 import { FiscalizationService } from './fiscalization.service.js';
+import { HardLockManager, installHardLock, type HardLockState } from '../hard-lock.js';
+import type { Config } from '../../config/index.js';
 import {
   FiscalProviderError,
   type FiscalInvoiceRequest,
@@ -70,7 +72,7 @@ function addDevice(db: Database.Database, id: string, tenant: string, location: 
   return { 'x-device-id': id, 'x-device-credential': credential };
 }
 
-function makeHarness(): Harness {
+function makeHarness(readLock: () => HardLockState): Harness {
   const db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
   runMigrations(db);
@@ -118,6 +120,16 @@ function makeHarness(): Harness {
   const service = new FiscalizationService(db, logger, { provider });
   const app = Fastify();
   registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
+  const lock = new HardLockManager(
+    {} as Config,
+    {
+      licence: { evaluate: vi.fn() },
+      clock: { isRollbackSuspected: () => false, getLastTrustedTime: () => null },
+    },
+    logger
+  );
+  vi.spyOn(lock, 'getHardLockState').mockImplementation(async () => readLock());
+  installHardLock(app, lock);
   const verifier = new EmployeeAssertionVerifier({
     publicKey: keys.publicKey,
     now: () => new Date(),
@@ -159,8 +171,10 @@ function saleBody(orderId: string, extra: Record<string, unknown> = {}) {
 
 describe('fiscal till flows (gateway)', () => {
   let h: Harness;
+  let lock: HardLockState;
   beforeEach(() => {
-    h = makeHarness();
+    lock = { isLocked: false, reason: 'OK', allowlistedActions: [] };
+    h = makeHarness(() => lock);
   });
   afterEach(async () => {
     await h.app.close();
@@ -180,8 +194,8 @@ describe('fiscal till flows (gateway)', () => {
       }
     ).c;
   }
-  async function sale(orderId = 'order-1') {
-    const res = await issue(saleBody(orderId));
+  async function sale(orderId = 'order-1', headers = h.headers) {
+    const res = await issue(saleBody(orderId), headers);
     expect(res.statusCode).toBe(201);
     return res.json().document as { id: string; invoice_number: string; sdc_date_time: string };
   }
@@ -274,6 +288,77 @@ describe('fiscal till flows (gateway)', () => {
         expect(res.statusCode).toBe(200);
         expect(res.json().documents).toEqual([]);
       }
+    });
+  });
+
+  describe('storno on a suspended till', () => {
+    function suspend() {
+      lock = {
+        ...lock,
+        isLocked: true,
+        reasonCode: 'ENTITLEMENT_SUSPENDED',
+        reason: 'Suspendovana',
+      };
+    }
+
+    it('lists issued fiscal originals only for a refund-authorized employee of the location', async () => {
+      const original = await sale();
+      const training = await sale('training');
+      h.db
+        .prepare("UPDATE fiscal_documents SET receipt_kind = 'training' WHERE id = ?")
+        .run(training.id);
+      await sale('other-location', h.otherLocation);
+      const list = (headers: Record<string, string>) =>
+        h.app.inject({ method: 'GET', url: '/fiscal/storno-candidates', headers });
+
+      suspend();
+      expect(
+        (await h.app.inject({ method: 'GET', url: '/fiscal/invoices', headers: h.emp })).statusCode
+      ).toBe(423);
+      expect((await list(h.headers)).statusCode).toBe(403);
+      const copyOnly = makeAssertion(h.keys, {
+        tenant_id: TENANT,
+        employee_id: 'emp-1',
+        permissions: ['pos.fiscal.copy'],
+      });
+      expect((await list({ ...h.headers, 'x-employee-assertion': copyOnly })).statusCode).toBe(403);
+      expect((await list(h.emp)).json().documents.map((d: { id: string }) => d.id)).toEqual([
+        original.id,
+      ]);
+      expect((await list(h.other)).json().documents).toEqual([]);
+      expect(
+        (await list(h.otherLocation)).json().documents.map((d: { order_id: string }) => d.order_id)
+      ).toEqual(['other-location']);
+    });
+
+    it('issues a storno of a real receipt only after the required supervisor approval', async () => {
+      const original = await sale();
+      const training = await sale('training');
+      h.db
+        .prepare("UPDATE fiscal_documents SET receipt_kind = 'training' WHERE id = ?")
+        .run(training.id);
+      h.db.prepare('UPDATE fiscal_profiles SET storno_approval_threshold_minor = 0').run();
+      suspend();
+      const url = `/fiscal/invoices/${original.id}/refund`;
+      const refused = await post(url);
+      expect(refused.statusCode).toBe(403);
+      expect(refused.json().code).toBe('APPROVAL_REQUIRED');
+      const approved = (documentId: string) => ({
+        ...h.emp,
+        'x-approval-assertion': makeApproval(h.keys, {
+          tenant_id: TENANT,
+          approver_id: 'supervisor',
+          requester_id: 'emp-1',
+          document_id: documentId,
+        }),
+      });
+      expect(
+        (await post(`/fiscal/invoices/${training.id}/refund`, approved(training.id))).statusCode
+      ).toBe(409);
+      const result = await post(url, approved(original.id));
+      expect(result.statusCode).toBe(201);
+      expect(h.requests).toHaveLength(3);
+      expect(h.requests.at(-1)?.referentDocumentNumber).toBe(original.invoice_number);
     });
   });
 

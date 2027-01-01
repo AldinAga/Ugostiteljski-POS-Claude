@@ -149,10 +149,9 @@ describe('hard lock: bypass attempts', () => {
   // POST /fiscal/invoices is not here: it passes the door on purpose and FiscalizationService.issue
   // decides (see the test below and fiscal-issue-under-lock.test.ts).
   const lockedWrites = [
-    ['/fiscal/invoices/doc-1/refund'],
     ['/fiscal/invoices/doc-1/copy'],
     // A person resending a given-up receipt is a new action, so it waits for the unlock like a
-    // storno; the queue itself keeps draining (fiscal-queue-under-lock.test.ts).
+    // copy; the queue itself keeps draining (fiscal-queue-under-lock.test.ts).
     ['/fiscal/invoices/doc-1/resend'],
     ['/fiscal/invoices/profiles'],
     ['/fiscal/profiles'],
@@ -365,7 +364,8 @@ describe('hard lock: bypass attempts', () => {
   });
 
   it.each([
-    '/api/backend/auth/approval-assertion',
+    '/api/backend/auth/approval-assertion/extra',
+    '/api/backend/auth/approval-assertions',
     '/api/backend/employees',
     '/api/backend/auth/login/discover',
   ])('other proxied auth writes stay locked: POST %s', async (url) => {
@@ -389,21 +389,27 @@ describe('hard lock: bypass attempts', () => {
     '/api/pairing/requests/../approve-local',
     '/api/pairing/requests/%2e%2e/approve-local',
     '/api/pairing/requests/a;b/approve-local',
+    '/fiscal/invoices/doc-1/refund#/pairing',
   ])('a raw ambiguous path never reaches an allow-listed route: POST %s', async (url) => {
     const lock = new HardLockManager({} as Config, {} as any, silent);
-    vi.spyOn(lock, 'getHardLockState').mockResolvedValue({ isLocked: true } as any);
+    vi.spyOn(lock, 'getHardLockState').mockResolvedValue({
+      isLocked: true,
+      reason: 'zaključano',
+      reasonCode: 'ENTITLEMENT_EXPIRED',
+      plainExpiry: true,
+      allowlistedActions: [],
+    });
     const reply = { code: vi.fn(() => ({ send: vi.fn() })) };
     await lock.hardLockMiddleware({ method: 'POST', url } as any, reply as any);
     expect(reply.code).toHaveBeenCalledWith(423);
   });
 
   it.each([
-    '/fiscal/invoices/doc-1/refund?x=/pairing',
-    '/fiscal/invoices/doc-1/refund?x=/fiscal/invoices',
+    '/fiscal/invoices/doc-1/refund/extra?x=/pairing',
+    '/fiscal/invoices/doc-1/refunds?x=/fiscal/invoices',
     '/fiscal/invoices/doc-1/copy?x=/hard-lock',
     '/fiscal/invoices/doc-1/copy?x=/entitlement/refresh',
-    '/fiscal/invoices/doc-1/refund?next=/api/cloud-link',
-    '/fiscal/invoices/doc-1/refund#/pairing',
+    '/fiscal/invoices/doc-1/resend?next=/api/cloud-link',
   ])('a path-like query string does not exempt POST %s', async (url) => {
     const res = await app.inject({ method: 'POST', url });
     expect(res.statusCode).toBe(423);
@@ -542,7 +548,7 @@ describe('hard lock: fiscal issue while locked', () => {
   // FiscalizationService.issue refuses an invented or post-lock order (fiscal-issue-under-lock.test.ts
   // and the end-to-end test in licence-manager.test.ts).
   it.each([
-    ['POST', '/fiscal/invoices/x/refund'],
+    ['POST', '/fiscal/invoices/x/refund/extra'],
     ['POST', '/fiscal/invoices/x/copy'],
     ['POST', '/fiscal/invoices/profiles'],
     ['POST', '/fiscal/profiles'],
@@ -613,12 +619,12 @@ describe('hard lock: allow-list by route', () => {
     const open = await lockedGateway({}, []);
     // 200 here means the handler ran; what it then does is FiscalizationService.issue's decision.
     expect((await open.inject({ method: 'POST', url: '/fiscal/invoices' })).statusCode).toBe(200);
-    // The header cannot widen it, and refund / copy next to it stay shut.
+    // The header cannot widen it to the neighboring copy route.
     expect(
       (
         await open.inject({
           method: 'POST',
-          url: '/fiscal/invoices/doc-1/refund',
+          url: '/fiscal/invoices/doc-1/copy',
           headers: { 'x-action': 'close_order' },
         })
       ).statusCode

@@ -110,6 +110,23 @@ afterEach(() => {
 });
 
 describe('recent receipts list', () => {
+  it('offers only storno from the restricted list while suspended', async () => {
+    gateway.get.mockImplementation(async (url: string) => {
+      if (url === '/fiscal/profiles') return { profiles: [], effectiveComplianceMode: 'optional' };
+      if (url === '/fiscal/storno-candidates') return { documents: [doc()] };
+      throw {
+        response: {
+          status: 423,
+          data: { error: 'Locked', reasonCode: 'ENTITLEMENT_SUSPENDED' },
+        },
+      };
+    });
+    await mount(ALL);
+    expect(button('Storno')).toBeDefined();
+    expect(button('Kopija')).toBeUndefined();
+    expect(button('Novi avans')).toBeUndefined();
+  });
+
   it.each([
     [true, 'Proverite u PFR-u da li je račun izdat'],
     [false, 'nije izdat'],

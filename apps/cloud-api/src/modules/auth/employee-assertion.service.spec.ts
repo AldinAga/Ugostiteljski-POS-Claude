@@ -81,6 +81,7 @@ describe('EmployeeAssertionService', () => {
         'settings.manage',
         'payments.void',
         'orders.cancel_sent_item',
+        'fiscal.training.manage',
       ]);
       const { assertion } = await service.issue(TENANT, EMPLOYEE, { lapsed: true });
       const { payload } = decode(assertion);
@@ -100,12 +101,14 @@ describe('EmployeeAssertionService', () => {
         'pos.payments.refund',
         'settings.manage',
         'payments.void',
+        'fiscal.training.manage',
       ]);
       const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
       expect(payload.permissions).toEqual([
         'payments.void',
         'settings.manage',
         'pos.payments.refund',
+        'fiscal.training.manage',
       ]);
       expect(Date.parse(payload.expires_at) - Date.parse(payload.issued_at)).toBe(12 * 3600 * 1000);
     });

@@ -3,6 +3,7 @@ import { TouchButton } from '@/components';
 import {
   getFiscalComplianceMode,
   listRecentFiscalDocuments,
+  listStornoCandidates,
   type FiscalComplianceMode,
   type FiscalDocumentListItem,
 } from '@/services/fiscal';
@@ -32,7 +33,7 @@ interface RecentReceiptsProps {
 
 type Loaded =
   | { state: 'loading' }
-  | { state: 'ready'; documents: FiscalDocumentListItem[] }
+  | { state: 'ready'; documents: FiscalDocumentListItem[]; stornoOnly: boolean }
   // The gateway could not be asked: say so, never show an empty list as "no documents".
   // `lock`: the answer was the licence lock, which is not a lost connection and is told as such.
   | { state: 'unavailable'; lock?: string };
@@ -90,13 +91,20 @@ export function RecentReceipts({
   );
 
   const canRefund = hasPermission(permissions, FISCAL_PERMISSIONS.refund);
-  const canCopy = hasPermission(permissions, FISCAL_PERMISSIONS.copy);
-  const canAdvance = hasPermission(permissions, FISCAL_PERMISSIONS.advance);
+  const stornoOnly = documents.state === 'ready' && documents.stornoOnly;
+  const canCopy = !stornoOnly && hasPermission(permissions, FISCAL_PERMISSIONS.copy);
+  const canAdvance = !stornoOnly && hasPermission(permissions, FISCAL_PERMISSIONS.advance);
 
   const load = useCallback(async (): Promise<FiscalDocumentListItem[] | null> => {
     try {
-      const list = await listRecentFiscalDocuments();
-      setDocuments({ state: 'ready', documents: list });
+      let stornoOnly = false;
+      const list = await listRecentFiscalDocuments().catch((error: unknown) => {
+        const lock = licenceLockOf(error);
+        if (!canRefund || lock?.source !== 'gateway' || lock.reason !== 'suspended') throw error;
+        stornoOnly = true;
+        return listStornoCandidates();
+      });
+      setDocuments({ state: 'ready', documents: list, stornoOnly });
       // A sale the till warned about (UnfiscalizedSaleBanner) that now has its receipt: the
       // warning would only invite a second, manual one.
       for (const sale of useUnfiscalizedStore.getState().sales) {
@@ -120,7 +128,7 @@ export function RecentReceipts({
       });
       return null;
     }
-  }, []);
+  }, [canRefund]);
 
   useEffect(() => {
     void load();
@@ -307,7 +315,7 @@ export function RecentReceipts({
           Novi avans
         </TouchButton>
       )}
-      {advanceDraft && active?.kind !== 'advance' && (
+      {!stornoOnly && advanceDraft && active?.kind !== 'advance' && (
         <p className="banner banner--warning" role="status">
           Jedan avans nije potvrđen i možda je već izdat. Otvorite „Novi avans“ da pošaljete isti
           zahtev (neće nastati drugi avans).

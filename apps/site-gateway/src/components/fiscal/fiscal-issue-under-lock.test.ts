@@ -275,8 +275,8 @@ describe('issuing a fiscal document while the gateway is hard-locked', () => {
     db.close();
   });
 
-  // The document unique index allows ONE sale per order and storno is locked, so a wrong first
-  // invoice is permanent: the invoice total must equal the order total AND the captured money.
+  // The unique index allows one sale per order. The first invoice must match both the order
+  // total and the captured money.
   it('refuses an invoice for LESS than the paid order (a 1-minor invoice for a 100 bill)', async () => {
     const { db, service } = setup();
     seedOrder(db, 'o-1'); // total 100, paid 100

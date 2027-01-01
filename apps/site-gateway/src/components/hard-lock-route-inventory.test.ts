@@ -38,7 +38,9 @@ type Kind =
    */
   | 'allowlisted-checked'
   /** Passes only where the kitchen gate lets a read through (a plain expiry), 423 otherwise. */
-  | 'kds-read';
+  | 'kds-read'
+  /** The approved fiscal storno exception for expiry and suspension. */
+  | 'storno';
 
 const ROUTES: Record<string, Kind> = {
   // Licence, link and pairing handshake: the way back from a lock.
@@ -60,6 +62,7 @@ const ROUTES: Record<string, Kind> = {
 
   // The ticket for the kitchen socket: a read in everything but its verb.
   'POST /api/ws-ticket': 'kds-read',
+  'POST /fiscal/invoices/:id/refund': 'storno',
 
   // Everything below changes data or configuration and stays refused.
   'POST /orders': 'locked',
@@ -71,7 +74,6 @@ const ROUTES: Record<string, Kind> = {
   'POST /print/reprint': 'locked',
   'POST /printers': 'locked',
   'POST /fiscal/invoices/:id/resend': 'locked',
-  'POST /fiscal/invoices/:id/refund': 'locked',
   'POST /fiscal/invoices/:id/copy': 'locked',
   'POST /fiscal/profiles': 'locked',
   // A bill preview ("NIJE FISKALNI RAČUN") that records itself; nothing a locked till needs to finish
@@ -280,6 +282,7 @@ describe('hard lock: every mutating route has a decided answer under a lock', ()
     });
 
     describe.each(STATES)('%s', (_name, locked, { plainExpiry }) => {
+      const stornoAllowed = plainExpiry || locked.reasonCode === 'ENTITLEMENT_SUSPENDED';
       beforeEach(() => {
         state = locked;
       });
@@ -288,7 +291,10 @@ describe('hard lock: every mutating route has a decided answer under a lock', ()
         const [method] = route.split(' ');
         const res = await app.inject({ method: method as 'POST', url: toUrl(route) });
         const passes =
-          kind === 'exempt' || kind === 'allowlisted' || (kind === 'kds-read' && plainExpiry);
+          kind === 'exempt' ||
+          kind === 'allowlisted' ||
+          (kind === 'kds-read' && plainExpiry) ||
+          (kind === 'storno' && stornoAllowed);
         if (passes) {
           expect(res.statusCode, `${route} must pass ${locked.reasonCode}`).toBe(200);
           expect(reached).toEqual([route]);

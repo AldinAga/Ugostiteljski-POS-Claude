@@ -8,8 +8,8 @@ import { FiscalProviderError, type FiscalizationProvider } from './types.js';
  * A licence lock stops NEW receipts; it must never lose or stall the ones already accepted.
  * Real: FiscalizationService with production retry defaults, issue(), tick(), the SQLite schema.
  * Stubbed: the PFR (up or down on demand), the lock state and the clock (only Date).
- * Door rules (423 for new orders, storno, refund) are pinned in fiscal-issue-under-lock.test.ts
- * and hard-lock*.test.ts; this file pins what happens to the queue behind them.
+ * fiscal-issue-under-lock.test.ts and hard-lock*.test.ts cover which requests pass the lock.
+ * This file covers the queue after a request has been accepted.
  */
 
 const T0 = new Date('2026-12-26T10:00:00.000Z');
