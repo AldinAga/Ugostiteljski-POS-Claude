@@ -54,6 +54,27 @@ describe('check-web-dist', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/nema ulazne skripte/i);
   });
+  it.each(['xmp', 'noembed', 'noframes', 'plaintext'])(
+    'odbija ulaznu skriptu koja je samo tekst unutar %s taga',
+    (tag) => {
+      const result = check(`<body><${tag}>${ENTRY}</${tag}></body>`);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/nema ulazne skripte/i);
+    }
+  );
+  it.each(['', '</script', '</scriptx>'])('odbija skriptu bez završnog taga (%j)', (end) => {
+    const result = check(`<body><script src="/${BUNDLE}" defer>${end}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/nema ulazne skripte/i);
+  });
+  it.each(['', './', '../'])(
+    'odbija ulaznu putanju sa prefiksom %j koja zavisi od trenutne rute',
+    (prefix) => {
+      const result = check(`<body><script src="${prefix}${BUNDLE}" defer></script></body>`);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/mora da počinje/i);
+    }
+  );
   it('odbija stranicu kada putanja postoji samo u data-src atributu', () => {
     const result = check(`<body><script data-src="/${BUNDLE}"></script></body>`);
     expect(result.status).toBe(1);

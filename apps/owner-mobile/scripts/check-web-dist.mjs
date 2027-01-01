@@ -4,7 +4,17 @@ import { dirname, join } from 'node:path';
 
 const PAGE_URL = new URL('https://expo-export.invalid/');
 const BUNDLE_PATH = /^\/_expo\/static\/js\/web\/[\w.-]+\.js$/;
-const TEXT_ELEMENTS = new Set(['script', 'noscript', 'style', 'title', 'textarea', 'iframe']);
+const TEXT_ELEMENTS = new Set([
+  'script',
+  'noscript',
+  'style',
+  'title',
+  'textarea',
+  'iframe',
+  'xmp',
+  'noembed',
+  'noframes',
+]);
 
 function entryScriptProblem(html, dist) {
   // Scan the generated template's tags without treating comments, quoted attributes,
@@ -21,10 +31,13 @@ function entryScriptProblem(html, dist) {
       templateDepth = Math.max(0, templateDepth + (closing ? -1 : 1));
     }
     if (closing || !element) continue;
+    if (element === 'plaintext') break;
     if (TEXT_ELEMENTS.has(element)) {
-      const end = new RegExp(`</${element}(?=[\\s/>])`, 'gi');
+      // The browser consumes these contents as text and needs a complete script end tag.
+      const end = new RegExp(`</${element}[\\t\\n\\f\\r ]*/?>`, 'gi');
       end.lastIndex = tags.lastIndex;
-      tags.lastIndex = end.exec(html)?.index ?? html.length;
+      if (!end.exec(html)) break;
+      tags.lastIndex = end.lastIndex;
     }
     if (templateDepth || element !== 'script') continue;
 
@@ -46,13 +59,20 @@ function entryScriptProblem(html, dist) {
       return "dist-web/index.html sadrži inline skriptu koju CSP script-src 'self' blokira.";
     }
 
-    const src = attrs.get('src').trim();
+    const src = attrs
+      .get('src')
+      .trim()
+      .replace(/[\t\r\n]/g, '');
     if (!src || !URL.canParse(src, PAGE_URL)) continue;
     const url = new URL(src, PAGE_URL);
     if (!BUNDLE_PATH.test(url.pathname)) continue;
     // The deployment host varies, so the export must reference its own files by path.
     if (url.origin !== PAGE_URL.origin || /^(?:[\w+.-]+:|[/\\]{2})/.test(src)) {
       return `CSP script-src 'self' blokira ulaznu skriptu sa druge adrese (${src}).`;
+    }
+    // nginx also serves this index at nested routes, where relative paths resolve differently.
+    if (!src.startsWith('/')) {
+      return `Putanja ulazne skripte mora da počinje znakom / (${src}).`;
     }
     if (!statSync(join(dist, url.pathname.slice(1)), { throwIfNoEntry: false })?.isFile()) {
       return `U web izvozu nedostaje datoteka ulazne skripte ${url.pathname}.`;
