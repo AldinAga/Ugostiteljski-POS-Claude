@@ -14,6 +14,7 @@ import { MODULE_KEY } from './module.decorator';
 import { ALLOW_LAPSED_LICENCE_KEY } from './lapsed-licence.decorator';
 import { SKIP_LICENCE_KEY } from '../../modules/licence/skip-licence.decorator';
 import { ALLOW_BLOCKED_LICENCE_KEY } from './blocked-licence.decorator';
+import { ALLOW_STORNO_LICENCE_KEY, STORNO_ALLOWED_REASONS } from './storno-licence.decorator';
 import { collectDependencyChain, findLicenceBlock, findOverrideBlock } from './module-access';
 
 /**
@@ -103,6 +104,7 @@ export class ModuleGuard implements CanActivate {
       | {
           state?: string;
           lapsedReadable?: boolean;
+          reason?: string;
           parentNone?: boolean;
           modules: ReadonlySet<string>;
         }
@@ -129,7 +131,13 @@ export class ModuleGuard implements CanActivate {
       // the state is EXPIRED, and ModuleGuard re-checks that here.
       ((licence.state === 'EXPIRED' || (licence.state === 'NONE' && licence.parentNone === true)) &&
         this.reflector.get<boolean>(ALLOW_BLOCKED_LICENCE_KEY, context.getHandler()) === true);
-    const unlicensed = lapsedPass ? undefined : findLicenceBlock(chain, licence.modules);
+    // Storno of an issued fiscal receipt: expired and suspended only (see storno-licence.decorator).
+    const stornoPass =
+      licence.state === 'EXPIRED' &&
+      this.reflector.get<boolean>(ALLOW_STORNO_LICENCE_KEY, context.getHandler()) === true &&
+      STORNO_ALLOWED_REASONS.has(licence.reason ?? '');
+    const unlicensed =
+      lapsedPass || stornoPass ? undefined : findLicenceBlock(chain, licence.modules);
     if (unlicensed) {
       throw new ForbiddenException(
         unlicensed === requiredModule

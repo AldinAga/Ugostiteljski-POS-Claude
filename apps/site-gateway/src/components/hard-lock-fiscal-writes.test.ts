@@ -19,9 +19,8 @@ import type { HardLockState } from './hard-lock.js';
  *  - taking payment for an open bill and issuing its fiscal receipt keep working under every lock
  *    (the door only lets POST /fiscal/invoices through; FiscalizationService.issue then decides
  *    which order may be issued, see fiscal-issue-under-lock.test.ts);
- *  - a refund, a copy, a resend and any change to the fiscal profile are 423 under every lock.
- * The lock kind does not change a write: suspended, revoked, cancelled, a plain expiry past its grace
- * and a rolled-back clock all answer the same. A new rule for one of them has to change this table.
+ *  - a refund and its supervisor approval pass only during plain expiry or suspension;
+ *  - a copy, a resend and fiscal profile changes are 423 under every lock.
  * Handlers are stubs that record they ran: the question is what the door lets through.
  */
 
@@ -56,7 +55,6 @@ const OPEN_WRITES: Array<[string, string]> = [
 
 /** Writes that are shut under every lock. */
 const SHUT_WRITES: Array<[string, string]> = [
-  ['POST', '/fiscal/invoices/doc-1/refund'],
   ['POST', '/fiscal/invoices/doc-1/copy'],
   ['POST', '/fiscal/invoices/doc-1/resend'],
   ['POST', '/fiscal/profiles'],
@@ -99,6 +97,7 @@ describe('fiscal writes behind a licence lock', () => {
     app.post('/orders/:id/payments', record('pay'));
     app.post('/fiscal/invoices', record('issue'));
     app.post('/fiscal/invoices/:id/refund', record('refund'));
+    app.post('/api/backend/auth/approval-assertion', record('approval'));
     app.post('/fiscal/invoices/:id/copy', record('copy'));
     app.post('/fiscal/invoices/:id/resend', record('resend'));
     app.route({
@@ -139,6 +138,15 @@ describe('fiscal writes behind a licence lock', () => {
         expect(reached).toHaveLength(1);
       }
     );
+
+    it.each([
+      ['/fiscal/invoices/doc-1/refund', 'refund'],
+      ['/api/backend/auth/approval-assertion', 'approval'],
+    ])('POST %s passes only for expiry or suspension', async (url, handler) => {
+      const passes = locked.plainExpiry === true || locked.reasonCode === 'ENTITLEMENT_SUSPENDED';
+      expect((await call('POST', url)).statusCode).toBe(passes ? 200 : 423);
+      expect(reached).toEqual(passes ? [handler] : []);
+    });
 
     it.each(SHUT_WRITES)(
       '%s %s is 423 with the lock reason and never reaches a handler',

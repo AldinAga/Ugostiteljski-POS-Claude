@@ -418,6 +418,13 @@ export async function listRecentFiscalDocuments(limit = 50): Promise<FiscalDocum
   return response.documents;
 }
 
+export async function listStornoCandidates(): Promise<FiscalDocumentListItem[]> {
+  const response = await gatewayClient.get<{ documents: FiscalDocumentListItem[] }>(
+    '/fiscal/storno-candidates'
+  );
+  return response.documents;
+}
+
 /**
  * How many accepted fiscal documents of this till's location still wait for the PFR, how many gave
  * up, and whether the gateway counts that as an outage (3 failed attempts, 5 minutes, or one that

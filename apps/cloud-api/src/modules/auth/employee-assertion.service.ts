@@ -51,6 +51,15 @@ export const APPROVAL_ASSERTION_TTL_MS = 2 * 60 * 1000;
 /** One shift: long enough to keep voiding through a WAN outage, short enough to bound a leak. */
 export const EMPLOYEE_ASSERTION_TTL_MS = 12 * 60 * 60 * 1000;
 
+/**
+ * Under an expired or suspended licence the statement carries pos.payments.refund and nothing else
+ * (a storno is all such a restaurant may still do, owner 2026-12-28), and lives half an hour: a
+ * manager must not be able to approve a new till or void items on a 12-hour statement signed while
+ * the licence was blocked.
+ */
+export const LAPSED_ASSERTION_PERMISSIONS = ['pos.payments.refund'] as const;
+export const EMPLOYEE_ASSERTION_LAPSED_TTL_MS = 30 * 60 * 1000;
+
 /** Key-sorted JSON, identical to the gateway's canonicalize() for this flat payload. */
 function canonicalize(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -130,7 +139,8 @@ export class EmployeeAssertionService {
 
   async issue(
     tenantId: string,
-    employeeId: string
+    employeeId: string,
+    options: { lapsed?: boolean } = {}
   ): Promise<{ assertion: string; expiresAt: string }> {
     const { privateKey, keyId } = this.signingKey();
 
@@ -147,9 +157,15 @@ export class EmployeeAssertionService {
       v: 1,
       tenant_id: tenantId,
       employee_id: employeeId,
-      permissions: GATEWAY_ENFORCED_PERMISSIONS.filter((p) => effective.has(p)),
+      permissions: (options.lapsed
+        ? LAPSED_ASSERTION_PERMISSIONS
+        : GATEWAY_ENFORCED_PERMISSIONS
+      ).filter((p) => effective.has(p)),
       issued_at: issuedAt.toISOString(),
-      expires_at: new Date(issuedAt.getTime() + EMPLOYEE_ASSERTION_TTL_MS).toISOString(),
+      expires_at: new Date(
+        issuedAt.getTime() +
+          (options.lapsed ? EMPLOYEE_ASSERTION_LAPSED_TTL_MS : EMPLOYEE_ASSERTION_TTL_MS)
+      ).toISOString(),
       nonce: crypto.randomUUID(),
       key_id: keyId,
     };

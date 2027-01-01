@@ -74,6 +74,46 @@ describe('EmployeeAssertionService', () => {
 
   // Review I1: the JWT guard is stateless, so issue() itself checks the employee is still active
   // in an active tenant -- otherwise a deactivated employee's live token mints a 12-hour assertion.
+  describe('under an expired or suspended licence (lapsed)', () => {
+    it('signs only pos.payments.refund, never settings.manage or a void, and lives 30 minutes', async () => {
+      rbac.getEffectivePermissions.mockResolvedValue([
+        'pos.payments.refund',
+        'settings.manage',
+        'payments.void',
+        'orders.cancel_sent_item',
+        'fiscal.training.manage',
+      ]);
+      const { assertion } = await service.issue(TENANT, EMPLOYEE, { lapsed: true });
+      const { payload } = decode(assertion);
+      expect(payload.permissions).toEqual(['pos.payments.refund']);
+      const life = Date.parse(payload.expires_at) - Date.parse(payload.issued_at);
+      expect(life).toBe(30 * 60 * 1000);
+    });
+
+    it('an employee without the refund permission gets an empty statement', async () => {
+      rbac.getEffectivePermissions.mockResolvedValue(['settings.manage', 'payments.void']);
+      const { assertion } = await service.issue(TENANT, EMPLOYEE, { lapsed: true });
+      expect(decode(assertion).payload.permissions).toEqual([]);
+    });
+
+    it('a valid licence still gets the full 12-hour statement', async () => {
+      rbac.getEffectivePermissions.mockResolvedValue([
+        'pos.payments.refund',
+        'settings.manage',
+        'payments.void',
+        'fiscal.training.manage',
+      ]);
+      const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
+      expect(payload.permissions).toEqual([
+        'payments.void',
+        'settings.manage',
+        'pos.payments.refund',
+        'fiscal.training.manage',
+      ]);
+      expect(Date.parse(payload.expires_at) - Date.parse(payload.issued_at)).toBe(12 * 3600 * 1000);
+    });
+  });
+
   it('refuses to issue for an employee who is inactive or whose tenant is not active', async () => {
     employees.findActiveInActiveTenant.mockResolvedValue(null);
     await expect(service.issue(TENANT, EMPLOYEE)).rejects.toBeInstanceOf(ForbiddenException);

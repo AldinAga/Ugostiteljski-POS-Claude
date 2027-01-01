@@ -29,6 +29,7 @@ import { LoginDto, RegisterDto } from './auth.dto';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 import { TurnstileService } from '../platform/turnstile.service';
 import { issueLoginSession } from './login-session';
+import { AllowStornoLicence } from '../../common/guards/storno-licence.decorator';
 import { AllowKdsTerminal } from '../../common/guards/permissions.decorator';
 
 @ApiTags('auth')
@@ -200,6 +201,7 @@ export class AuthController {
   // they have (possibly none), and the Site Gateway enforces them offline. Allowlisted in
   // require-permission-coverage.spec.ts. Identity and tenant come from the session, never input.
   @RejectApiKey() // an offline-void statement for the gateway must come from a person
+  @AllowStornoLicence() // the gateway demands it for a storno, which expired/suspended may still do
   @Post('gateway-assertion')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
@@ -208,7 +210,11 @@ export class AuthController {
     if (request.guestTableId) {
       throw new ForbiddenException('Gost ne može dobiti potvrdu zaposlenog.');
     }
-    return this.employeeAssertions.issue(request.tenantId, request.employeeId);
+    // Expired or suspended (LicenceGuard let this route through only for the storno): the statement
+    // is cut down to the refund permission and a short life. A valid licence gets the full one.
+    return this.employeeAssertions.issue(request.tenantId, request.employeeId, {
+      lapsed: request.licence?.state === 'EXPIRED',
+    });
   }
 
   @Post('logout')

@@ -334,6 +334,27 @@ export function registerFiscalRoutes(
     }
   );
 
+  gateway.get(
+    '/fiscal/storno-candidates',
+    {
+      schema: {
+        querystring: Type.Object(
+          { limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const scope = resolveTenantScope(request, reply, {});
+      if (!scope) return reply;
+      if (!requireEmployeePermission(request, reply, employeeAuth, 'pos.payments.refund')) {
+        return reply;
+      }
+      const { limit = 50 } = request.query as { limit?: number };
+      return reply.send({ documents: fiscalService.listStornoCandidates(scope, limit) });
+    }
+  );
+
   // Real bills the till closed but never fiscalised (it crashed or lost power between the payment
   // and POST /fiscal/invoices), older than a few minutes. Read-only: nothing is issued here; the
   // till or "Upravljanje lokalom" offers a button per bill, so no receipt is ever issued twice by
@@ -469,7 +490,7 @@ export function registerFiscalRoutes(
         try {
           const result =
             action === 'refund'
-              ? await fiscalService.refund(scope, id, acting)
+              ? await fiscalService.refund(scope, id, acting, request.stornoUnderLock)
               : await fiscalService.copy(scope, id, acting);
           if (result.kind === 'not_found') {
             return reply.status(404).send({ error: 'Fiscal document not found' });

@@ -6,6 +6,12 @@ import type { LicenceSnapshot } from '../licensing/licence-manager.js';
 import { judgeKdsLicence } from './kds/kds-licence-gate.js';
 import { plainExpiryField } from './lock-body.js';
 
+declare module 'fastify' {
+  interface FastifyRequest {
+    stornoUnderLock?: boolean;
+  }
+}
+
 export interface HardLockConfig {
   allowlistedActions: string[];
 }
@@ -348,6 +354,13 @@ export function isBlockedLock(
     return true;
   }
   return state.reasonCode === 'ENTITLEMENT_EXPIRED' && state.plainExpiry !== true;
+}
+
+function allowsStorno(state: HardLockState): boolean {
+  return (
+    state.reasonCode === 'ENTITLEMENT_SUSPENDED' ||
+    (state.reasonCode === 'ENTITLEMENT_EXPIRED' && state.plainExpiry === true)
+  );
 }
 
 /**
@@ -916,6 +929,7 @@ export class HardLockManager {
       body?: { action?: string };
       routeOptions?: { url?: string };
       device?: { id?: string };
+      stornoUnderLock?: boolean;
     },
     reply: {
       code: (n: number) => { send: (body: unknown) => void };
@@ -931,6 +945,14 @@ export class HardLockManager {
       // wait for an evaluation.
       if (isBlockedReadAllowed(request.url ?? '')) return;
       const readState = await this.getHardLockState();
+      // The candidate list itself requires the employee's refund permission and returns only
+      // issued fiscal originals. A suspended till still cannot open the general receipt history.
+      if (cleanPathname(request.url ?? '') === '/fiscal/storno-candidates') {
+        if (readState.isLocked && !allowsStorno(readState)) {
+          this.refuse(reply, readState, 'unmapped_route');
+        }
+        return;
+      }
       if (!isBlockedLock(readState)) return;
       // Every KDS read (the local board, the expo and station reads the proxy forwards, the
       // socket) answers as the kitchen gate does: kds-web tells a blocked board from an expired one
@@ -958,6 +980,14 @@ export class HardLockManager {
     const state = await this.getHardLockState();
     if (!state.isLocked) {
       return;
+    }
+
+    if (method === 'POST' && allowsStorno(state) && path !== null) {
+      if (path === '/api/backend/auth/approval-assertion') return;
+      if (/^\/fiscal\/invoices\/[^/]+\/refund$/.test(path)) {
+        request.stornoUnderLock = true;
+        return;
+      }
     }
 
     // The kitchen socket's ticket (core/ws-ticket.ts) is a read in everything but its verb: the

@@ -575,7 +575,7 @@ export class FiscalizationService {
     if (!order) refuse('no accepted order');
     // A receipt is for money that was taken, once, for exactly what was sold. The unique index on
     // (order, transaction type) allows ONE sale document per order, so a wrong first one could never
-    // be replaced (storno is locked): the invoice, the order and the captured money must all agree.
+    // be replaced on that order: the invoice, the order and the captured money must all agree.
     if (
       order!.paidMinor <= 0 ||
       order!.totalMinor <= 0 ||
@@ -764,6 +764,17 @@ export class FiscalizationService {
     return this.summaries('1=1', 'DESC', limit, [scope.tenantId, scope.locationId]);
   }
 
+  listStornoCandidates(scope: FiscalScope, limit: number): FiscalDocumentSummary[] {
+    return this.summaries(
+      `d.receipt_kind = 'fiscal' AND d.transaction_type = 'Sale'
+        AND d.invoice_type IN ('Normal', 'Advance') AND d.status = 'succeeded'
+        AND d.invoice_number IS NOT NULL AND d.invoice_number <> ''`,
+      'DESC',
+      limit,
+      [scope.tenantId, scope.locationId]
+    );
+  }
+
   /**
    * Bills closed as real fiscal ones for which no fiscal sale document exists, older than
    * `olderThanMinutes`: the till closed the bill but never called POST /fiscal/invoices (a crash, a
@@ -850,10 +861,17 @@ export class FiscalizationService {
   async refund(
     scope: FiscalScope,
     documentId: string,
-    employee: FiscalEmployee
+    employee: FiscalEmployee,
+    fiscalOnly = false
   ): Promise<FlowResult> {
     const original = this.getScoped(scope, documentId);
     if (!original) return { kind: 'not_found' };
+    if (fiscalOnly && original.receipt_kind !== 'fiscal') {
+      return refused(
+        'NOT_REFUNDABLE',
+        'Dok je kasa zaključana, može se stornirati samo fiskalni račun.'
+      );
+    }
     if (
       original.transaction_type !== 'Sale' ||
       (original.invoice_type !== 'Normal' && original.invoice_type !== 'Advance')

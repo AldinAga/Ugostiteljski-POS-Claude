@@ -20,6 +20,16 @@ function row(over: Record<string, unknown> = {}) {
 }
 
 describe('resolveLicence', () => {
+  it('a suspended row whose subscription is cancelled or revoked reads as that block, not a mere suspension', () => {
+    const reason = (sub: string | null) =>
+      resolveLicence(row({ status: 'suspended', subscriptionStatus: sub }), NOW).reason;
+    expect(reason('cancelled')).toBe('cancelled');
+    expect(reason('canceled')).toBe('cancelled');
+    expect(reason('revoked')).toBe('revoked');
+    expect(reason('active')).toBe('suspended');
+    expect(reason(null)).toBe('suspended');
+  });
+
   describe('trial subscriptions are an ordinary licence in their window', () => {
     it.each(['trial', 'trialing', 'TRIALING'])('%s inside the paid period is VALID', (sub) => {
       const l = resolveLicence(row({ subscriptionStatus: sub }), NOW);

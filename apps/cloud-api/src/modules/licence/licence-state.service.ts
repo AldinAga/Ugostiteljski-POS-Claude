@@ -85,7 +85,12 @@ export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestL
   if (row.status === 'expired') return lock(expiredReason(row));
   if (row.status === 'revoked') return lock('revoked');
   if (row.status === 'cancelled') return lock('cancelled');
-  if (row.status === 'suspended') return lock('suspended');
+  if (row.status === 'suspended') {
+    // A row can say suspended while the subscription itself is cancelled or revoked; the stronger
+    // block wins, so it never gets the storno exception of a mere suspension.
+    const sub = subscriptionLock(row);
+    return lock(sub === 'cancelled' || sub === 'revoked' ? sub : 'suspended');
+  }
   // Any status we do not recognise: locked like a block (fail closed, no read), but honestly named.
   if (row.status !== 'active') return lock('unknown');
 

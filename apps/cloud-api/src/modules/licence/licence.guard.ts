@@ -9,6 +9,10 @@ import { Reflector } from '@nestjs/core';
 import { SKIP_AUTH_KEY } from '../../common/guards/jwt-auth.decorator';
 import { ALLOW_LAPSED_LICENCE_KEY } from '../../common/guards/lapsed-licence.decorator';
 import { ALLOW_BLOCKED_LICENCE_KEY } from '../../common/guards/blocked-licence.decorator';
+import {
+  ALLOW_STORNO_LICENCE_KEY,
+  STORNO_ALLOWED_REASONS,
+} from '../../common/guards/storno-licence.decorator';
 import { LicenceStateService } from './licence-state.service';
 import { guestLicenceRefusal, guestLockedOut, licenceRefusal } from './licence-refusal';
 import { SKIP_LICENCE_KEY } from './skip-licence.decorator';
@@ -87,7 +91,11 @@ export class LicenceGuard implements CanActivate {
         ALLOW_BLOCKED_LICENCE_KEY,
         context.getHandler()
       );
-      if (blockedOk || (lapsedOk && licence.lapsedReadable === true)) {
+      // Storno of an issued fiscal receipt (owner, 2026-12-28): expired and suspended only.
+      const stornoOk =
+        this.reflector.get<boolean>(ALLOW_STORNO_LICENCE_KEY, context.getHandler()) === true &&
+        STORNO_ALLOWED_REASONS.has(licence.reason ?? '');
+      if (blockedOk || stornoOk || (lapsedOk && licence.lapsedReadable === true)) {
         request.licence = licence;
         return true;
       }

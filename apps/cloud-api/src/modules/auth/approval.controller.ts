@@ -10,6 +10,7 @@ import {
   Res,
   UnauthorizedException,
 } from '@nestjs/common';
+import { AllowStornoLicence } from '../../common/guards/storno-licence.decorator';
 import { RejectApiKey } from '../../common/guards/jwt-auth.decorator';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -59,6 +60,7 @@ export class ApprovalController {
    * this cannot be used to list which PINs belong to supervisors.
    */
   @RejectApiKey() // a manager approval must come from a person, never from automation
+  @AllowStornoLicence() // owner 2026-12-28: expired/suspended may still storno an issued receipt
   @Post('approval-assertion')
   @RequirePermission('pos.payments.refund')
   @HttpCode(HttpStatus.OK)
