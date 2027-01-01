@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, notInArray, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { ParentLinkClient, type ParentChange } from './parent-link.client';
 import {
@@ -7,12 +7,20 @@ import {
   ParentRequestError,
   ParentUnavailableError,
 } from './parent-link.errors';
-import { resolveLicence } from '../licence/licence-state.service';
+import {
+  BLOCKED_SUBSCRIPTION_STATUSES,
+  PAID_PERIOD_SUBSCRIPTION_STATUSES,
+  resolveLicence,
+} from '../licence/licence-state.service';
 import { TenantProvisioningService } from './tenant-provisioning.service';
 
 export const PARENT_PRODUCT = 'pos';
 /** Bound one poll so a long backlog cannot hold a worker request open indefinitely. */
 const MAX_PAGES_PER_RUN = 20;
+
+// Match JavaScript String.trim() in resolveLicence; SQL's default trim removes spaces only.
+const SUBSCRIPTION_TRIM_CHARS =
+  '\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
 
 /** Permanent failures before a feed row is given up on (transient ones never count). */
 export const MAX_STUCK_ATTEMPTS = 5;
@@ -153,11 +161,13 @@ export class ParentSyncService {
       graceUntil: this.parseDate(tenantId, 'graceUntil', verdict.graceUntil),
       checkedAt: askedAt,
     };
-    const { state } = resolveLicence(values, askedAt);
+    const { state, lockedSince } = resolveLicence(values, askedAt);
     const locked = state === 'EXPIRED' || state === 'NONE';
     const prior = schema.tenantLicenceState;
-    // Only a previously entitled row can establish a cutoff. If the parent was unreachable
-    // until after grace ended, its next answer cannot extend the previous entitlement window.
+    const priorSubscription = sql<string>`lower(btrim(coalesce(${prior.subscriptionStatus}, ''), ${SUBSCRIPTION_TRIM_CHARS}))`;
+    const incomingCutoff = lockedSince ? sql`excluded.grace_until` : sql`null`;
+    // Only a previously entitled row can establish a cutoff. Keep the earliest deadline
+    // throughout a lock, including when the parent shortens grace in an active verdict.
     await this.db
       .insert(prior)
       .values({ tenantId, ...values, blockedSince: null })
@@ -166,13 +176,16 @@ export class ParentSyncService {
         set: {
           ...values,
           blockedSince: locked
-            ? sql`coalesce(${prior.blockedSince}, case
+            ? sql`case
                 when ${prior.status} = 'active'
                   and ${prior.graceUntil} is not null
-                  and lower(trim(coalesce(${prior.subscriptionStatus}, '')))
-                    not in ('cancelled', 'canceled', 'revoked', 'suspended')
-                then least(excluded.checked_at, coalesce(${prior.graceUntil}, excluded.checked_at))
-              end)`
+                  and ${notInArray(priorSubscription, BLOCKED_SUBSCRIPTION_STATUSES)}
+                  and (${prior.graceUntil} >= excluded.checked_at
+                    or ${inArray(priorSubscription, PAID_PERIOD_SUBSCRIPTION_STATUSES)})
+                then least(${prior.blockedSince}, excluded.checked_at, ${prior.graceUntil}, ${incomingCutoff})
+                when ${prior.blockedSince} is not null
+                then least(${prior.blockedSince}, ${incomingCutoff})
+              end`
             : null,
         },
         setWhere: sql`${prior.checkedAt} is null or ${prior.checkedAt} <= excluded.checked_at`,

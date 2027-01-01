@@ -85,6 +85,7 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
   let guard: LicenceGuard;
   let parent: FakeParent;
   let parentSync: ParentSyncService;
+  let orders: OrderService;
   let sync: SyncService;
 
   beforeAll(async () => {
@@ -92,7 +93,7 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
     guard = new LicenceGuard(new Reflector(), new LicenceStateService(db));
     parent = new FakeParent();
     parentSync = new ParentSyncService(db as any, parent, null as any);
-    const orders = new OrderService(db as any);
+    orders = new OrderService(db as any);
     sync = new SyncService(
       db as any,
       orders,
@@ -308,6 +309,7 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
     it.each([
       { status: null, subscriptionStatus: null },
       { status: 'active', subscriptionStatus: ' Revoked ' },
+      { status: 'active', subscriptionStatus: '\tReVoKeD\n' },
     ])(
       'a previously ineligible row stays without a cutoff ($status, $subscriptionStatus)',
       async (prior) => {
@@ -357,6 +359,58 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
       });
       expect(await count(late)).toBe(0);
     });
+
+    it.each([STATES.suspended, { status: 'none', modules: [], limits: {} } as LicenceVerdict])(
+      'keeps a shortened grace cutoff when the next verdict is $status',
+      async (verdict) => {
+        const s = await seed();
+        await setLicence(s, activeLicence());
+        const graceUntil = iso(-DAY);
+        await setLicence(s, { ...activeLicence(), currentPeriodEnd: iso(-2 * DAY), graceUntil });
+        const id = randomUUID();
+        const event = at(s, id, iso(-3600_000));
+        await expect(ingest(s, event)).rejects.toMatchObject({ status: 402 });
+        await setLicence(s, verdict);
+        expect(await blockedSince(s)).toEqual(new Date(graceUntil));
+        await expect(ingest(s, event)).rejects.toMatchObject({ status: 402 });
+        expect(await count(id)).toBe(0);
+      }
+    );
+
+    it.each([-500, 500])(
+      'checks the licence when the parent blocks it during order sync (createdAt offset %i ms)',
+      async (offset) => {
+        const s = await seed();
+        await setLicence(s, activeLicence());
+        const graceUntil = iso(-DAY);
+        const id = randomUUID();
+        const createdAt = new Date(Date.parse(graceUntil) + offset).toISOString();
+        const event = at(s, id, createdAt);
+        const create = orders.create.bind(orders);
+        const spy = jest.spyOn(orders, 'create').mockImplementationOnce(async (...args) => {
+          await setLicence(s, { ...activeLicence(), currentPeriodEnd: iso(-2 * DAY), graceUntil });
+          return create(...args);
+        });
+        try {
+          if (offset < 0) {
+            expect((await ingest(s, event)).status).toBe('accepted');
+            expect(await count(id)).toBe(1);
+            expect(await lateAudits(s)).toMatchObject([
+              {
+                resourceId: id,
+                metadata: { eventId: event.eventId, createdAt, lockedSince: graceUntil },
+              },
+            ]);
+          } else {
+            await expect(ingest(s, event)).rejects.toMatchObject({ status: 402 });
+            expect(await count(id)).toBe(0);
+            expect(await lateAudits(s)).toHaveLength(0);
+          }
+        } finally {
+          spy.mockRestore();
+        }
+      }
+    );
 
     it('refuses a future createdAt even when it precedes the stored cutoff', async () => {
       const s = await seed();
@@ -408,18 +462,33 @@ describe('A blocked till: its payment reaches the cloud through gateway sync (Po
       expect(await lateAudits(s)).toHaveLength(1);
     });
 
-    it('without a usable createdAt the order is refused: missing, senseless, no Z, too old, or within 1 s of the lock', async () => {
+    it('accepts an order 500 ms before the cutoff and refuses one at the cutoff', async () => {
       const s = await seed();
       await setLicence(s, activeLicence());
       await setLicence(s, STATES.suspended);
       const cutoff = (await blockedSince(s))!;
+      const early = randomUUID();
+      const before = new Date(cutoff.getTime() - 500).toISOString();
+      expect((await ingest(s, at(s, early, before))).status).toBe('accepted');
+      expect(await count(early)).toBe(1);
+      const atCutoff = randomUUID();
+      await expect(ingest(s, at(s, atCutoff, cutoff.toISOString()))).rejects.toMatchObject({
+        status: 402,
+      });
+      expect(await count(atCutoff)).toBe(0);
+      expect(await lateAudits(s)).toMatchObject([{ resourceId: early }]);
+    });
+
+    it('without a usable createdAt the order is refused: missing, senseless, no Z, or too old', async () => {
+      const s = await seed();
+      await setLicence(s, activeLicence());
+      await setLicence(s, STATES.suspended);
       const bad: Array<string | undefined> = [
         undefined,
         'yesterday',
         '2020-13-45T00:00:00Z',
         '1999-01-01T00:00:00Z',
         new Date(Date.now() - 3600_000).toISOString().replace('Z', '+00:00'),
-        new Date(cutoff.getTime() - 500).toISOString(),
       ];
       for (const createdAt of bad) {
         const id = randomUUID();

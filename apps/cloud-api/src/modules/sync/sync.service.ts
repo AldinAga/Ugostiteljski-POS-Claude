@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   Logger,
@@ -749,12 +751,9 @@ export class SyncService {
 
   /**
    * Owner ruling: an order taken while the licence was valid is accepted when it arrives late.
-   * The gateway stamps payload.createdAt (ISO with Z, its trusted clock: when the order was made).
-   * It counts only when it is a real, past time and createdAt + 1 s lies before a time the cloud
-   * holds itself (lockedSince: first seen locked, or the end of grace). occurredAt is the till
-   * computer's clock and is not used here. No createdAt, no known lock time, a future or senseless
-   * createdAt: refuse (the gateway keeps the event queued). A gateway that lies about createdAt
-   * can still claim a time inside a lock window it was not offline for.
+   * The gateway stamps payload.createdAt in UTC. It must be a real time before the cloud's
+   * cutoff (first seen locked or end of grace). The till clock (occurredAt) is independent.
+   * The authenticated gateway's creation time is a claim, so a late acceptance is audited.
    */
   private madeBeforeTheLock(createdAt: unknown, lockedSince: Date): createdAt is string {
     if (
@@ -765,7 +764,7 @@ export class SyncService {
     }
     const at = Date.parse(createdAt);
     if (Number.isNaN(at) || at < Date.UTC(2020, 0, 1) || at > Date.now()) return false;
-    return at + 1000 < lockedSince.getTime();
+    return at < lockedSince.getTime();
   }
 
   /**
@@ -784,28 +783,7 @@ export class SyncService {
   ): Promise<void> {
     const payload = dto.payload as unknown as OrderCreatedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
-    let lateAcceptance: { createdAt: string; lockedSince: string } | undefined;
-
-    // Owner ruling: what exists is finished, new work is locked. A NEW bill is refused with 402
-    // under an expiry or a block (the gateway keeps it queued and resends it once the licence is
-    // back); a replay of a bill the cloud already holds is not new and passes.
-    if (this.licence) {
-      const licence = await this.licence.getForTenant(tenantId);
-      if (licence.state === 'EXPIRED' || licence.state === 'NONE') {
-        const [known] = await this.db
-          .select({ id: schema.orders.id })
-          .from(schema.orders)
-          .where(and(eq(schema.orders.id, clientOrderId), eq(schema.orders.tenantId, tenantId)))
-          .limit(1);
-        if (!known) {
-          const { lockedSince } = licence;
-          if (!lockedSince || !this.madeBeforeTheLock(payload.createdAt, lockedSince)) {
-            throw licenceRefusal(licence);
-          }
-          lateAcceptance = { createdAt: payload.createdAt, lockedSince: lockedSince.toISOString() };
-        }
-      }
-    }
+    const licenceState = this.licence;
 
     // A device bound to a location creates orders at THAT location only (review R1). Without
     // this, one device of the tenant could open a staff-managed bill at a sibling location's
@@ -838,8 +816,16 @@ export class SyncService {
         currency: payload.currency,
         note: payload.note ?? undefined,
         businessDate: payload.businessDate,
-        onCreated: lateAcceptance
+        // Only a new order needs a licence decision. A refusal rolls back the order and the
+        // gateway keeps it queued. Replays return the existing order without calling this hook.
+        onCreated: licenceState
           ? async (tx) => {
+              const licence = await licenceState.getForTenant(tenantId, undefined, tx);
+              if (licence.state !== 'EXPIRED' && licence.state !== 'NONE') return;
+              const { lockedSince } = licence;
+              if (!lockedSince || !this.madeBeforeTheLock(payload.createdAt, lockedSince)) {
+                throw licenceRefusal(licence);
+              }
               await tx.insert(schema.auditLogs).values({
                 tenantId,
                 actorType: 'device',
@@ -849,7 +835,8 @@ export class SyncService {
                 resourceId: clientOrderId,
                 locationId: payload.locationId,
                 metadata: {
-                  ...lateAcceptance,
+                  createdAt: payload.createdAt,
+                  lockedSince: lockedSince.toISOString(),
                   eventId: dto.eventId,
                   claimedGatewayId: dto.gatewayId,
                 },
@@ -860,6 +847,9 @@ export class SyncService {
       // A bill opened in training mode is marked from the start, so an unpaid one never counts either.
       await this.markReceiptKind(tenantId, deviceId, dto, clientOrderId, payload.receiptKind);
     } catch (error) {
+      if (error instanceof HttpException && error.getStatus() === HttpStatus.PAYMENT_REQUIRED) {
+        throw error;
+      }
       this.logger.error(
         `Failed to apply order.created.offline for clientOrderId=${clientOrderId}: ${
           error instanceof Error ? error.message : String(error)

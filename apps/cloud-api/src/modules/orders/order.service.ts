@@ -167,8 +167,8 @@ export class OrderService {
       externalRef?: string;
       /** Set only by SyncService for a till's synced table bill: staff-managed from creation. */
       adoptedByDeviceId?: string;
-      /** Record a late-sync audit in the same transaction, only when a new order is inserted. */
-      onCreated?: (tx: Pick<NodePgDatabase<typeof schema>, 'insert'>) => Promise<void>;
+      /** Finalize a newly inserted order inside its transaction, before it can commit. */
+      onCreated?: (tx: Pick<NodePgDatabase<typeof schema>, 'select' | 'insert'>) => Promise<void>;
     },
     guest?: { guestTableId: string }
   ) {
