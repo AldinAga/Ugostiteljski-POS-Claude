@@ -1,4 +1,4 @@
-import { DEFAULT_COMPLIANCE_MODE } from '@platform/fiscal-rs';
+import { DEFAULT_COMPLIANCE_MODE, FISCAL_COMPLIANCE_MODES } from '@platform/fiscal-rs';
 import type { FiscalComplianceMode, FiscalDocumentStatus } from '@platform/fiscal-rs';
 import { gatewayClient } from '@/api/gatewayClient';
 import { apiClient } from '@/api/client';
@@ -108,6 +108,7 @@ export interface FiscalProfile {
 
 interface ListFiscalProfilesResponse {
   profiles: FiscalProfile[];
+  effectiveProfileId?: string | null;
   /**
    * The gateway's AUTHORITATIVE answer, including the unconfigured case (see
    * apps/site-gateway/src/components/fiscal/fiscal-routes.ts). Optional here only so a terminal
@@ -142,43 +143,14 @@ export function __resetComplianceModeCacheForTests(): void {
 }
 
 /**
- * Resolves the location's fiscal compliance mode. This call must never block checkout on its
- * own -- it only informs how the UI reacts to a *later* fiscal failure -- but it must also stop
- * answering "optional" for things it does not know.
- *
- * THE `catch` BRANCH, which is the whole point of this function
- * ------------------------------------------------------------
- * It used to return 'optional' whenever the lookup threw. That is a client-side fail-open: it
- * re-opened, from the terminal, exactly the hole the gateway's own fail-closed default closed.
- * Worse, it is triggered by the single most likely real-world condition -- the gateway being
- * unreachable -- which is also precisely when fiscalization cannot happen. "I could not ask" is
- * not evidence that the answer is "optional".
- *
- * But flipping it to an unconditional 'required' trades one bad failure for another: a two-second
- * network blip during a lunch rush would put every subsequent sale behind the supervisor-override
- * banner, on a till that is otherwise working. That is an outage caused by a hiccup.
- *
- * The line drawn here, and the tradeoff being accepted:
- *
- *   - If this terminal has ALREADY read a mode for this location in this session, a failed
- *     re-read keeps it. Compliance mode is operator configuration that changes about never, so
- *     the last confirmed answer is far better evidence than a timed-out request. A transient blip
- *     therefore changes nothing.
- *
- *   - If it has never had an answer, it fails CLOSED to 'required'. We have no evidence at all,
- *     and the safe direction when the evidence is absent is the one that cannot silently produce
- *     unfiscalized sales.
- *
- * The cost of the second case is real and worth stating plainly: a till booted while the gateway
- * is down, at a location that genuinely is 'optional', shows the fail-closed banner on its first
- * sale. That is recoverable at the counter in one tap -- PaymentPage offers a manual retry and an
- * explicit supervisor override, and the payment itself is already captured either way -- whereas
- * a silently unfiscalized sale is recoverable only by the tax authority. It is also self-healing:
- * the next successful lookup caches the real mode and the banner stops.
+ * A failed lookup may reuse the last confirmed mode for this tenant and location. After a
+ * failed sale receipt, require a fresh answer: an earlier 'optional' mode could have been
+ * revoked while the bill was open.
  */
 export async function getFiscalComplianceMode(
   tenantId: string,
-  locationId: string
+  locationId: string,
+  { requireFresh = false } = {}
 ): Promise<FiscalComplianceMode> {
   const cacheKey = `${tenantId}\u0000${locationId}`;
 
@@ -189,14 +161,17 @@ export async function getFiscalComplianceMode(
 
     // Prefer the gateway's own field; only derive from `profiles` when talking to a build that
     // predates it. Re-deriving a default from an empty array is what produced the bug.
-    const active = response.profiles.find((p) => p.active === 1) ?? response.profiles[0];
+    const active = response.profiles.find((p) => p.active === 1);
     const mode =
       response.effectiveComplianceMode ?? active?.fiscal_compliance_mode ?? UNKNOWN_COMPLIANCE_MODE;
+    if (!FISCAL_COMPLIANCE_MODES.includes(mode)) return UNKNOWN_COMPLIANCE_MODE;
 
     lastKnownModes.set(cacheKey, mode);
     return mode;
   } catch {
-    return lastKnownModes.get(cacheKey) ?? UNKNOWN_COMPLIANCE_MODE;
+    return requireFresh
+      ? UNKNOWN_COMPLIANCE_MODE
+      : (lastKnownModes.get(cacheKey) ?? UNKNOWN_COMPLIANCE_MODE);
   }
 }
 
@@ -587,10 +562,11 @@ export function parseStornoThreshold(text: string): number | undefined | null {
  * the typed value: a key pasted by mistake must not be echoed on screen.
  */
 export function validateFiscalProfileForm(
-  form: FiscalProfileForm
+  form: FiscalProfileForm,
+  { thresholdOnly = false } = {}
 ): Partial<Record<FiscalProfileField, string>> {
   const errors: Partial<Record<FiscalProfileField, string>> = {};
-  if (form.provider === 'http') {
+  if (!thresholdOnly && form.provider === 'http') {
     if (!isPlainHttpUrl(form.baseUrl.trim())) {
       errors.baseUrl =
         'Upišite adresu uređaja kao http ili https, npr. http://192.168.1.50:8888, bez korisnika i lozinke.';
@@ -622,7 +598,11 @@ export async function readFiscalProfiles(): Promise<FiscalProfilesView | null> {
   try {
     const r = await gatewayClient.get<Partial<ListFiscalProfilesResponse>>('/fiscal/profiles');
     if (!r || !Array.isArray(r.profiles)) return null;
-    const profile = r.profiles.find((p) => p.active === 1) ?? r.profiles[0] ?? null;
+    const profile =
+      typeof r.effectiveProfileId === 'string'
+        ? r.profiles.find((p) => p.id === r.effectiveProfileId)
+        : (r.profiles.find((p) => p.active === 1) ?? r.profiles[0] ?? null);
+    if (profile === undefined) return null;
     return {
       profile,
       effectiveComplianceMode: r.effectiveComplianceMode ?? null,
@@ -641,6 +621,26 @@ export class FiscalProfileSaveUnknownError extends Error {
   }
 }
 
+function savedFiscalProfile(response: { profile?: FiscalProfile } | null): FiscalProfile {
+  if (typeof response?.profile?.id !== 'string') throw new FiscalProfileSaveUnknownError();
+  return response.profile;
+}
+
+export async function saveFiscalProfileThreshold(
+  profile: FiscalProfile,
+  locationId: string,
+  threshold: number
+): Promise<FiscalProfile> {
+  const response = await gatewayClient.patch<{ profile?: FiscalProfile }>('/fiscal/profiles', {
+    id: profile.id,
+    expectedUpdatedAt: profile.updated_at,
+    tenantId: getActiveTenantId(),
+    locationId,
+    stornoApprovalThresholdMinor: threshold,
+  });
+  return savedFiscalProfile(response);
+}
+
 /**
  * Writes the profile (POST /fiscal/profiles, a manager's signed assertion, attached by
  * gatewayClient). The gateway checks the revision read with the form before replacing its values.
@@ -649,7 +649,7 @@ export async function saveFiscalProfile(
   id: string,
   locationId: string,
   form: FiscalProfileForm,
-  expectedUpdatedAt: string | null
+  profile: FiscalProfile | null
 ): Promise<FiscalProfile> {
   const threshold = parseStornoThreshold(form.stornoThreshold);
   const http = form.provider === 'http';
@@ -661,13 +661,13 @@ export async function saveFiscalProfile(
   };
   const r = await gatewayClient.post<{ profile?: FiscalProfile }>('/fiscal/profiles', {
     id,
-    expectedUpdatedAt,
+    expectedUpdatedAt: profile?.updated_at ?? null,
     tenantId: getActiveTenantId(),
     locationId,
     provider: form.provider,
     pfrType: form.pfrType,
     fiscalComplianceMode: form.mode,
-    active: true,
+    active: profile === null || profile.active === 1,
     // Mock saves omit invalid hidden fields. The gateway keeps their stored values.
     ...(http || keep.baseUrl ? { baseUrl: form.baseUrl.trim() } : {}),
     ...(http || keep.apiKeyRef ? { apiKeyRef: form.apiKeyRef.trim() } : {}),
@@ -675,8 +675,7 @@ export async function saveFiscalProfile(
     ...(http || keep.businessName ? { businessName: form.businessName.trim() } : {}),
     ...(typeof threshold === 'number' ? { stornoApprovalThresholdMinor: threshold } : {}),
   });
-  if (!r?.profile || typeof r.profile.id !== 'string') throw new FiscalProfileSaveUnknownError();
-  return r.profile;
+  return savedFiscalProfile(r);
 }
 
 const PROFILE_ERRORS: Record<string, string> = {

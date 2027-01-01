@@ -58,6 +58,22 @@ describe('fiscal profile changes are recorded', () => {
     db.prepare('SELECT * FROM fiscal_profile_changes ORDER BY rowid').all() as Array<
       Record<string, any>
     >;
+  const list = (headers = device, query = '') =>
+    app.inject({ method: 'GET', url: `/fiscal/profiles${query}`, headers });
+  const patchThreshold = (
+    headers: Record<string, string>,
+    profile: { id: string; updated_at: string }
+  ) =>
+    app.inject({
+      method: 'PATCH',
+      url: '/fiscal/profiles',
+      headers,
+      payload: {
+        id: profile.id,
+        expectedUpdatedAt: profile.updated_at,
+        stornoApprovalThresholdMinor: 900,
+      },
+    });
 
   beforeEach(async () => {
     db = new Database(':memory:');
@@ -90,6 +106,84 @@ describe('fiscal profile changes are recorded', () => {
   afterEach(async () => {
     await app.close();
     db.close();
+  });
+
+  it.each([TENANT, 'other-tenant'])(
+    'returns no profiles to an unlocated device in %s',
+    async (tenantId) => {
+      await write(as('mgr-1', ['settings.manage']));
+      const credential = generateDeviceCredential();
+      db.prepare(
+        `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
+       VALUES ('dev-no-location', 'site-audit', 'dev-no-location', ?, ?, NULL, 'active')`
+      ).run(sha256Hex(credential), tenantId);
+      const headers = { 'x-device-id': 'dev-no-location', 'x-device-credential': credential };
+      expect(service.listProfiles(TENANT, '')).toEqual([]);
+      expect(service.listProfiles()).toEqual([]);
+      for (const query of ['', `?locationId=${LOCATION}`]) {
+        const res = await list(headers, query);
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({
+          profiles: [],
+          effectiveComplianceMode: 'required',
+          stornoApprovalThresholdMinor: 0,
+        });
+      }
+    }
+  );
+
+  it('reports the profile used for issuance even when another active row sorts first', async () => {
+    const manager = as('mgr-1', ['settings.manage']);
+    await write(manager, { fiscalComplianceMode: 'required', stornoApprovalThresholdMinor: 1000 });
+    await write(manager, {
+      id: 'other-profile',
+      fiscalComplianceMode: 'optional',
+      stornoApprovalThresholdMinor: 2000,
+    });
+    db.prepare('UPDATE fiscal_profiles SET created_at = ? WHERE id = ?').run(
+      '2000-01-01 00:00:00',
+      'other-profile'
+    );
+
+    const issuer = service.getActiveProfile(TENANT, LOCATION)!;
+    const res = await list();
+    const first = res.json().profiles[0];
+    expect(first.id).not.toBe(issuer.id);
+    expect(res.json()).toMatchObject({
+      effectiveProfileId: issuer.id,
+      effectiveComplianceMode: issuer.fiscal_compliance_mode,
+      stornoApprovalThresholdMinor: issuer.storno_approval_threshold_minor,
+    });
+    expect((await patchThreshold(manager, first)).statusCode).toBe(409);
+    expect((await patchThreshold(manager, issuer)).statusCode).toBe(200);
+    expect(service.getActiveProfile(TENANT, LOCATION)?.storno_approval_threshold_minor).toBe(900);
+    expect(service.listProfiles(TENANT, LOCATION)[0]?.storno_approval_threshold_minor).toBe(2000);
+  });
+
+  it('changes only the threshold and revision of an inactive profile', async () => {
+    const manager = as('mgr-1', ['settings.manage']);
+    await write(manager, { active: false, fiscalComplianceMode: 'optional' });
+    db.prepare("UPDATE fiscal_profiles SET business_name = ' Legacy name ' WHERE id = ?").run(
+      'profile-1'
+    );
+    const [before] = service.listProfiles(TENANT, LOCATION);
+    expect((await patchThreshold(device, before)).statusCode).toBe(403);
+    expect((await patchThreshold(manager, before)).statusCode).toBe(200);
+    const [after] = service.listProfiles(TENANT, LOCATION);
+    expect(after.updated_at).not.toBe(before.updated_at);
+    expect(after).toEqual({
+      ...before,
+      updated_at: after.updated_at,
+      storno_approval_threshold_minor: 900,
+    });
+    expect((await patchThreshold(manager, before)).statusCode).toBe(409);
+    expect(changes()).toHaveLength(2);
+    expect(service.getActiveProfile(TENANT, LOCATION)).toBeNull();
+    expect((await list()).json()).toMatchObject({
+      effectiveProfileId: null,
+      effectiveComplianceMode: 'required',
+      stornoApprovalThresholdMinor: 0,
+    });
   });
 
   it('a manager creating a profile leaves one record: who, from which till, nothing before, what it is now', async () => {

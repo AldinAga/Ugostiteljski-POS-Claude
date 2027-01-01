@@ -20,6 +20,7 @@ import {
   type ReceiptMode,
 } from '@/services/fiscal';
 import {
+  isFiscalGenuinelyFailed,
   resolveFiscalUiOutcome,
   resolveFiscalUiOutcomeForError,
   resolveFiscalUiOutcomeForLicenceLock,
@@ -181,10 +182,8 @@ export function PaymentPage() {
     };
   }, [splitActive, orderId, paidMinor, balancesNonce]);
 
-  // Fetch the location's fiscal compliance mode up front so a payment-time fiscal failure can
-  // be judged correctly. The fetch never blocks the payment flow; when it cannot produce an
-  // answer it resolves to 'required' rather than 'optional' — see the long note on the
-  // `catch` branch in services/fiscal.ts for why, and what that costs.
+  // Warm the location's mode on entry. A terminal or unknown issuance outcome must re-read it
+  // because a manager could have changed it while this screen was open.
   useEffect(() => {
     if (!locationId) return;
     let cancelled = false;
@@ -269,7 +268,9 @@ export function PaymentPage() {
     locationIdArg: string,
     cashierId: string
   ): Promise<boolean> {
-    const mode = complianceModeRef.current;
+    const tenantId = getActiveTenantId();
+    const readModeAfterFailure = () =>
+      getFiscalComplianceMode(tenantId, locationIdArg, { requireFresh: true });
     // The trace is written BEFORE anything is sent and removed only by a receipt: a reload (F5) or
     // a sign-out in the middle of fiscalization would otherwise leave a paid sale without one and
     // without any warning. The banner is hidden on this screen, which shows the state itself.
@@ -287,7 +288,7 @@ export function PaymentPage() {
         currency,
         tableLabel,
         locationId: locationIdArg,
-        tenantId: getActiveTenantId(),
+        tenantId,
         at,
       });
     };
@@ -308,7 +309,7 @@ export function PaymentPage() {
     try {
       const document = await issueFiscalInvoice(
         {
-          tenantId: getActiveTenantId(),
+          tenantId,
           locationId: locationIdArg,
           orderId: orderId as string,
           totalAmountMinor: summary.totalMinor,
@@ -339,6 +340,9 @@ export function PaymentPage() {
         rememberClosedKind(orderId as string, 'training');
         closedKindRef.current = 'training';
       }
+      const mode = isFiscalGenuinelyFailed(document)
+        ? await readModeAfterFailure()
+        : complianceModeRef.current;
       outcome = resolveFiscalUiOutcome(mode, document);
       issuedRef.current = outcome.kind === 'success';
     } catch (error) {
@@ -360,6 +364,7 @@ export function PaymentPage() {
       // A 423 from the licence lock is a verdict, not a failed call: nothing was issued, and the
       // cashier is told whether the licence expired or the subscription was cancelled.
       const lock = licenceLockOf(error);
+      const mode = await readModeAfterFailure();
       outcome = lock
         ? resolveFiscalUiOutcomeForLicenceLock(mode, 'sale', lock)
         : resolveFiscalUiOutcomeForError(mode);

@@ -1109,6 +1109,35 @@ describe('PaymentPage — several payments on one bill', () => {
       );
     }
 
+    it.each(['required', 'unreachable', 'invalid'])(
+      'holds a failed sale opened in optional mode when the fresh mode is %s',
+      async (mode) => {
+        vi.useFakeTimers();
+        const initialGet = gateway.get.getMockImplementation()!;
+        let fiscalAttempted = false;
+        gateway.get.mockImplementation(async (url: string) => {
+          if (url !== '/fiscal/profiles' || !fiscalAttempted) return initialGet(url);
+          if (mode === 'unreachable') throw new Error('profile read failed');
+          return { profiles: [], effectiveComplianceMode: mode };
+        });
+        fiscalAnswers(() => {
+          fiscalAttempted = true;
+          return { document: { id: 'doc-1', status: 'failed_terminal' } };
+        });
+
+        await closeBillWithCard();
+        expect(fiscalCalls()).toHaveLength(1);
+        expect(gateway.get.mock.calls.filter(([url]) => url === '/fiscal/profiles')).toHaveLength(
+          2
+        );
+        expect(button('Pokušaj ponovo (fiskalizacija)')).toBeTruthy();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20_000);
+        });
+        expect(useCartStore.getState().orderId).toBe(ORDER_ID);
+      }
+    );
+
     it('an unmount mid-wait does NOT stop the attempts (the sale is paid and needs its receipt)', async () => {
       vi.useFakeTimers();
       fiscalAnswers(

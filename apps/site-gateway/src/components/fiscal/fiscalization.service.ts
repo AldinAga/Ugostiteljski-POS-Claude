@@ -1474,6 +1474,38 @@ export class FiscalizationService {
     return change.immediate();
   }
 
+  changeProfileThreshold(
+    tenantId: string,
+    locationId: string,
+    id: string,
+    expectedUpdatedAt: string,
+    thresholdMinor: number,
+    by: { employeeId: string; deviceId?: string }
+  ): FiscalProfileRow {
+    if (!tenantId || !locationId) throw new FiscalProfileConflictError();
+    return this.db
+      .transaction(() => {
+        // An inactive profile can be edited while no profile is configured for issuance.
+        // If issuance has since selected another profile, the editor must reload.
+        const before =
+          this.getActiveProfile(tenantId, locationId) ?? this.listProfiles(tenantId, locationId)[0];
+        if (before?.id !== id) throw new FiscalProfileConflictError();
+        const after = this.db
+          .prepare(
+            `UPDATE fiscal_profiles
+              SET storno_approval_threshold_minor = ?, updated_at = ${NEXT_PROFILE_UPDATED_AT}
+            WHERE tenant_id = ? AND location_id = ? AND id = ? AND updated_at = ?
+            RETURNING *`
+          )
+          .get(thresholdMinor, tenantId, locationId, id, expectedUpdatedAt) as
+          FiscalProfileRow | undefined;
+        if (!after) throw new FiscalProfileConflictError();
+        this.recordProfileChange({ source: 'till', ...by, before, after });
+        return after;
+      })
+      .immediate();
+  }
+
   /**
    * Persists a fiscal profile. `profile.api_key_ref` must be a REFERENCE (an environment
    * variable NAME) -- never the raw secret value. The raw key itself is never written to
@@ -1532,16 +1564,12 @@ export class FiscalizationService {
   }
 
   listProfiles(tenantId?: string, locationId?: string): FiscalProfileRow[] {
-    if (tenantId && locationId) {
-      return this.db
-        .prepare(
-          `SELECT * FROM fiscal_profiles WHERE tenant_id = ? AND location_id = ? ORDER BY created_at ASC`
-        )
-        .all(tenantId, locationId) as FiscalProfileRow[];
-    }
+    if (!tenantId || !locationId) return [];
     return this.db
-      .prepare(`SELECT * FROM fiscal_profiles ORDER BY created_at ASC`)
-      .all() as FiscalProfileRow[];
+      .prepare(
+        `SELECT * FROM fiscal_profiles WHERE tenant_id = ? AND location_id = ? ORDER BY created_at ASC`
+      )
+      .all(tenantId, locationId) as FiscalProfileRow[];
   }
 
   /**

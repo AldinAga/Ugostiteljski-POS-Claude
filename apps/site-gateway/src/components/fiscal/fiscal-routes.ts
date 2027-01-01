@@ -26,6 +26,11 @@ import {
 import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } from './types.js';
 import { ReceiptModeError, type ReceiptModeService } from './receipt-mode.service.js';
 
+const PROFILE_CHANGED = {
+  code: 'FISCAL_PROFILE_CHANGED',
+  error: 'Fiskalni profil je izmenjen u međuvremenu. Učitajte ga ponovo pre čuvanja.',
+};
+
 /**
  * Fiscalization HTTP surface (Phase 5).
  *
@@ -39,6 +44,7 @@ import { ReceiptModeError, type ReceiptModeService } from './receipt-mode.servic
  *   GET  /fiscal/invoices/:id      document status
  *   GET  /fiscal/profiles          list configured fiscal profiles (includes fiscal_compliance_mode)
  *   POST /fiscal/profiles          register/update a fiscal profile (accepts apiKeyRef, never a raw key)
+ *   PATCH /fiscal/profiles         update only the storno approval threshold
  *
  * SECURITY: every route here is behind the device-auth hook (core/device-auth.ts) and tenant-
  * scoped to the authenticated device. `POST /fiscal/profiles` was previously reachable by
@@ -499,13 +505,14 @@ export function registerFiscalRoutes(
       const scope = resolveTenantScope(request, reply, query);
       if (!scope) return reply;
 
-      // Always tenant-scoped. The un-scoped `listProfiles()` branch (no tenant) returned every
-      // location's fiscal configuration to any caller.
-      const profiles = fiscalService.listProfiles(scope.tenantId, scope.locationId);
-      const active = profiles.find((p) => p.active === 1) ?? profiles[0];
+      // A query selector can confirm the pairing's location, but cannot supply a missing one.
+      const locationId = request.locationId;
+      const profiles = fiscalService.listProfiles(scope.tenantId, locationId);
+      const active = locationId ? fiscalService.getActiveProfile(scope.tenantId, locationId) : null;
 
-      return reply.send({
+      return reply.header('Cache-Control', 'no-store').send({
         profiles,
+        effectiveProfileId: active?.id ?? null,
         // The authoritative compliance mode for this location, INCLUDING the unconfigured case
         // (no profile row at all) -- which is 'required', not 'optional'. Clients must prefer
         // this field over re-deriving a default from an empty `profiles` array.
@@ -514,6 +521,54 @@ export function registerFiscalRoutes(
         // every storno needs a supervisor. The till reads this to decide whether to ask for a PIN.
         stornoApprovalThresholdMinor: active?.storno_approval_threshold_minor ?? 0,
       });
+    }
+  );
+
+  gateway.patch(
+    '/fiscal/profiles',
+    {
+      schema: {
+        body: Type.Object(
+          {
+            id: Type.String({ minLength: 1, maxLength: 64 }),
+            expectedUpdatedAt: Type.String({ minLength: 1, maxLength: 64 }),
+            tenantId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            locationId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            stornoApprovalThresholdMinor: Type.Integer({ minimum: 0, maximum: 2_147_483_647 }),
+          },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const body = request.body as {
+        id: string;
+        expectedUpdatedAt: string;
+        tenantId?: string;
+        locationId?: string;
+        stornoApprovalThresholdMinor: number;
+      };
+      const scope = resolveTenantScope(request, reply, body);
+      if (!scope) return reply;
+      const manager = requireEmployeePermission(request, reply, employeeAuth, 'settings.manage');
+      if (!manager) return reply;
+
+      try {
+        const profile = fiscalService.changeProfileThreshold(
+          scope.tenantId,
+          request.locationId ?? '',
+          body.id,
+          body.expectedUpdatedAt,
+          body.stornoApprovalThresholdMinor,
+          { employeeId: manager.employeeId, deviceId: request.device?.id }
+        );
+        return reply.send({ profile });
+      } catch (error) {
+        if (error instanceof FiscalProfileConflictError) {
+          return reply.status(409).send(PROFILE_CHANGED);
+        }
+        throw error;
+      }
     }
   );
 
@@ -645,10 +700,7 @@ export function registerFiscalRoutes(
         ));
       } catch (error) {
         if (error instanceof FiscalProfileConflictError) {
-          return reply.status(409).send({
-            code: 'FISCAL_PROFILE_CHANGED',
-            error: 'Fiskalni profil je izmenjen u međuvremenu. Učitajte ga ponovo pre čuvanja.',
-          });
+          return reply.status(409).send(PROFILE_CHANGED);
         }
         if (error instanceof FiscalProfileOwnershipError) {
           logger.warn(

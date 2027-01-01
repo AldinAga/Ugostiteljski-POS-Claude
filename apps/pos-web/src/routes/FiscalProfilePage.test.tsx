@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 
-const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }));
 vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('@/components/DemoChip', () => ({ DemoChip: () => null }));
@@ -15,6 +15,7 @@ vi.mock('@/stores', async (orig) => {
 
 import { FiscalProfilePage } from './FiscalProfilePage';
 import { parseStornoThreshold, validateFiscalProfileForm } from '@/services/fiscal';
+import { getActiveTenantId } from '@/utils/tenant';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -87,6 +88,8 @@ beforeEach(() => {
   gateway.get.mockReset();
   gateway.post.mockReset();
   gateway.post.mockResolvedValue({ profile: PROFILE });
+  gateway.patch.mockReset();
+  gateway.patch.mockResolvedValue({ profile: PROFILE });
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -169,26 +172,43 @@ describe('fiscal profile screen', () => {
     expect(host.querySelector('form')).toBeNull();
   });
 
-  it('saves once with the whole profile, the stored id and the threshold in minor units', async () => {
-    await mount();
+  it('saves only the threshold on the profile named by the gateway for issuance', async () => {
+    const effective = {
+      ...PROFILE,
+      id: 'effective',
+      business_name: 'PFR issuer',
+      base_url: 'ftp://legacy.invalid',
+    };
+    await mount({
+      profiles: [PROFILE, effective],
+      effectiveProfileId: effective.id,
+      stornoApprovalThresholdMinor: 0,
+    });
+    expect(input('Poslovno ime').value).toBe('PFR issuer');
     await type('Storno iznad', '1.500,00');
     await save();
-    expect(gateway.post).toHaveBeenCalledTimes(1);
-    expect(gateway.post.mock.calls[0]![0]).toBe('/fiscal/profiles');
-    expect(gateway.post.mock.calls[0]![1]).toMatchObject({
-      id: 'p1',
-      expectedUpdatedAt: PROFILE.updated_at,
+    expect(gateway.post).not.toHaveBeenCalled();
+    expect(gateway.patch).toHaveBeenCalledTimes(1);
+    expect(gateway.patch).toHaveBeenCalledWith('/fiscal/profiles', {
+      id: effective.id,
+      expectedUpdatedAt: effective.updated_at,
+      tenantId: getActiveTenantId(),
       locationId: 'loc-1',
-      provider: 'http',
-      baseUrl: 'http://192.168.1.50:8888',
-      apiKeyRef: 'FISCAL_PFR_API_KEY',
-      pfrType: 'LPFR',
-      tin: '123456789',
-      businessName: 'Kafana Test doo',
-      fiscalComplianceMode: 'required',
       stornoApprovalThresholdMinor: 150000,
     });
     expect(host.textContent).toContain('Fiskalni profil je sačuvan');
+  });
+
+  it('preserves inactive status when saving changes to the profile settings', async () => {
+    await mount({ profiles: [{ ...PROFILE, active: 0 }], effectiveProfileId: null });
+    await type('Poslovno ime', 'Promenjeno ime');
+    await save();
+    expect(gateway.post).toHaveBeenCalledTimes(1);
+    expect(gateway.post.mock.calls[0]![1]).toMatchObject({
+      id: PROFILE.id,
+      businessName: 'Promenjeno ime',
+      active: false,
+    });
   });
 
   it('a pasted key is stopped before anything is sent, and is not shown back in the message', async () => {
@@ -269,7 +289,7 @@ describe('fiscal profile screen', () => {
   });
 
   it('a stale save shows the conflict and requires reloading before another save', async () => {
-    gateway.post.mockRejectedValueOnce({
+    gateway.patch.mockRejectedValueOnce({
       response: { status: 409, data: { code: 'FISCAL_PROFILE_CHANGED' } },
     });
     await mount();
@@ -278,7 +298,7 @@ describe('fiscal profile screen', () => {
     expect(host.textContent).toContain('izmenjen u međuvremenu');
     expect(input('Storno iznad').value).toBe('100.50');
     expect(button('Sačuvaj profil')!.disabled).toBe(true);
-    expect(gateway.post).toHaveBeenCalledTimes(1);
+    expect(gateway.patch).toHaveBeenCalledTimes(1);
 
     const refreshed = { ...PROFILE, updated_at: '2026-09-22 10:00:00.001' };
     gateway.get.mockResolvedValue({ profiles: [refreshed], stornoApprovalThresholdMinor: 0 });

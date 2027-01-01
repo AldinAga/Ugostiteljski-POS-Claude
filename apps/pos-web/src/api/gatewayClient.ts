@@ -69,7 +69,7 @@ function needsEmployeeAssertion(url: string | undefined, method?: string): boole
     /^\/?fiscal\/training-mode$/.test(path) ||
     /^\/?api\/pairing\/requests(\/[^/]+\/approve-local)?$/.test(path) ||
     // Writing the fiscal profile is a manager's act; READING it (every payment does) carries none.
-    (/^\/?fiscal\/profiles$/.test(path) && (method ?? 'get').toLowerCase() === 'post')
+    (/^\/?fiscal\/profiles$/.test(path) && /^(post|patch)$/i.test(method ?? ''))
   );
 }
 

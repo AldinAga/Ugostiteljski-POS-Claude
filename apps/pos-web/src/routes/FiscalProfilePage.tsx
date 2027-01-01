@@ -5,8 +5,10 @@ import { DemoChip } from '@/components/DemoChip';
 import {
   fiscalProfileErrorMessage,
   isFiscalProfileConflict,
+  parseStornoThreshold,
   readFiscalProfiles,
   saveFiscalProfile,
+  saveFiscalProfileThreshold,
   validateFiscalProfileForm,
   type FiscalComplianceMode,
   type FiscalProfile,
@@ -32,6 +34,20 @@ const MODE_LABELS: Record<FiscalComplianceMode, string> = {
   optional: 'Nije obveznik: fiskalizacija nije obavezna',
   disabled: 'Isključeno (ne preporučuje se)',
 };
+
+function profileForm(profile: FiscalProfile | null): FiscalProfileForm {
+  if (!profile) return EMPTY;
+  return {
+    provider: profile.provider === 'http' ? 'http' : 'mock',
+    baseUrl: profile.base_url ?? '',
+    apiKeyRef: profile.api_key_ref ?? '',
+    pfrType: profile.pfr_type === 'VPFR' ? 'VPFR' : 'LPFR',
+    tin: profile.tin ?? '',
+    businessName: profile.business_name ?? '',
+    mode: profile.fiscal_compliance_mode,
+    stornoThreshold: '',
+  };
+}
 
 /**
  * "Fiskalni profil": the manager enters the PFR device address, its type, the PIB and the business
@@ -78,22 +94,8 @@ export function FiscalProfilePage() {
     setLoaded(true);
     setErrors({});
     setThresholdMinor(view.stornoApprovalThresholdMinor);
-    const p = view.profile;
-    setProfile(p);
-    setForm(
-      p
-        ? {
-            provider: p.provider === 'http' ? 'http' : 'mock',
-            baseUrl: p.base_url ?? '',
-            apiKeyRef: p.api_key_ref ?? '',
-            pfrType: p.pfr_type === 'VPFR' ? 'VPFR' : 'LPFR',
-            tin: p.tin ?? '',
-            businessName: p.business_name ?? '',
-            mode: p.fiscal_compliance_mode,
-            stornoThreshold: '',
-          }
-        : EMPTY
-    );
+    setProfile(view.profile);
+    setForm(profileForm(view.profile));
     setMessage((current) => (current?.kind === 'conflict' ? null : current));
   }, []);
 
@@ -107,9 +109,18 @@ export function FiscalProfilePage() {
     setMessage((current) => (current?.kind === 'conflict' ? current : null));
   };
 
+  const threshold = parseStornoThreshold(form.stornoThreshold);
+  const original = profileForm(profile);
+  const thresholdOnly =
+    profile !== null &&
+    threshold !== undefined &&
+    (Object.keys(original) as Array<keyof FiscalProfileForm>).every(
+      (key) => key === 'stornoThreshold' || form[key] === original[key]
+    );
+
   function submit() {
     if (confirming || conflict || inFlight.current || !locationId) return;
-    const found = validateFiscalProfileForm(form);
+    const found = validateFiscalProfileForm(form, { thresholdOnly });
     setErrors(found);
     if (Object.keys(found).length > 0) {
       setMessage({ kind: 'error', text: 'Ispravite označena polja pa sačuvajte ponovo.' });
@@ -128,12 +139,10 @@ export function FiscalProfilePage() {
     setBusy(true);
     setMessage(null);
     try {
-      const saved = await saveFiscalProfile(
-        profile?.id ?? `pfr-${locationId}`,
-        locationId,
-        form,
-        profile?.updated_at ?? null
-      );
+      const saved =
+        thresholdOnly && profile && typeof threshold === 'number'
+          ? await saveFiscalProfileThreshold(profile, locationId, threshold)
+          : await saveFiscalProfile(profile?.id ?? `pfr-${locationId}`, locationId, form, profile);
       setProfile(saved);
       setConfirming(false);
       setMessage({ kind: 'ok', text: 'Fiskalni profil je sačuvan.' });
