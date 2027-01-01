@@ -60,6 +60,8 @@ ENV CI=1
 # The CLI is invoked with node directly: through the npm shim a missing
 # dependency shows up as a silent hang at "Starting Metro Bundler".
 RUN cd apps/owner-mobile && node node_modules/expo/bin/cli export --platform web --output-dir dist-web
+# Fail the build (not the staging page) when the entry script did not land outside an HTML comment.
+RUN cd apps/owner-mobile && node scripts/check-web-dist.mjs dist-web/index.html
 
 FROM nginx:1.27-alpine AS production
 

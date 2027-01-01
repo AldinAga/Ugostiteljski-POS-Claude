@@ -83,13 +83,14 @@ describe('snimak na disku i istek', () => {
   it('snimak vraćen sa diska posle hladnog starta takođe ističe posle 7 dana', async () => {
     const store = new MemoryDurableStore();
     __setSnapshotStorage(store);
-    writeSnapshot('k', 'x', NOW);
+    const fetchedAt = Date.now();
+    writeSnapshot('k', 'x', fetchedAt);
     await flushSnapshots();
     __setSnapshotStorage(store);
     expect((await hydrateSnapshots()).restored).toBe(1);
-    expect(readSnapshot('k', NOW + MAX_SNAPSHOT_AGE_MS)?.data).toBe('x');
-    expect(readSnapshot('k', NOW + MAX_SNAPSHOT_AGE_MS + 1)).toBeNull();
-    expect(isSnapshotExpired('k', NOW + MAX_SNAPSHOT_AGE_MS + 1)).toBe(true);
+    expect(readSnapshot('k', fetchedAt + MAX_SNAPSHOT_AGE_MS)?.data).toBe('x');
+    expect(readSnapshot('k', fetchedAt + MAX_SNAPSHOT_AGE_MS + 1)).toBeNull();
+    expect(isSnapshotExpired('k', fetchedAt + MAX_SNAPSHOT_AGE_MS + 1)).toBe(true);
   });
 
   it('istekao snimak sa diska se ne prikazuje nego ekran dobija poruku da treba veza', async () => {

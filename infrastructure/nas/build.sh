@@ -178,6 +178,7 @@ frontends() {
   rm -rf apps/owner-mobile/dist-web
   (cd apps/owner-mobile && env EXPO_PUBLIC_API_URL=/api/backend EXPO_NO_TELEMETRY=1 \
     node node_modules/expo/bin/cli export --platform web --output-dir dist-web)
+  node apps/owner-mobile/scripts/check-web-dist.mjs apps/owner-mobile/dist-web/index.html
   stage_spa owner-mobile-web apps/owner-mobile/dist-web infrastructure/docker/nginx-spa-owner.conf
 }
 
