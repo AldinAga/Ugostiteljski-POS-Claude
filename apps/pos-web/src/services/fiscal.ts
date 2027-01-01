@@ -109,6 +109,8 @@ export interface FiscalProfile {
 
 interface ListFiscalProfilesResponse {
   profiles: FiscalProfile[];
+  /** The authenticated device's location, including when it has no profile yet. */
+  locationId?: string | null;
   effectiveProfileId?: string | null;
   /**
    * The gateway's AUTHORITATIVE answer, including the unconfigured case (see
@@ -590,6 +592,7 @@ export function validateFiscalProfileForm(
 
 export interface FiscalProfilesView {
   profile: FiscalProfile | null;
+  locationId: string | null;
   effectiveComplianceMode: FiscalComplianceMode | null;
 }
 
@@ -605,6 +608,7 @@ export async function readFiscalProfiles(): Promise<FiscalProfilesView | null> {
     if (profile === undefined) return null;
     return {
       profile,
+      locationId: r.locationId === undefined ? (profile?.location_id ?? null) : r.locationId,
       effectiveComplianceMode: r.effectiveComplianceMode ?? null,
     };
   } catch {

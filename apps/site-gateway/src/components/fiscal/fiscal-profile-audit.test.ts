@@ -16,6 +16,7 @@ import {
 } from '../../test-support/employee-assertion.js';
 import { registerFiscalRoutes } from './fiscal-routes.js';
 import { FiscalizationService } from './fiscalization.service.js';
+import { ReceiptModeService } from './receipt-mode.service.js';
 
 /**
  * Who changed a location's fiscal profile, and when: a durable record (fiscal_profile_changes), not
@@ -124,6 +125,7 @@ describe('fiscal profile changes are recorded', () => {
         const res = await list(headers, query);
         expect(res.statusCode).toBe(200);
         expect(res.json()).toMatchObject({
+          locationId: null,
           profiles: [],
           effectiveComplianceMode: 'required',
           stornoApprovalThresholdMinor: 0,
@@ -132,12 +134,12 @@ describe('fiscal profile changes are recorded', () => {
     }
   );
 
-  it('reports the profile used for issuance even when another active row sorts first', async () => {
+  it('reports the payment compliance mode and edits the threshold used for issuance', async () => {
     const manager = as('mgr-1', ['settings.manage']);
-    await write(manager, { fiscalComplianceMode: 'required', stornoApprovalThresholdMinor: 1000 });
+    await write(manager, { fiscalComplianceMode: 'optional', stornoApprovalThresholdMinor: 1000 });
     await write(manager, {
       id: 'other-profile',
-      fiscalComplianceMode: 'optional',
+      fiscalComplianceMode: 'required',
       stornoApprovalThresholdMinor: 2000,
     });
     db.prepare('UPDATE fiscal_profiles SET created_at = ? WHERE id = ?').run(
@@ -149,15 +151,24 @@ describe('fiscal profile changes are recorded', () => {
     const res = await list();
     const first = res.json().profiles[0];
     expect(first.id).not.toBe(issuer.id);
+    expect(
+      new ReceiptModeService(db).complianceMode({ tenantId: TENANT, locationId: LOCATION })
+    ).toBe('required');
     expect(res.json()).toMatchObject({
       effectiveProfileId: issuer.id,
-      effectiveComplianceMode: issuer.fiscal_compliance_mode,
+      effectiveComplianceMode: 'required',
       stornoApprovalThresholdMinor: issuer.storno_approval_threshold_minor,
     });
     expect((await patchThreshold(manager, first)).statusCode).toBe(409);
     expect((await patchThreshold(manager, issuer)).statusCode).toBe(200);
     expect(service.getActiveProfile(TENANT, LOCATION)?.storno_approval_threshold_minor).toBe(900);
     expect(service.listProfiles(TENANT, LOCATION)[0]?.storno_approval_threshold_minor).toBe(2000);
+  });
+
+  it('reports the paired location before its first fiscal profile exists', async () => {
+    const res = await list();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ locationId: LOCATION, profiles: [] });
   });
 
   it('changes only the threshold and revision of an inactive profile', async () => {

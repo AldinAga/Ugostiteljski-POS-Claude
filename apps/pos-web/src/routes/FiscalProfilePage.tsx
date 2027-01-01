@@ -16,7 +16,6 @@ import {
   type FiscalProfileForm,
 } from '@/services/fiscal';
 import { formatMinor } from '@/utils/money';
-import { useCartStore } from '@/stores';
 
 const EMPTY: FiscalProfileForm = {
   provider: 'http',
@@ -57,9 +56,7 @@ function profileForm(profile: FiscalProfile | null): FiscalProfileForm {
  */
 export function FiscalProfilePage() {
   const navigate = useNavigate();
-  const [cartLocationId, setCartLocationId] = useState<string | null>(
-    () => useCartStore.getState().locationId
-  );
+  const [locationId, setLocationId] = useState<string | null>(null);
   const [form, setForm] = useState<FiscalProfileForm>(EMPTY);
   const [profile, setProfile] = useState<FiscalProfile | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -73,18 +70,7 @@ export function FiscalProfilePage() {
   } | null>(null);
   const inFlight = useRef(false);
   const conflict = message?.kind === 'conflict';
-  // The gateway loads the paired location's profile. The cart's location is only for creation.
-  const locationId = profile?.location_id ?? cartLocationId;
   const thresholdMinor = profile?.storno_approval_threshold_minor ?? null;
-
-  useEffect(() => {
-    if (cartLocationId) return;
-    useCartStore
-      .getState()
-      .resolveLocationId()
-      .then(setCartLocationId)
-      .catch(() => {});
-  }, [cartLocationId]);
 
   const load = useCallback(async () => {
     const view = await readFiscalProfiles();
@@ -96,6 +82,7 @@ export function FiscalProfilePage() {
     setLoaded(true);
     setErrors({});
     setProfile(view.profile);
+    setLocationId(view.locationId);
     setForm(profileForm(view.profile));
     setMessage((current) => (current?.kind === 'conflict' ? null : current));
   }, []);
@@ -225,7 +212,12 @@ export function FiscalProfilePage() {
             )}
           </div>
         )}
-        {loaded && (
+        {loaded && !locationId && (
+          <div className="banner banner--warning" role="alert">
+            Gateway nije potvrdio lokal ove kase. Proverite povezivanje kase sa lokalom.
+          </div>
+        )}
+        {loaded && locationId && (
           <form
             aria-label="Fiskalni profil"
             onSubmit={(e) => {
@@ -377,11 +369,7 @@ export function FiscalProfilePage() {
               </div>
             )}
             {!confirming && (
-              <TouchButton
-                type="submit"
-                variant="primary"
-                disabled={busy || !locationId || conflict}
-              >
+              <TouchButton type="submit" variant="primary" disabled={busy || conflict}>
                 {busy ? 'Čuvanje…' : 'Sačuvaj profil'}
               </TouchButton>
             )}

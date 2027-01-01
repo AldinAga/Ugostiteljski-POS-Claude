@@ -173,6 +173,39 @@ describe('fiscal profile screen', () => {
     expect(host.querySelector('form')).toBeNull();
   });
 
+  it('creates the first profile at the paired location even when the cart points elsewhere', async () => {
+    await mount({
+      locationId: PROFILE.location_id,
+      profiles: [],
+      effectiveProfileId: null,
+      effectiveComplianceMode: 'required',
+      stornoApprovalThresholdMinor: 0,
+    });
+    await type('Adresa uređaja', PROFILE.base_url);
+    await type('Ime promenljive', PROFILE.api_key_ref);
+    await type('PIB', PROFILE.tin);
+    await type('Poslovno ime', PROFILE.business_name);
+    await save();
+
+    expect(gateway.post).toHaveBeenCalledWith(
+      '/fiscal/profiles',
+      expect.objectContaining({
+        id: `pfr-${PROFILE.location_id}`,
+        locationId: PROFILE.location_id,
+        expectedUpdatedAt: null,
+      })
+    );
+    expect(host.textContent).toContain('Fiskalni profil je sačuvan');
+  });
+
+  it('requires a paired location to create a profile', async () => {
+    await mount({ locationId: null, profiles: [], effectiveComplianceMode: 'required' });
+
+    expect(host.textContent).toContain('Gateway nije potvrdio lokal ove kase');
+    expect(host.querySelector('form')).toBeNull();
+    expect(gateway.post).not.toHaveBeenCalled();
+  });
+
   it('patches only the threshold of the issuing profile at the paired location', async () => {
     const effective = {
       ...PROFILE,
