@@ -124,6 +124,7 @@ export const LOCKED_PREBILL_MAX_PER_MINUTE = 5;
 const PREBILL_WINDOW_MS = 60_000;
 const PREBILL_TRACKED_BILLS_MAX = 500;
 const PREBILL_DOCUMENT_ID = /^(.+):pb:[0-9a-z]+$/;
+const APPROVE_LOCAL_LOCK_MESSAGE = 'Novi uređaj ne može da se odobri dok je licenca zaključana.';
 
 /** The isLocationPrinter dependency over the printers table; no location matches nothing. */
 export function locationPrinterLookup(
@@ -784,6 +785,10 @@ export class HardLockManager {
       return this.cachedHardLockState;
     }
 
+    return this.evaluateHardLockState(now);
+  }
+
+  private evaluateHardLockState(now: number): HardLockState {
     this.lastStateEvalAt = now;
 
     // The lock decision is local (licence verified offline) and never reads lastCloudReachable,
@@ -860,6 +865,17 @@ export class HardLockManager {
     }
 
     return this.cachedHardLockState;
+  }
+
+  refuseLocalApprovalIfLocked(reply: {
+    code: (n: number) => { send: (body: unknown) => void };
+  }): boolean {
+    // The licence can expire while Fastify reads the body, within the cache lifetime.
+    // Evaluate locally and synchronously so the caller can immediately claim and mint.
+    const state = this.evaluateHardLockState(Date.now());
+    if (!state.isLocked) return false;
+    this.refuse(reply, state, 'unmapped_route', APPROVE_LOCAL_LOCK_MESSAGE);
+    return true;
   }
 
   isActionAllowed(action: string): boolean {
@@ -988,7 +1004,7 @@ export class HardLockManager {
       method === 'POST' &&
       path !== null &&
       /^\/api\/pairing\/requests\/[^/]+\/approve-local$/.test(path)
-        ? 'Novi uređaj ne može da se odobri dok je licenca zaključana.'
+        ? APPROVE_LOCAL_LOCK_MESSAGE
         : undefined;
     this.refuse(reply, state, action ?? 'unmapped_route', message);
   }

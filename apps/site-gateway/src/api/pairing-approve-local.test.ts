@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import {
   DeviceAuthService,
@@ -11,7 +11,9 @@ import {
 import { EmployeeAssertionVerifier } from '../core/employee-assertion.js';
 import { PairingRequestStore } from '../components/pairing-requests.js';
 import { DevicePairingService } from '../components/device-pairing.js';
+import { HardLockManager, installHardLock } from '../components/hard-lock.js';
 import type { Config } from '../config/index.js';
+import type { LicenceSnapshot } from '../licensing/licence-manager.js';
 import { registerApiRoutes } from './routes.js';
 import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
 import { makeAssertion, makeKeyPair } from '../test-support/employee-assertion.js';
@@ -53,6 +55,8 @@ describe('approving a waiting device on a till', () => {
   let pairing: DevicePairingService;
   let reachable: boolean;
   let clock: number;
+  let licenceClock: number;
+  let expireDuringParsing: boolean;
 
   function pairDevice(id: string, deviceType: 'pos' | 'kds'): Record<string, string> {
     const credential = generateDeviceCredential();
@@ -70,13 +74,42 @@ describe('approving a waiting device on a till', () => {
   beforeEach(async () => {
     reachable = false;
     clock = Date.parse('2026-10-28T10:00:00.000Z');
+    licenceClock = clock;
+    expireDuringParsing = false;
+    const licenceExpiresAt = licenceClock + 1000;
     db = new Database(':memory:');
     runMigrations(db);
     store = new PairingRequestStore(db, () => clock);
     pairing = new DevicePairingService(config, db, logger);
     app = Fastify({ ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } } });
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {});
-    registerApiRoutes(app, db, logger, {} as never, {} as never, pairing, {} as never, {
+    const lock = new HardLockManager(
+      config,
+      {
+        licence: {
+          evaluate: () =>
+            ({
+              activated: true,
+              revoked: false,
+              state: licenceClock < licenceExpiresAt ? 'VALID' : 'EXPIRED',
+              subscriptionStatus: 'active',
+              validUntil: new Date(licenceExpiresAt).toISOString(),
+            }) as LicenceSnapshot,
+        },
+        clock: {
+          getTrustedNow: () => new Date(licenceClock),
+          getLastTrustedTime: () => null,
+          isRollbackSuspected: () => false,
+        },
+      },
+      logger
+    );
+    installHardLock(app, lock);
+    app.addHook('preParsing', async (_request, _reply, payload) => {
+      if (expireDuringParsing) licenceClock = licenceExpiresAt;
+      return payload;
+    });
+    registerApiRoutes(app, db, logger, {} as never, lock, pairing, {} as never, {
       pairingRequests: store,
       isCloudLinked: () => true,
       isCloudReachable: () => reachable,
@@ -209,6 +242,27 @@ describe('approving a waiting device on a till', () => {
     });
     expect(deviceCount()).toBe(2);
     expect(statusOf(request.id)).toBe('pending');
+  });
+
+  it('refuses approval when the licence expires after the initial lock check', async () => {
+    const request = waiting();
+    expireDuringParsing = true;
+    // Cross the licence deadline inside the lifetime of the cached unlocked verdict.
+    const wallClock = vi.spyOn(Date, 'now').mockImplementation(() => licenceClock);
+    try {
+      const res = await approve(request.id, till, MANAGER);
+
+      expect(res.statusCode).toBe(423);
+      expect(res.json()).toMatchObject({
+        reasonCode: 'ENTITLEMENT_EXPIRED',
+        message: 'Novi uređaj ne može da se odobri dok je licenca zaključana.',
+      });
+      expect(deviceCount()).toBe(2);
+      expect(statusOf(request.id)).toBe('pending');
+      expect((await list(till, MANAGER)).statusCode).toBe(200);
+    } finally {
+      wallClock.mockRestore();
+    }
   });
 
   it('approves locally while the cloud is unreachable: one offline-minted device, collected once', async () => {

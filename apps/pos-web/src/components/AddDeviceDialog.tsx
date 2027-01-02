@@ -39,9 +39,19 @@ const APPROVE_FAILED_MESSAGE =
  * message that names an admin is not shown: the product has no such role for staff.
  */
 function refusalMessage(error: unknown): string | null {
-  const data = (error as { response?: { data?: { error?: { message?: unknown } } } } | undefined)
-    ?.response?.data;
-  const message = data?.error?.message;
+  const response = (
+    error as
+      | {
+          response?: {
+            status?: number;
+            data?: { error?: { message?: unknown }; message?: unknown };
+          };
+        }
+      | undefined
+  )?.response;
+  const message =
+    response?.data?.error?.message ??
+    (response?.status === 423 ? response.data?.message : undefined);
   return typeof message === 'string' && message && !/admin/i.test(message) ? message : null;
 }
 

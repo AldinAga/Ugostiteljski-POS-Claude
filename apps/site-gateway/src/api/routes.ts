@@ -727,6 +727,7 @@ export function registerApiRoutes(
 
       const name = (request.body as { name: string }).name.trim() || row.suggested_name;
       const deviceId = randomUUID();
+      if (hardLockManager.refuseLocalApprovalIfLocked(reply)) return reply;
       const approval = pairingRequests.approveLocally(id, deviceId, () => ({
         ok: true as const,
         ...devicePairing.mintLocalTerminal({
