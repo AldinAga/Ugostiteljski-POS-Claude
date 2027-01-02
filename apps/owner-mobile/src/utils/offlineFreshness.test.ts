@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   CLOCK_SKEW_TOLERANCE_MS,
   MAX_SNAPSHOT_AGE_MS,
@@ -38,8 +38,15 @@ const at = (y: number, mo: number, d: number, h = 0, mi = 0) =>
   );
 
 beforeEach(() => {
+  // Persistence checks age against Date.now(); leave its coalescing timer running.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   __setSnapshotStorage(new MemoryDurableStore());
   setLicenceLock(null);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 function sink() {
