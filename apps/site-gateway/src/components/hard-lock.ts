@@ -124,6 +124,7 @@ export const LOCKED_PREBILL_MAX_PER_MINUTE = 5;
 const PREBILL_WINDOW_MS = 60_000;
 const PREBILL_TRACKED_BILLS_MAX = 500;
 const PREBILL_DOCUMENT_ID = /^(.+):pb:[0-9a-z]+$/;
+const APPROVE_LOCAL_LOCK_MESSAGE = 'Novi uređaj ne može da se odobri dok je licenca zaključana.';
 
 /** The isLocationPrinter dependency over the printers table; no location matches nothing. */
 export function locationPrinterLookup(
@@ -279,10 +280,11 @@ const EXEMPT_ROUTES: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: 'POST', path: /^\/api\/cloud-link$/ },
   { method: 'POST', path: /^\/api\/pairing\/adopt$/ },
   { method: 'POST', path: /^\/api\/pairing\/requests$/ },
-  { method: 'POST', path: /^\/api\/pairing\/requests\/[^/]+\/approve-local$/ },
-  // approve-local needs a manager's employee assertion, which the till gets from cloud-api here.
-  // The route grants nothing by itself: cloud-api signs it only for an employee who has just
-  // logged in, and the voids that also read it stay locked at the gateway.
+  // POST /api/pairing/requests/:id/approve-local is NOT here: it mints a new terminal credential,
+  // and a licence that has expired, is suspended or was revoked does not get new devices
+  // (orchestrator decision 2026-12-28 after review of #673, owner informed). Paired terminals keep working, and a new device may
+  // still ask (POST /api/pairing/requests) so it is waiting once the licence is back.
+  // The assertion route below stays open: the storno door needs a manager's assertion from it.
   { method: 'POST', path: /^\/api\/backend\/auth\/gateway-assertion$/ },
   // A QR bill that already exists in the cloud (opened before the licence ran out; the cloud
   // refuses new ones afterwards) must still be taken over so it can be paid. Creating a new
@@ -783,6 +785,10 @@ export class HardLockManager {
       return this.cachedHardLockState;
     }
 
+    return this.evaluateHardLockState(now);
+  }
+
+  private evaluateHardLockState(now: number): HardLockState {
     this.lastStateEvalAt = now;
 
     // The lock decision is local (licence verified offline) and never reads lastCloudReachable,
@@ -859,6 +865,17 @@ export class HardLockManager {
     }
 
     return this.cachedHardLockState;
+  }
+
+  refuseLocalApprovalIfLocked(reply: {
+    code: (n: number) => { send: (body: unknown) => void };
+  }): boolean {
+    // The licence can expire while Fastify reads the body, within the cache lifetime.
+    // Evaluate locally and synchronously so the caller can immediately claim and mint.
+    const state = this.evaluateHardLockState(Date.now());
+    if (!state.isLocked) return false;
+    this.refuse(reply, state, 'unmapped_route', APPROVE_LOCAL_LOCK_MESSAGE);
+    return true;
   }
 
   isActionAllowed(action: string): boolean {
@@ -983,17 +1000,24 @@ export class HardLockManager {
       return;
     }
 
-    this.refuse(reply, state, action ?? 'unmapped_route');
+    const message =
+      method === 'POST' &&
+      path !== null &&
+      /^\/api\/pairing\/requests\/[^/]+\/approve-local$/.test(path)
+        ? APPROVE_LOCAL_LOCK_MESSAGE
+        : undefined;
+    this.refuse(reply, state, action ?? 'unmapped_route', message);
   }
 
   private refuse(
     reply: { code: (n: number) => { send: (body: unknown) => void } },
     state: HardLockState,
-    requestedAction: string
+    requestedAction: string,
+    message = 'Gateway je zaključan; dozvoljene su samo radnje sa liste.'
   ): void {
     reply.code(423).send({
       error: 'Locked',
-      message: 'Gateway je zaključan; dozvoljene su samo radnje sa liste.',
+      message,
       reason: state.reason,
       reasonCode: state.reasonCode,
       ...plainExpiryField(state),

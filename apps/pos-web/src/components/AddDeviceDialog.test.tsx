@@ -175,6 +175,25 @@ describe('AddDeviceDialog', () => {
     expect(buttons('Odobri')).toHaveLength(1);
   });
 
+  it('shows the licence lock reason when local approval is refused', async () => {
+    signIn(['settings.manage']);
+    gateway.get.mockResolvedValueOnce(PENDING.slice(0, 1));
+    const message = 'Novi uređaj ne može da se odobri dok je licenca zaključana.';
+    gateway.post.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 423,
+        data: { error: 'Locked', reasonCode: 'ENTITLEMENT_EXPIRED', message },
+      },
+    });
+    await render();
+
+    await click(buttons('Odobri')[0]);
+
+    expect(host.querySelector('li [role="alert"]')?.textContent).toBe(message);
+    expect(buttons('Odobri')).toHaveLength(1);
+  });
+
   it('says the list could not be loaded instead of claiming nothing waits', async () => {
     signIn(['settings.manage']);
     gateway.get.mockRejectedValueOnce(new Error('Network Error'));
