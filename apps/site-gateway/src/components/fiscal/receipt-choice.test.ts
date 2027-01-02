@@ -21,6 +21,7 @@ import { registerFiscalRoutes } from './fiscal-routes.js';
 import { FiscalizationService } from './fiscalization.service.js';
 import { ReceiptModeService } from './receipt-mode.service.js';
 import { registerReceiptRoutes } from './receipt-routes.js';
+import { FiscalProviderError } from './types.js';
 
 /**
  * Fiscal or non-fiscal receipt, and the training mode behind it, through the real routes and a real
@@ -41,6 +42,7 @@ describe('receipt choice and training mode', () => {
   let orders: LocalOrderService;
   let fiscal: FiscalizationService;
   let realPfrCalls: number;
+  let pfrFailure: FiscalProviderError | undefined;
 
   const as = (employeeId: string, permissions: string[]) => ({
     ...device,
@@ -125,12 +127,14 @@ describe('receipt choice and training mode', () => {
     device = { 'x-device-id': 'dev-1', 'x-device-credential': credential };
 
     realPfrCalls = 0;
+    pfrFailure = undefined;
     const receiptMode = new ReceiptModeService(db);
     fiscal = new FiscalizationService(db, logger, {
       // Stands for the real PFR: a training document must never get here.
       provider: {
         issueInvoice: async () => {
           realPfrCalls++;
+          if (pfrFailure) throw pfrFailure;
           return {
             invoiceNumber: 'REAL-1',
             verificationUrl: 'https://example.invalid/v',
@@ -312,6 +316,55 @@ describe('receipt choice and training mode', () => {
       expect(count('SELECT COUNT(*) AS c FROM local_payments')).toBe(0);
       expect(count('SELECT COUNT(*) AS c FROM local_orders WHERE closed_at IS NOT NULL')).toBe(0);
       expect((await mode()).canChooseNonFiscal).toBe(false);
+    });
+
+    it('refuses non-fiscal checkout after saving required and the PFR rejects a receipt', async () => {
+      const issuer = setProfile('optional');
+      fiscal.upsertProfile({ ...issuer, id: 'older-profile' });
+      db.prepare('UPDATE fiscal_profiles SET created_at = ? WHERE id = ?').run(
+        '2000-01-01 00:00:00',
+        'older-profile'
+      );
+      const readProfiles = async () =>
+        (await app.inject({ method: 'GET', url: '/fiscal/profiles', headers: device })).json();
+      const before = await readProfiles();
+      expect(before).toMatchObject({
+        effectiveProfileId: 'p-1',
+        effectiveComplianceMode: 'optional',
+      });
+      const saved = await app.inject({
+        method: 'POST',
+        url: '/fiscal/profiles',
+        headers: as('mgr-1', ['settings.manage']),
+        payload: {
+          id: before.effectiveProfileId,
+          provider: 'mock',
+          expectedUpdatedAt: issuer.updated_at,
+          fiscalComplianceMode: 'required',
+        },
+      });
+      expect(saved.statusCode).toBe(201);
+      expect(saved.json().profile.fiscal_compliance_mode).toBe('required');
+
+      const id = newOrder();
+      expect((await pay(id, 480, 'fiscal')).statusCode).toBe(201);
+      pfrFailure = new FiscalProviderError('PFR je odbio račun.', false, 'BAD_REQUEST', 400);
+      expect((await invoice(id)).json().document).toMatchObject({
+        status: 'failed_terminal',
+        invoice_number: null,
+        last_error: pfrFailure.message,
+      });
+      expect(realPfrCalls).toBe(1);
+
+      const refused = await pay(newOrder(), 480, 'non_fiscal');
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().code).toBe('NON_FISCAL_NOT_ALLOWED');
+      expect(count('SELECT COUNT(*) AS c FROM local_payments')).toBe(1);
+      expect(await mode()).toMatchObject({ complianceMode: 'required', canChooseNonFiscal: false });
+      expect(await readProfiles()).toMatchObject({
+        effectiveProfileId: 'p-1',
+        effectiveComplianceMode: 'required',
+      });
     });
 
     it('a required location loses the choice for good with its first real receipt, even if training was on', async () => {

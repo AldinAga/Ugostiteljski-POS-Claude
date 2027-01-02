@@ -41,6 +41,7 @@ import { FiscalProviderError } from './types.js';
 import { MockFiscalizationProvider } from './mock-provider.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
 import { FiscalLocationState, FiscalModeUnconfirmedError } from './fiscal-location-state.js';
+import { lookupFiscalProfile } from './fiscal-profile-lookup.js';
 
 /** How often a document waiting for the cloud's demo/live answer is looked at again (= the pull interval). */
 const MODE_HOLD_DELAY_MS = 60_000;
@@ -1343,12 +1344,11 @@ export class FiscalizationService {
   }
 
   getActiveProfile(tenantId: string, locationId: string): FiscalProfileRow | null {
-    const row = this.db
-      .prepare(
-        `SELECT * FROM fiscal_profiles WHERE tenant_id = ? AND location_id = ? AND active = 1 LIMIT 1`
-      )
-      .get(tenantId, locationId) as FiscalProfileRow | undefined;
-    return row ?? null;
+    return this.getFiscalProfileSettings(tenantId, locationId).activeProfile;
+  }
+
+  getFiscalProfileSettings(tenantId: string, locationId?: string) {
+    return lookupFiscalProfile(this.db, tenantId, locationId);
   }
 
   /**

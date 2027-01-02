@@ -508,25 +508,22 @@ export function registerFiscalRoutes(
       // A query selector can confirm the pairing's location, but cannot supply a missing one.
       const locationId = request.locationId;
       const profiles = fiscalService.listProfiles(scope.tenantId, locationId);
-      const active = locationId ? fiscalService.getActiveProfile(scope.tenantId, locationId) : null;
-      // Legacy locations can have multiple active profiles. Report the closing payment's policy
-      // while keeping the profile ID and threshold tied to issuance. The list has policy order.
-      const complianceMode = locationId
-        ? (options.receiptMode?.complianceMode({ tenantId: scope.tenantId, locationId }) ??
-          profiles.find((profile) => profile.active === 1)?.fiscal_compliance_mode)
-        : undefined;
+      const { activeProfile, complianceMode } = fiscalService.getFiscalProfileSettings(
+        scope.tenantId,
+        locationId
+      );
 
       return reply.header('Cache-Control', 'no-store').send({
         locationId: locationId ?? null,
         profiles,
-        effectiveProfileId: active?.id ?? null,
+        effectiveProfileId: activeProfile?.id ?? null,
         // The authoritative compliance mode for this location, INCLUDING the unconfigured case
         // (no profile row at all) -- which is 'required', not 'optional'. Clients must prefer
         // this field over re-deriving a default from an empty `profiles` array.
-        effectiveComplianceMode: complianceMode ?? DEFAULT_COMPLIANCE_MODE,
+        effectiveComplianceMode: complianceMode,
         // The effective approval threshold, fail-closed like the mode: no profile means 0, i.e.
         // every storno needs a supervisor. The till reads this to decide whether to ask for a PIN.
-        stornoApprovalThresholdMinor: active?.storno_approval_threshold_minor ?? 0,
+        stornoApprovalThresholdMinor: activeProfile?.storno_approval_threshold_minor ?? 0,
       });
     }
   );
