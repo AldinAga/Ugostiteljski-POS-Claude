@@ -269,6 +269,11 @@ export function TablesPage() {
             </TouchButton>
           )}
           {canAddDevice(user?.permissions) && (
+            <TouchButton variant="secondary" size="sm" onClick={() => navigate('/fiscal/profile')}>
+              Fiskalni profil
+            </TouchButton>
+          )}
+          {canAddDevice(user?.permissions) && (
             <TouchButton variant="secondary" size="sm" onClick={() => setAddDeviceOpen(true)}>
               Uređaji koji čekaju
             </TouchButton>

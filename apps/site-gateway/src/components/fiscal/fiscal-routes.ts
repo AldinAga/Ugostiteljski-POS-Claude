@@ -11,7 +11,10 @@ import { plainExpiryField } from '../lock-body.js';
 import {
   FiscalLockedError,
   FiscalLockStateUnknownError,
+  FiscalProfileConflictError,
   FiscalProfileOwnershipError,
+  isFiscalApiKeyRef,
+  isPlainHttpUrl,
   type FiscalizationService,
 } from './fiscalization.service.js';
 import {
@@ -22,6 +25,11 @@ import {
 } from '@platform/fiscal-rs';
 import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } from './types.js';
 import { ReceiptModeError, type ReceiptModeService } from './receipt-mode.service.js';
+
+const PROFILE_CHANGED = {
+  code: 'FISCAL_PROFILE_CHANGED',
+  error: 'Fiskalni profil je izmenjen u međuvremenu. Učitajte ga ponovo pre čuvanja.',
+};
 
 /**
  * Fiscalization HTTP surface (Phase 5).
@@ -36,6 +44,7 @@ import { ReceiptModeError, type ReceiptModeService } from './receipt-mode.servic
  *   GET  /fiscal/invoices/:id      document status
  *   GET  /fiscal/profiles          list configured fiscal profiles (includes fiscal_compliance_mode)
  *   POST /fiscal/profiles          register/update a fiscal profile (accepts apiKeyRef, never a raw key)
+ *   PATCH /fiscal/profiles         update only the storno approval threshold
  *
  * SECURITY: every route here is behind the device-auth hook (core/device-auth.ts) and tenant-
  * scoped to the authenticated device. `POST /fiscal/profiles` was previously reachable by
@@ -43,30 +52,6 @@ import { ReceiptModeError, type ReceiptModeService } from './receipt-mode.servic
  * gateway hand out fake MOCK- invoice numbers for real sales, or set
  * `fiscalComplianceMode: 'disabled'` to stop fiscalizing entirely.
  */
-
-/**
- * The name of an environment variable: capitals, digits and underscore, starting with a capital.
- * Real keys are mixed-case or carry dashes, dots or '=', so they fail it; an all-capitals key of
- * only letters and digits would pass, which is why the route never echoes the value either.
- */
-const ENV_VAR_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
-
-/** http(s) with a host and no user or password in the address (credentials do not belong in a URL). */
-function isPlainHttpUrl(value: string): boolean {
-  if (/\s/.test(value)) return false;
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
-  }
-  return (
-    (url.protocol === 'http:' || url.protocol === 'https:') &&
-    url.hostname !== '' &&
-    url.username === '' &&
-    url.password === ''
-  );
-}
 
 export function registerFiscalRoutes(
   gateway: FastifyInstance,
@@ -520,21 +505,74 @@ export function registerFiscalRoutes(
       const scope = resolveTenantScope(request, reply, query);
       if (!scope) return reply;
 
-      // Always tenant-scoped. The un-scoped `listProfiles()` branch (no tenant) returned every
-      // location's fiscal configuration to any caller.
-      const profiles = fiscalService.listProfiles(scope.tenantId, scope.locationId);
-      const active = profiles.find((p) => p.active === 1) ?? profiles[0];
+      // A query selector can confirm the pairing's location, but cannot supply a missing one.
+      const locationId = request.locationId;
+      const profiles = fiscalService.listProfiles(scope.tenantId, locationId);
+      const { activeProfile, complianceMode } = fiscalService.getFiscalProfileSettings(
+        scope.tenantId,
+        locationId
+      );
 
-      return reply.send({
+      return reply.header('Cache-Control', 'no-store').send({
+        locationId: locationId ?? null,
         profiles,
+        effectiveProfileId: activeProfile?.id ?? null,
         // The authoritative compliance mode for this location, INCLUDING the unconfigured case
         // (no profile row at all) -- which is 'required', not 'optional'. Clients must prefer
         // this field over re-deriving a default from an empty `profiles` array.
-        effectiveComplianceMode: active?.fiscal_compliance_mode ?? DEFAULT_COMPLIANCE_MODE,
+        effectiveComplianceMode: complianceMode,
         // The effective approval threshold, fail-closed like the mode: no profile means 0, i.e.
         // every storno needs a supervisor. The till reads this to decide whether to ask for a PIN.
-        stornoApprovalThresholdMinor: active?.storno_approval_threshold_minor ?? 0,
+        stornoApprovalThresholdMinor: activeProfile?.storno_approval_threshold_minor ?? 0,
       });
+    }
+  );
+
+  gateway.patch(
+    '/fiscal/profiles',
+    {
+      schema: {
+        body: Type.Object(
+          {
+            id: Type.String({ minLength: 1, maxLength: 64 }),
+            expectedUpdatedAt: Type.String({ minLength: 1, maxLength: 64 }),
+            tenantId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            locationId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            stornoApprovalThresholdMinor: Type.Integer({ minimum: 0, maximum: 2_147_483_647 }),
+          },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const body = request.body as {
+        id: string;
+        expectedUpdatedAt: string;
+        tenantId?: string;
+        locationId?: string;
+        stornoApprovalThresholdMinor: number;
+      };
+      const scope = resolveTenantScope(request, reply, body);
+      if (!scope) return reply;
+      const manager = requireEmployeePermission(request, reply, employeeAuth, 'settings.manage');
+      if (!manager) return reply;
+
+      try {
+        const profile = fiscalService.changeProfileThreshold(
+          scope.tenantId,
+          request.locationId ?? '',
+          body.id,
+          body.expectedUpdatedAt,
+          body.stornoApprovalThresholdMinor,
+          { employeeId: manager.employeeId, deviceId: request.device?.id }
+        );
+        return reply.send({ profile });
+      } catch (error) {
+        if (error instanceof FiscalProfileConflictError) {
+          return reply.status(409).send(PROFILE_CHANGED);
+        }
+        throw error;
+      }
     }
   );
 
@@ -545,6 +583,10 @@ export function registerFiscalRoutes(
         body: Type.Object(
           {
             id: Type.String({ minLength: 1, maxLength: 64 }),
+            // null means the till found no profile for this location. Older callers omit it.
+            expectedUpdatedAt: Type.Optional(
+              Type.Union([Type.String({ minLength: 1, maxLength: 64 }), Type.Null()])
+            ),
             tenantId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
             locationId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
             provider: Type.Optional(Type.Union([Type.Literal('mock'), Type.Literal('http')])),
@@ -576,6 +618,7 @@ export function registerFiscalRoutes(
     async (request, reply) => {
       const body = request.body as {
         id: string;
+        expectedUpdatedAt?: string | null;
         tenantId?: string;
         locationId?: string;
         provider?: 'mock' | 'http';
@@ -602,7 +645,7 @@ export function registerFiscalRoutes(
       // What is written here is kept as typed, in the profile and in its change record, so it is
       // checked on the way in. The messages never repeat the value: a pasted key would end up in the
       // response and in the client's logs.
-      if (body.apiKeyRef !== undefined && !ENV_VAR_NAME.test(body.apiKeyRef)) {
+      if (body.apiKeyRef !== undefined && !isFiscalApiKeyRef(body.apiKeyRef)) {
         return reply.status(400).send({
           code: 'API_KEY_REF_INVALID',
           error:
@@ -656,9 +699,13 @@ export function registerFiscalRoutes(
             fiscal_compliance_mode: mode,
             storno_approval_threshold_minor: body.stornoApprovalThresholdMinor,
           },
-          { employeeId: manager.employeeId, deviceId: request.device?.id }
+          { employeeId: manager.employeeId, deviceId: request.device?.id },
+          body.expectedUpdatedAt
         ));
       } catch (error) {
+        if (error instanceof FiscalProfileConflictError) {
+          return reply.status(409).send(PROFILE_CHANGED);
+        }
         if (error instanceof FiscalProfileOwnershipError) {
           logger.warn(
             { profileId: body.id, employeeId: manager.employeeId, deviceId: request.device?.id },

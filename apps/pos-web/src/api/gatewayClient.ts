@@ -59,7 +59,7 @@ export const PAIRING_ADOPT_PATH = '/api/pairing/adopt';
  * POST /api/pairing/requests/:id/approve-local). A new device's own request and poll are not
  * among them: nobody is logged in on it.
  */
-function needsEmployeeAssertion(url: string | undefined): boolean {
+function needsEmployeeAssertion(url: string | undefined, method?: string): boolean {
   const path = ((url ?? '').split('?')[0] ?? '').replace(/^https?:\/\/[^/]+/, '');
   return (
     /^\/?orders\/[^/]+\/(payments|items)\/[^/]+\/void$/.test(path) ||
@@ -67,7 +67,9 @@ function needsEmployeeAssertion(url: string | undefined): boolean {
     /^\/?fiscal\/invoices\/[^/]+\/(refund|copy|resend)$/.test(path) ||
     // Switching the test mode: the owner's act, named by the signed assertion.
     /^\/?fiscal\/training-mode$/.test(path) ||
-    /^\/?api\/pairing\/requests(\/[^/]+\/approve-local)?$/.test(path)
+    /^\/?api\/pairing\/requests(\/[^/]+\/approve-local)?$/.test(path) ||
+    // Writing the fiscal profile is a manager's act; READING it (every payment does) carries none.
+    (/^\/?fiscal\/profiles$/.test(path) && /^(post|patch)$/i.test(method ?? ''))
   );
 }
 
@@ -104,7 +106,9 @@ export function withDeviceAuthHeaders<T extends InternalAxiosRequestConfig>(requ
   }
   // The device says which till; this says which employee. Only a few routes need it, and it is a
   // bearer statement, so it is not sprayed across every gateway request.
-  const assertion = needsEmployeeAssertion(requestConfig.url) ? readEmployeeAssertion() : null;
+  const assertion = needsEmployeeAssertion(requestConfig.url, requestConfig.method)
+    ? readEmployeeAssertion()
+    : null;
   if (assertion) {
     requestConfig.headers.set(EMPLOYEE_ASSERTION_HEADER, assertion);
   }

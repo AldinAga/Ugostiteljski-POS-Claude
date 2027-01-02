@@ -74,6 +74,7 @@ const ROUTES: Record<string, Kind> = {
   'POST /fiscal/invoices/:id/refund': 'locked',
   'POST /fiscal/invoices/:id/copy': 'locked',
   'POST /fiscal/profiles': 'locked',
+  'PATCH /fiscal/profiles': 'locked',
   // A bill preview ("NIJE FISKALNI RAČUN") that records itself; nothing a locked till needs to finish
   // an open bill, so it is locked with every other write that is not the close.
   'POST /fiscal/proforma': 'locked',

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { DEFAULT_COMPLIANCE_MODE } from '@platform/fiscal-rs';
+import { lookupFiscalProfile } from './fiscal-profile-lookup.js';
 
 /**
  * Fiscal or non-fiscal receipt, and the per-location training (test) mode behind the choice.
@@ -160,13 +160,7 @@ export class ReceiptModeService {
 
   /** The location's compliance mode; no active profile is the blocking default ('required'). */
   complianceMode(scope: ReceiptScope): string {
-    const row = this.db
-      .prepare(
-        `SELECT fiscal_compliance_mode AS m FROM fiscal_profiles
-          WHERE tenant_id = ? AND location_id = ? AND active = 1 ORDER BY created_at ASC LIMIT 1`
-      )
-      .get(scope.tenantId, scope.locationId) as { m: string } | undefined;
-    return row?.m ?? DEFAULT_COMPLIANCE_MODE;
+    return lookupFiscalProfile(this.db, scope.tenantId, scope.locationId).complianceMode;
   }
 
   /**

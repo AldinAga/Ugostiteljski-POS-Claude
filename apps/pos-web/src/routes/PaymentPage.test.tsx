@@ -1109,6 +1109,42 @@ describe('PaymentPage — several payments on one bill', () => {
       );
     }
 
+    it.each([
+      ['failed document', 'required'],
+      ['failed document', 'unreachable'],
+      ['failed document', 'invalid'],
+      ['thrown request', 'required'],
+      ['thrown request', 'unreachable'],
+    ])(
+      'holds a sale opened in optional mode after a %s when the fresh mode is %s',
+      async (failure, mode) => {
+        vi.useFakeTimers();
+        const initialGet = gateway.get.getMockImplementation()!;
+        let fiscalAttempted = false;
+        gateway.get.mockImplementation(async (url: string) => {
+          if (url !== '/fiscal/profiles' || !fiscalAttempted) return initialGet(url);
+          if (mode === 'unreachable') throw new Error('profile read failed');
+          return { profiles: [], effectiveComplianceMode: mode };
+        });
+        fiscalAnswers(() => {
+          fiscalAttempted = true;
+          if (failure === 'thrown request') throw new Error('no issuance response');
+          return { document: { id: 'doc-1', status: 'failed_terminal' } };
+        });
+
+        await closeBillWithCard();
+        expect(fiscalCalls()).toHaveLength(1);
+        expect(gateway.get.mock.calls.filter(([url]) => url === '/fiscal/profiles')).toHaveLength(
+          2
+        );
+        expect(button('Pokušaj ponovo (fiskalizacija)')).toBeTruthy();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20_000);
+        });
+        expect(useCartStore.getState().orderId).toBe(ORDER_ID);
+      }
+    );
+
     it('an unmount mid-wait does NOT stop the attempts (the sale is paid and needs its receipt)', async () => {
       vi.useFakeTimers();
       fiscalAnswers(
