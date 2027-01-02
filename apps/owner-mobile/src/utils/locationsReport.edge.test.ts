@@ -94,8 +94,8 @@ describe('settleLocationReports (one location forbidden)', () => {
   });
 });
 
-describe('business-date edges (local calendar, device timezone)', () => {
-  it('uses the local day just before and just after midnight', () => {
+describe('business-date edges (Europe/Belgrade calendar)', () => {
+  it('uses the Belgrade day just before and just after midnight', () => {
     expect(toBusinessDate(new Date('2026-12-09T23:59:59.999+01:00'))).toBe('2026-12-09');
     expect(toBusinessDate(new Date('2026-12-10T00:00:00.000+01:00'))).toBe('2026-12-10');
   });

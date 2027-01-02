@@ -180,6 +180,76 @@ describe.skipIf(process.platform !== 'win32')('upgrade and uninstall keep the ow
     }
   });
 
+  it('an upgrade stopped before the old service is touched (the ACL step fails) leaves the old service, .env and data as they were', async () => {
+    const rg = await rig();
+    try {
+      const before = await snapshot(rg.data);
+      const envBefore = await fs.readFile(path.join(rg.root, '.env'), 'utf8');
+      const calls: string[] = [];
+      const exec = fakeExec(rg, calls);
+      const code = await main(upgradeArgs(rg), {
+        exec: async (file, args) =>
+          file === 'icacls' && args[1] === '/inheritance:r'
+            ? (calls.push('icacls /inheritance:r (refused)'),
+              { exitCode: 5, stdout: '', stderr: 'Access is denied.' })
+            : exec(file, args),
+        waitForLive: async () => true,
+        sleep: async () => {},
+      });
+      expect(code).toBe(1);
+      // The running gateway was never stopped or unregistered, and nothing it reads was rewritten.
+      expect(calls.filter((c) => /Gateway\.exe (stop|uninstall|install)/.test(c))).toEqual([]);
+      expect(calls.filter((c) => /^sc\.exe (stop|delete|config|start)/.test(c))).toEqual([]);
+      expect(await fs.readFile(path.join(rg.root, '.env'), 'utf8')).toBe(envBefore);
+      expect(await snapshot(rg.data)).toEqual(before);
+      expect(existsSync(path.join(rg.root, 'current'))).toBe(false);
+      const marker = await fs.readFile(
+        path.join(rg.root, 'logs', 'install-last-error.txt'),
+        'utf8'
+      );
+      expect(marker).not.toMatch(/Stara usluga je već zaustavljena/);
+    } finally {
+      await fs.rm(rg.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('an upgrade that dies after the old service stopped tells the owner to run Setup again, and that second run brings the gateway back with the data and .env intact', async () => {
+    const rg = await rig();
+    try {
+      const before = await snapshot(rg.data);
+      const first = await main(upgradeArgs(rg), {
+        exec: fakeExec(rg, []),
+        waitForLive: async () => false, // the new gateway never answers: the machine has no running gateway
+        sleep: async () => {},
+      });
+      expect(first).toBe(1);
+      const marker = await fs.readFile(
+        path.join(rg.root, 'logs', 'install-last-error.txt'),
+        'utf8'
+      );
+      expect(marker).toMatch(/Stara usluga je već zaustavljena; pokrenite Setup ponovo/);
+      expect(await snapshot(rg.data)).toEqual(before);
+
+      const calls: string[] = [];
+      const second = await main(upgradeArgs(rg), {
+        exec: fakeExec(rg, calls),
+        waitForLive: async () => true,
+        sleep: async () => {},
+      });
+      expect(second).toBe(0);
+      // The service was registered and started again, and the marker of the failure is gone.
+      expect(calls.some((c) => /Gateway\.exe install/.test(c))).toBe(true);
+      expect(calls.some((c) => /Gateway\.exe start|sc\.exe start/.test(c))).toBe(true);
+      expect(existsSync(path.join(rg.root, 'logs', 'install-last-error.txt'))).toBe(false);
+      expect(await snapshot(rg.data)).toEqual(before);
+      const env = await fs.readFile(path.join(rg.root, '.env'), 'utf8');
+      expect(env).toContain(`CENTRAL_ADMIN_ROOT_KEYSET=${OWNER_PIN}`);
+      expect(env).toContain('OWNER_NOTE=keep # this');
+    } finally {
+      await fs.rm(rg.dir, { recursive: true, force: true });
+    }
+  });
+
   it('a failed fresh install over leftover data rolls back the service only, never the data', async () => {
     const rg = await rig();
     try {

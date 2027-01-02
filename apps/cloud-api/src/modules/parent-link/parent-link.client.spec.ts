@@ -154,6 +154,26 @@ describe('HttpParentLinkClient', () => {
     );
   });
 
+  it('never follows a redirect, so the token cannot reach another address', async () => {
+    const redirecting = jest.fn(
+      async () =>
+        new Response(null, { status: 307, headers: { location: 'https://evil.example/steal' } })
+    );
+    for (const call of [
+      () => clientWith(redirecting).changes(0),
+      () => clientWith(redirecting).checkLicence('c1'),
+      () => clientWith(redirecting).getClient('c1'),
+    ]) {
+      await expect(call()).rejects.toBeInstanceOf(ParentUnavailableError);
+    }
+    // Every request told fetch not to follow, and nothing was sent to the Location address.
+    expect(redirecting.mock.calls.length).toBe(3);
+    for (const c of redirecting.mock.calls as any[]) {
+      expect(c[1].redirect).toBe('manual');
+      expect(String(c[0])).not.toContain('evil.example');
+    }
+  });
+
   it('a 4xx with {code,message} becomes a typed ParentRequestError', async () => {
     const e = await clientWith(
       jest.fn(async () => json(404, { code: 'client_not_found', message: 'Nema klijenta' }))

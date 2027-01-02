@@ -1,5 +1,6 @@
 'use client';
 
+import { WriteLock, WriteLockNotice } from '@/components/licence/WriteLock';
 import { FormEvent, useMemo, useState } from 'react';
 import { QueryErrorNotice } from '@/components/QueryErrorNotice';
 import { useAuthStore } from '@/stores/auth-store';
@@ -100,6 +101,8 @@ export default function MagacinPage() {
         ))}
       </div>
 
+      <WriteLockNotice />
+
       {tab === 'warehouses' && <WarehousesTab tenantId={tenantId} />}
       {tab === 'suppliers' && <SuppliersTab tenantId={tenantId} />}
       {tab === 'products' && (
@@ -199,74 +202,78 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
           Skladišta su preduslov za sve ostalo u ovoj sekciji — nabavku, popise i promet zaliha.
         </p>
         {canManage && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setShowForm((open) => !open);
-            }}
-            className={primaryButtonClass}
-          >
-            {showForm ? 'Zatvori' : 'Novo skladište'}
-          </button>
+          <WriteLock active={!showForm}>
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setShowForm((open) => !open);
+              }}
+              className={primaryButtonClass}
+            >
+              {showForm ? 'Zatvori' : 'Novo skladište'}
+            </button>
+          </WriteLock>
         )}
       </div>
 
       <FormError message={error} />
 
       {canManage && showForm && (
-        <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2">
-          <input
-            name="name"
-            {...fieldProps(invalid, 'name')}
-            defaultValue={editing?.name ?? ''}
-            required
-            aria-label="Naziv"
-            placeholder="Naziv (npr. Centralno skladište)"
-            className={inputClass}
-          />
-          <input
-            name="code"
-            {...fieldProps(invalid, 'code')}
-            defaultValue={editing?.code ?? ''}
-            required
-            disabled={!!editing}
-            aria-label="Šifra"
-            placeholder="Šifra (npr. SKL)"
-            className={`${inputClass} disabled:opacity-60`}
-          />
-          <select
-            name="type"
-            aria-label="Tip skladišta"
-            defaultValue={editing?.type ?? 'storage'}
-            className={inputClass}
-          >
-            {Object.entries(WAREHOUSE_TYPES).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <select
-            name="locationId"
-            aria-label="Lokacija"
-            defaultValue={editing?.locationId ?? ''}
-            disabled={!!editing}
-            className={`${inputClass} disabled:opacity-60`}
-          >
-            <option value="">Bez lokacije</option>
-            {locations.map((location) => (
-              <option key={location.id} value={location.id}>
-                {location.name}
-              </option>
-            ))}
-          </select>
-          <div className="md:col-span-2">
-            <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Sačuvaj izmene' : 'Kreiraj skladište'}
-            </button>
-          </div>
-        </form>
+        <WriteLock>
+          <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2">
+            <input
+              name="name"
+              {...fieldProps(invalid, 'name')}
+              defaultValue={editing?.name ?? ''}
+              required
+              aria-label="Naziv"
+              placeholder="Naziv (npr. Centralno skladište)"
+              className={inputClass}
+            />
+            <input
+              name="code"
+              {...fieldProps(invalid, 'code')}
+              defaultValue={editing?.code ?? ''}
+              required
+              disabled={!!editing}
+              aria-label="Šifra"
+              placeholder="Šifra (npr. SKL)"
+              className={`${inputClass} disabled:opacity-60`}
+            />
+            <select
+              name="type"
+              aria-label="Tip skladišta"
+              defaultValue={editing?.type ?? 'storage'}
+              className={inputClass}
+            >
+              {Object.entries(WAREHOUSE_TYPES).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <select
+              name="locationId"
+              aria-label="Lokacija"
+              defaultValue={editing?.locationId ?? ''}
+              disabled={!!editing}
+              className={`${inputClass} disabled:opacity-60`}
+            >
+              <option value="">Bez lokacije</option>
+              {locations.map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.name}
+                </option>
+              ))}
+            </select>
+            <div className="md:col-span-2">
+              <button type="submit" className={primaryButtonClass}>
+                {editing ? 'Sačuvaj izmene' : 'Kreiraj skladište'}
+              </button>
+            </div>
+          </form>
+        </WriteLock>
       )}
 
       <div className="overflow-x-auto admin-card">
@@ -327,7 +334,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
                   </td>
                   <td className="px-4 py-3 text-right">
                     {canManage && (
-                      <>
+                      <WriteLock>
                         <button
                           type="button"
                           aria-label={`Uredi ${warehouse.name}`}
@@ -347,7 +354,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
                         >
                           {warehouse.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
                         </button>
-                      </>
+                      </WriteLock>
                     )}
                   </td>
                 </tr>
@@ -459,101 +466,105 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
     <div>
       <div className="mb-4 flex justify-end">
         {canManage && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setShowForm((open) => !open);
-            }}
-            className={primaryButtonClass}
-          >
-            {showForm ? 'Zatvori' : 'Novi dobavljač'}
-          </button>
+          <WriteLock active={!showForm}>
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setShowForm((open) => !open);
+              }}
+              className={primaryButtonClass}
+            >
+              {showForm ? 'Zatvori' : 'Novi dobavljač'}
+            </button>
+          </WriteLock>
         )}
       </div>
 
       <FormError message={error} />
 
       {canManage && showForm && (
-        <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3">
-          <input
-            name="name"
-            {...fieldProps(invalid, 'name')}
-            defaultValue={editing?.name ?? ''}
-            required
-            aria-label="Naziv dobavljača"
-            placeholder="Naziv dobavljača"
-            className={inputClass}
-          />
-          <input
-            name="code"
-            {...fieldProps(invalid, 'code')}
-            defaultValue={editing?.code ?? ''}
-            required
-            disabled={!!editing}
-            aria-label="Šifra"
-            placeholder="Šifra"
-            className={`${inputClass} disabled:opacity-60`}
-          />
-          <input
-            name="taxId"
-            defaultValue={editing?.taxId ?? ''}
-            aria-label="PIB"
-            placeholder="PIB"
-            className={inputClass}
-          />
-          <input
-            name="contactName"
-            defaultValue={editing?.contactName ?? ''}
-            aria-label="Kontakt osoba"
-            placeholder="Kontakt osoba"
-            className={inputClass}
-          />
-          <input
-            name="contactEmail"
-            type="email"
-            defaultValue={editing?.contactEmail ?? ''}
-            aria-label="Email"
-            placeholder="Email"
-            className={inputClass}
-          />
-          <input
-            name="contactPhone"
-            defaultValue={editing?.contactPhone ?? ''}
-            aria-label="Telefon"
-            placeholder="Telefon"
-            className={inputClass}
-          />
-          <input
-            name="paymentTerms"
-            defaultValue={editing?.paymentTerms ?? ''}
-            aria-label="Uslovi plaćanja"
-            placeholder="Uslovi plaćanja (npr. 30 dana)"
-            className={inputClass}
-          />
-          <input
-            name="leadTimeDays"
-            type="number"
-            min="0"
-            defaultValue={editing?.leadTimeDays ?? ''}
-            aria-label="Rok isporuke"
-            placeholder="Rok isporuke (dani)"
-            className={inputClass}
-          />
-          <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+        <WriteLock>
+          <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3">
             <input
-              type="checkbox"
-              name="isPreferred"
-              defaultChecked={editing?.isPreferred ?? false}
+              name="name"
+              {...fieldProps(invalid, 'name')}
+              defaultValue={editing?.name ?? ''}
+              required
+              aria-label="Naziv dobavljača"
+              placeholder="Naziv dobavljača"
+              className={inputClass}
             />
-            Preferirani dobavljač
-          </label>
-          <div className="md:col-span-3">
-            <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Sačuvaj izmene' : 'Kreiraj dobavljača'}
-            </button>
-          </div>
-        </form>
+            <input
+              name="code"
+              {...fieldProps(invalid, 'code')}
+              defaultValue={editing?.code ?? ''}
+              required
+              disabled={!!editing}
+              aria-label="Šifra"
+              placeholder="Šifra"
+              className={`${inputClass} disabled:opacity-60`}
+            />
+            <input
+              name="taxId"
+              defaultValue={editing?.taxId ?? ''}
+              aria-label="PIB"
+              placeholder="PIB"
+              className={inputClass}
+            />
+            <input
+              name="contactName"
+              defaultValue={editing?.contactName ?? ''}
+              aria-label="Kontakt osoba"
+              placeholder="Kontakt osoba"
+              className={inputClass}
+            />
+            <input
+              name="contactEmail"
+              type="email"
+              defaultValue={editing?.contactEmail ?? ''}
+              aria-label="Email"
+              placeholder="Email"
+              className={inputClass}
+            />
+            <input
+              name="contactPhone"
+              defaultValue={editing?.contactPhone ?? ''}
+              aria-label="Telefon"
+              placeholder="Telefon"
+              className={inputClass}
+            />
+            <input
+              name="paymentTerms"
+              defaultValue={editing?.paymentTerms ?? ''}
+              aria-label="Uslovi plaćanja"
+              placeholder="Uslovi plaćanja (npr. 30 dana)"
+              className={inputClass}
+            />
+            <input
+              name="leadTimeDays"
+              type="number"
+              min="0"
+              defaultValue={editing?.leadTimeDays ?? ''}
+              aria-label="Rok isporuke"
+              placeholder="Rok isporuke (dani)"
+              className={inputClass}
+            />
+            <label className="flex min-h-11 items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+              <input
+                type="checkbox"
+                name="isPreferred"
+                defaultChecked={editing?.isPreferred ?? false}
+              />
+              Preferirani dobavljač
+            </label>
+            <div className="md:col-span-3">
+              <button type="submit" className={primaryButtonClass}>
+                {editing ? 'Sačuvaj izmene' : 'Kreiraj dobavljača'}
+              </button>
+            </div>
+          </form>
+        </WriteLock>
       )}
 
       <div className="overflow-x-auto admin-card">
@@ -627,7 +638,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
                   </td>
                   <td className="px-4 py-3 text-right">
                     {canManage && (
-                      <>
+                      <WriteLock>
                         <button
                           type="button"
                           aria-label={`Uredi ${supplier.name}`}
@@ -647,7 +658,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
                         >
                           {supplier.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
                         </button>
-                      </>
+                      </WriteLock>
                     )}
                   </td>
                 </tr>
@@ -795,129 +806,137 @@ function ProductsTab({
     <div>
       <div className="mb-4 flex justify-end">
         {canCreate && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(null);
-              setShowForm((open) => !open);
-            }}
-            className={primaryButtonClass}
-          >
-            {showForm ? 'Zatvori' : 'Novi artikal'}
-          </button>
+          <WriteLock active={!showForm}>
+            <button
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setShowForm((open) => !open);
+              }}
+              className={primaryButtonClass}
+            >
+              {showForm ? 'Zatvori' : 'Novi artikal'}
+            </button>
+          </WriteLock>
         )}
       </div>
 
       <FormError message={error} />
 
       {(canCreate || canUpdate) && showForm && (
-        <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3">
-          <input
-            name="name"
-            {...fieldProps(invalid, 'name')}
-            defaultValue={editing?.name ?? ''}
-            required
-            aria-label="Naziv artikla"
-            placeholder="Naziv artikla (sirovina)"
-            className={inputClass}
-          />
-          <input
-            name="sku"
-            defaultValue={editing?.sku ?? ''}
-            disabled={!!editing}
-            aria-label="Šifra"
-            placeholder="Šifra (SKU)"
-            className={`${inputClass} disabled:opacity-60`}
-          />
-          <input
-            name="barcode"
-            defaultValue={editing?.barcode ?? ''}
-            aria-label="Barkod"
-            placeholder="Barkod"
-            className={inputClass}
-          />
-          <input
-            name="category"
-            defaultValue={editing?.category ?? ''}
-            aria-label="Kategorija"
-            placeholder="Kategorija"
-            className={inputClass}
-          />
-          <select
-            name="unitOfMeasureId"
-            aria-label="Jedinica mere"
-            {...fieldProps(invalid, 'unitOfMeasureId')}
-            defaultValue={editing?.unitOfMeasureId ?? ''}
-            required
-            className={inputClass}
-          >
-            <option value="">Jedinica mere</option>
-            {units.map((unit) => (
-              <option key={unit.id} value={unit.id}>
-                {unit.name} ({unit.abbreviation})
-              </option>
-            ))}
-          </select>
-          <input
-            name="purchasePriceMinor"
-            type="number"
-            min="0"
-            step="1"
-            defaultValue={editing?.purchasePriceMinor ?? 0}
-            aria-label="Nabavna cena"
-            placeholder="Nabavna cena (para)"
-            className={inputClass}
-          />
-          <input
-            name="defaultCostMinor"
-            type="number"
-            min="0"
-            step="1"
-            defaultValue={editing?.defaultCostMinor ?? 0}
-            aria-label="Podrazumevana cena koštanja"
-            placeholder="Podrazumevana cena koštanja (para)"
-            className={inputClass}
-          />
-          <input
-            name="reorderLevel"
-            type="number"
-            min="0"
-            step="any"
-            defaultValue={editing?.reorderLevel ?? ''}
-            aria-label="Prag za porudžbinu"
-            placeholder="Prag za porudžbinu"
-            className={inputClass}
-          />
-          <input
-            name="reorderQuantity"
-            type="number"
-            min="0"
-            step="any"
-            defaultValue={editing?.reorderQuantity ?? ''}
-            aria-label="Predložena količina porudžbine"
-            placeholder="Predložena količina porudžbine"
-            className={inputClass}
-          />
-          <div className="flex items-center gap-4 text-sm text-gray-700 dark:text-gray-200">
-            <label className="flex min-h-11 items-center gap-2">
-              <input
-                type="checkbox"
-                name="isPerishable"
-                defaultChecked={editing?.isPerishable ?? false}
-              />
-              Kvarljivo
-            </label>
-            <label className="flex min-h-11 items-center gap-2">
-              <input type="checkbox" name="isTracked" defaultChecked={editing?.isTracked ?? true} />
-              Prati se na stanju
-            </label>
-          </div>
-          <div className="md:col-span-3">
-            <button type="submit" className={primaryButtonClass}>
-              {editing ? 'Sačuvaj izmene' : 'Kreiraj artikal'}
-            </button>
-          </div>
-        </form>
+        <WriteLock>
+          <form onSubmit={onSubmit} className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3">
+            <input
+              name="name"
+              {...fieldProps(invalid, 'name')}
+              defaultValue={editing?.name ?? ''}
+              required
+              aria-label="Naziv artikla"
+              placeholder="Naziv artikla (sirovina)"
+              className={inputClass}
+            />
+            <input
+              name="sku"
+              defaultValue={editing?.sku ?? ''}
+              disabled={!!editing}
+              aria-label="Šifra"
+              placeholder="Šifra (SKU)"
+              className={`${inputClass} disabled:opacity-60`}
+            />
+            <input
+              name="barcode"
+              defaultValue={editing?.barcode ?? ''}
+              aria-label="Barkod"
+              placeholder="Barkod"
+              className={inputClass}
+            />
+            <input
+              name="category"
+              defaultValue={editing?.category ?? ''}
+              aria-label="Kategorija"
+              placeholder="Kategorija"
+              className={inputClass}
+            />
+            <select
+              name="unitOfMeasureId"
+              aria-label="Jedinica mere"
+              {...fieldProps(invalid, 'unitOfMeasureId')}
+              defaultValue={editing?.unitOfMeasureId ?? ''}
+              required
+              className={inputClass}
+            >
+              <option value="">Jedinica mere</option>
+              {units.map((unit) => (
+                <option key={unit.id} value={unit.id}>
+                  {unit.name} ({unit.abbreviation})
+                </option>
+              ))}
+            </select>
+            <input
+              name="purchasePriceMinor"
+              type="number"
+              min="0"
+              step="1"
+              defaultValue={editing?.purchasePriceMinor ?? 0}
+              aria-label="Nabavna cena"
+              placeholder="Nabavna cena (para)"
+              className={inputClass}
+            />
+            <input
+              name="defaultCostMinor"
+              type="number"
+              min="0"
+              step="1"
+              defaultValue={editing?.defaultCostMinor ?? 0}
+              aria-label="Podrazumevana cena koštanja"
+              placeholder="Podrazumevana cena koštanja (para)"
+              className={inputClass}
+            />
+            <input
+              name="reorderLevel"
+              type="number"
+              min="0"
+              step="any"
+              defaultValue={editing?.reorderLevel ?? ''}
+              aria-label="Prag za porudžbinu"
+              placeholder="Prag za porudžbinu"
+              className={inputClass}
+            />
+            <input
+              name="reorderQuantity"
+              type="number"
+              min="0"
+              step="any"
+              defaultValue={editing?.reorderQuantity ?? ''}
+              aria-label="Predložena količina porudžbine"
+              placeholder="Predložena količina porudžbine"
+              className={inputClass}
+            />
+            <div className="flex items-center gap-4 text-sm text-gray-700 dark:text-gray-200">
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  name="isPerishable"
+                  defaultChecked={editing?.isPerishable ?? false}
+                />
+                Kvarljivo
+              </label>
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  name="isTracked"
+                  defaultChecked={editing?.isTracked ?? true}
+                />
+                Prati se na stanju
+              </label>
+            </div>
+            <div className="md:col-span-3">
+              <button type="submit" className={primaryButtonClass}>
+                {editing ? 'Sačuvaj izmene' : 'Kreiraj artikal'}
+              </button>
+            </div>
+          </form>
+        </WriteLock>
       )}
 
       <div className="overflow-x-auto admin-card">
@@ -990,27 +1009,31 @@ function ProductsTab({
                   </td>
                   <td className="px-4 py-3 text-right">
                     {canUpdate && (
-                      <button
-                        type="button"
-                        aria-label={`Uredi ${product.name}`}
-                        className={`${actionClass} text-primary-700 dark:text-primary-400`}
-                        onClick={() => {
-                          setEditing(product);
-                          setShowForm(true);
-                        }}
-                      >
-                        Uredi
-                      </button>
+                      <WriteLock>
+                        <button
+                          type="button"
+                          aria-label={`Uredi ${product.name}`}
+                          className={`${actionClass} text-primary-700 dark:text-primary-400`}
+                          onClick={() => {
+                            setEditing(product);
+                            setShowForm(true);
+                          }}
+                        >
+                          Uredi
+                        </button>
+                      </WriteLock>
                     )}
                     {canSetOpeningBalance && (
-                      <button
-                        type="button"
-                        aria-label={`Početno stanje ${product.name}`}
-                        className={`${actionClass} ml-3 text-primary-700 dark:text-primary-400`}
-                        onClick={() => setBalanceFor(product)}
-                      >
-                        Početno stanje
-                      </button>
+                      <WriteLock>
+                        <button
+                          type="button"
+                          aria-label={`Početno stanje ${product.name}`}
+                          className={`${actionClass} ml-3 text-primary-700 dark:text-primary-400`}
+                          onClick={() => setBalanceFor(product)}
+                        >
+                          Početno stanje
+                        </button>
+                      </WriteLock>
                     )}
                   </td>
                 </tr>
@@ -1029,43 +1052,50 @@ function ProductsTab({
             aria-labelledby="opening-balance-title"
             className="max-h-[90vh] w-full max-w-sm space-y-3 overflow-y-auto rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800"
           >
-            <h2 id="opening-balance-title" className="font-semibold text-gray-900 dark:text-white">
-              Početno stanje — {balanceFor.name}
-            </h2>
-            <select
-              name="warehouseId"
-              required
-              aria-label="Skladište"
-              {...fieldProps(invalid, 'warehouseId')}
-              className={`${inputClass} w-full`}
-            >
-              <option value="">Skladište</option>
-              {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
-            <input
-              name="quantityOnHand"
-              {...fieldProps(invalid, 'quantityOnHand')}
-              type="number"
-              min="0"
-              step="any"
-              required
-              aria-label="Količina na stanju"
-              placeholder="Količina na stanju"
-              className={`${inputClass} w-full`}
-            />
-            <input
-              name="costMinor"
-              type="number"
-              min="0"
-              step="1"
-              aria-label="Cena koštanja"
-              placeholder="Cena koštanja (para, opciono)"
-              className={`${inputClass} w-full`}
-            />
+            <WriteLock>
+              <div className="space-y-3">
+                <h2
+                  id="opening-balance-title"
+                  className="font-semibold text-gray-900 dark:text-white"
+                >
+                  Početno stanje — {balanceFor.name}
+                </h2>
+                <select
+                  name="warehouseId"
+                  required
+                  aria-label="Skladište"
+                  {...fieldProps(invalid, 'warehouseId')}
+                  className={`${inputClass} w-full`}
+                >
+                  <option value="">Skladište</option>
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  name="quantityOnHand"
+                  {...fieldProps(invalid, 'quantityOnHand')}
+                  type="number"
+                  min="0"
+                  step="any"
+                  required
+                  aria-label="Količina na stanju"
+                  placeholder="Količina na stanju"
+                  className={`${inputClass} w-full`}
+                />
+                <input
+                  name="costMinor"
+                  type="number"
+                  min="0"
+                  step="1"
+                  aria-label="Cena koštanja"
+                  placeholder="Cena koštanja (para, opciono)"
+                  className={`${inputClass} w-full`}
+                />
+              </div>
+            </WriteLock>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1074,9 +1104,11 @@ function ProductsTab({
               >
                 Otkaži
               </button>
-              <button type="submit" className={primaryButtonClass}>
-                Sačuvaj
-              </button>
+              <WriteLock>
+                <button type="submit" className={primaryButtonClass}>
+                  Sačuvaj
+                </button>
+              </WriteLock>
             </div>
           </form>
         </div>
@@ -1263,142 +1295,148 @@ function MovementsTab({
 
       {canRecord && (
         <div className="mb-6 grid gap-4 md:grid-cols-3">
-          <form onSubmit={onAdjustment} className="space-y-2 admin-card p-4">
-            <h2 className="font-semibold text-gray-900 dark:text-white">Korekcija stanja</h2>
-            <select
-              name="inventoryProductId"
-              required
-              aria-label="Artikal za korekciju"
-              {...fieldProps(invalid, 'adj.inventoryProductId')}
-              className={`${inputClass} w-full`}
-            >
-              {productOptions}
-            </select>
-            <select
-              name="warehouseId"
-              required
-              aria-label="Skladište za korekciju"
-              {...fieldProps(invalid, 'adj.warehouseId')}
-              className={`${inputClass} w-full`}
-            >
-              {warehouseOptions}
-            </select>
-            <input
-              name="quantityDelta"
-              {...fieldProps(invalid, 'adj.quantityDelta')}
-              type="number"
-              step="any"
-              required
-              aria-label="Promena"
-              placeholder="Promena (+ ili -)"
-              className={`${inputClass} w-full`}
-            />
-            <input
-              name="reason"
-              required
-              aria-label="Razlog korekcije"
-              {...fieldProps(invalid, 'adj.reason')}
-              placeholder="Razlog"
-              className={`${inputClass} w-full`}
-            />
-            <button type="submit" className={`${primaryButtonClass} w-full`}>
-              Zabeleži korekciju
-            </button>
-          </form>
+          <WriteLock>
+            <form onSubmit={onAdjustment} className="space-y-2 admin-card p-4">
+              <h2 className="font-semibold text-gray-900 dark:text-white">Korekcija stanja</h2>
+              <select
+                name="inventoryProductId"
+                required
+                aria-label="Artikal za korekciju"
+                {...fieldProps(invalid, 'adj.inventoryProductId')}
+                className={`${inputClass} w-full`}
+              >
+                {productOptions}
+              </select>
+              <select
+                name="warehouseId"
+                required
+                aria-label="Skladište za korekciju"
+                {...fieldProps(invalid, 'adj.warehouseId')}
+                className={`${inputClass} w-full`}
+              >
+                {warehouseOptions}
+              </select>
+              <input
+                name="quantityDelta"
+                {...fieldProps(invalid, 'adj.quantityDelta')}
+                type="number"
+                step="any"
+                required
+                aria-label="Promena"
+                placeholder="Promena (+ ili -)"
+                className={`${inputClass} w-full`}
+              />
+              <input
+                name="reason"
+                required
+                aria-label="Razlog korekcije"
+                {...fieldProps(invalid, 'adj.reason')}
+                placeholder="Razlog"
+                className={`${inputClass} w-full`}
+              />
+              <button type="submit" className={`${primaryButtonClass} w-full`}>
+                Zabeleži korekciju
+              </button>
+            </form>
+          </WriteLock>
 
-          <form onSubmit={onWastage} className="space-y-2 admin-card p-4">
-            <h2 className="font-semibold text-gray-900 dark:text-white">Otpis</h2>
-            <select
-              name="inventoryProductId"
-              required
-              aria-label="Artikal za otpis"
-              {...fieldProps(invalid, 'waste.inventoryProductId')}
-              className={`${inputClass} w-full`}
-            >
-              {productOptions}
-            </select>
-            <select
-              name="warehouseId"
-              required
-              aria-label="Skladište za otpis"
-              {...fieldProps(invalid, 'waste.warehouseId')}
-              className={`${inputClass} w-full`}
-            >
-              {warehouseOptions}
-            </select>
-            <input
-              name="quantityWasted"
-              {...fieldProps(invalid, 'waste.quantityWasted')}
-              type="number"
-              min="0"
-              step="any"
-              required
-              aria-label="Otpisana količina"
-              placeholder="Otpisana količina"
-              className={`${inputClass} w-full`}
-            />
-            <input
-              name="reason"
-              required
-              aria-label="Razlog otpisa"
-              {...fieldProps(invalid, 'waste.reason')}
-              placeholder="Razlog (kvar, lom…)"
-              className={`${inputClass} w-full`}
-            />
-            <button
-              type="submit"
-              className={`${primaryButtonClass} w-full bg-red-600 text-white hover:bg-red-700 hover:text-white`}
-            >
-              Zabeleži otpis
-            </button>
-          </form>
+          <WriteLock>
+            <form onSubmit={onWastage} className="space-y-2 admin-card p-4">
+              <h2 className="font-semibold text-gray-900 dark:text-white">Otpis</h2>
+              <select
+                name="inventoryProductId"
+                required
+                aria-label="Artikal za otpis"
+                {...fieldProps(invalid, 'waste.inventoryProductId')}
+                className={`${inputClass} w-full`}
+              >
+                {productOptions}
+              </select>
+              <select
+                name="warehouseId"
+                required
+                aria-label="Skladište za otpis"
+                {...fieldProps(invalid, 'waste.warehouseId')}
+                className={`${inputClass} w-full`}
+              >
+                {warehouseOptions}
+              </select>
+              <input
+                name="quantityWasted"
+                {...fieldProps(invalid, 'waste.quantityWasted')}
+                type="number"
+                min="0"
+                step="any"
+                required
+                aria-label="Otpisana količina"
+                placeholder="Otpisana količina"
+                className={`${inputClass} w-full`}
+              />
+              <input
+                name="reason"
+                required
+                aria-label="Razlog otpisa"
+                {...fieldProps(invalid, 'waste.reason')}
+                placeholder="Razlog (kvar, lom…)"
+                className={`${inputClass} w-full`}
+              />
+              <button
+                type="submit"
+                className={`${primaryButtonClass} w-full bg-red-600 text-white hover:bg-red-700 hover:text-white`}
+              >
+                Zabeleži otpis
+              </button>
+            </form>
+          </WriteLock>
 
-          <form onSubmit={onTransfer} className="space-y-2 admin-card p-4">
-            <h2 className="font-semibold text-gray-900 dark:text-white">
-              Transfer između skladišta
-            </h2>
-            <select
-              name="inventoryProductId"
-              required
-              aria-label="Artikal za transfer"
-              {...fieldProps(invalid, 'tr.inventoryProductId')}
-              className={`${inputClass} w-full`}
-            >
-              {productOptions}
-            </select>
-            <select
-              name="fromWarehouseId"
-              required
-              aria-label="Izvorno skladište"
-              {...fieldProps(invalid, 'tr.fromWarehouseId')}
-              className={`${inputClass} w-full`}
-            >
-              {warehouseOptions}
-            </select>
-            <select
-              name="toWarehouseId"
-              required
-              aria-label="Odredišno skladište"
-              {...fieldProps(invalid, 'tr.toWarehouseId')}
-              className={`${inputClass} w-full`}
-            >
-              {warehouseOptions}
-            </select>
-            <input
-              name="quantity"
-              {...fieldProps(invalid, 'tr.quantity')}
-              type="number"
-              min="0"
-              step="any"
-              required
-              aria-label="Količina"
-              placeholder="Količina"
-              className={`${inputClass} w-full`}
-            />
-            <button type="submit" className={`${primaryButtonClass} w-full`}>
-              Zabeleži transfer
-            </button>
-          </form>
+          <WriteLock>
+            <form onSubmit={onTransfer} className="space-y-2 admin-card p-4">
+              <h2 className="font-semibold text-gray-900 dark:text-white">
+                Transfer između skladišta
+              </h2>
+              <select
+                name="inventoryProductId"
+                required
+                aria-label="Artikal za transfer"
+                {...fieldProps(invalid, 'tr.inventoryProductId')}
+                className={`${inputClass} w-full`}
+              >
+                {productOptions}
+              </select>
+              <select
+                name="fromWarehouseId"
+                required
+                aria-label="Izvorno skladište"
+                {...fieldProps(invalid, 'tr.fromWarehouseId')}
+                className={`${inputClass} w-full`}
+              >
+                {warehouseOptions}
+              </select>
+              <select
+                name="toWarehouseId"
+                required
+                aria-label="Odredišno skladište"
+                {...fieldProps(invalid, 'tr.toWarehouseId')}
+                className={`${inputClass} w-full`}
+              >
+                {warehouseOptions}
+              </select>
+              <input
+                name="quantity"
+                {...fieldProps(invalid, 'tr.quantity')}
+                type="number"
+                min="0"
+                step="any"
+                required
+                aria-label="Količina"
+                placeholder="Količina"
+                className={`${inputClass} w-full`}
+              />
+              <button type="submit" className={`${primaryButtonClass} w-full`}>
+                Zabeleži transfer
+              </button>
+            </form>
+          </WriteLock>
         </div>
       )}
 

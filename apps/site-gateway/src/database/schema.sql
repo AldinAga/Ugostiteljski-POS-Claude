@@ -279,6 +279,9 @@ CREATE TABLE IF NOT EXISTS fiscal_documents (
   -- single receipt of the order, which is every row that exists today. Nothing writes a non-zero
   -- value yet: issuing split receipts waits for the accountant (draft B3, question 6).
   split_index INTEGER NOT NULL DEFAULT 0,
+  -- v35: 'fiscal' (a real receipt) | 'training' (marked test document, never sent to a real PFR).
+  -- Existing rows are 'fiscal'. A non-fiscal close has no document at all, so it is not here.
+  receipt_kind TEXT NOT NULL DEFAULT 'fiscal',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   completed_at TEXT
 );
@@ -293,8 +296,9 @@ CREATE INDEX IF NOT EXISTS idx_fiscal_documents_next_attempt ON fiscal_documents
 -- same sale must reuse the existing document instead of issuing a second fiscal invoice.
 -- Copy is an explicit, separately-audited re-issue (mirrors print_jobs.is_reprint) and is
 -- exempt from this constraint.
+-- v36: per receipt_kind, so a training document and the real receipt of one bill can both exist.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_fiscal_documents_original_unique
-  ON fiscal_documents(tenant_id, location_id, order_id, transaction_type, split_index)
+  ON fiscal_documents(tenant_id, location_id, order_id, transaction_type, split_index, receipt_kind)
   WHERE invoice_type != 'Copy'
     AND NOT (transaction_type = 'Refund' AND status = 'failed_terminal');
 
@@ -357,6 +361,45 @@ CREATE TABLE IF NOT EXISTS fiscal_profile_changes (
 
 CREATE INDEX IF NOT EXISTS idx_fiscal_profile_changes_profile ON fiscal_profile_changes(profile_id);
 
+-- v35: training (test) mode per location. Only the owner turns it on; it can be on only while the
+-- location has issued no real fiscal receipt. closed_at is written, once and never cleared, when
+-- the first real receipt is seen: from then on training is off for good (409 TRAINING_CLOSED).
+CREATE TABLE IF NOT EXISTS fiscal_training_state (
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  closed_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (tenant_id, location_id)
+);
+
+-- v35: every switch of training mode (who, from which till, before and after). Local only: the
+-- cloud sync event list is fixed.
+CREATE TABLE IF NOT EXISTS fiscal_training_changes (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  employee_id TEXT,
+  device_id TEXT,
+  before_enabled INTEGER NOT NULL,
+  after_enabled INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- v35: every printed pro-forma (non-fiscal bill preview): who printed it and for how much. A
+-- pro-forma followed by a storno of items is a known pattern of abuse, so it is on record.
+CREATE TABLE IF NOT EXISTS fiscal_proforma_prints (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  order_id TEXT NOT NULL,
+  employee_id TEXT,
+  device_id TEXT,
+  total_minor INTEGER NOT NULL,
+  paid_minor INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Local-first order CREATE (Phase 2 offline-POS slice 1 of N; see
 -- docs/superpowers/specs/2026-08-18-offline-order-creation.md). Only order creation is
 -- local-first as of this slice -- add-item / send-to-kitchen / payment / cash-shifts remain
@@ -393,7 +436,11 @@ CREATE TABLE IF NOT EXISTS local_orders (
   adopted_at TEXT,
   -- v15: the cloud reported this bill closed/cancelled while it was still open here; it is never
   -- offered for its table again (kept for audit).
-  stale_at TEXT
+  stale_at TEXT,
+  -- v35: how the bill was closed through the receipt choice: 'fiscal' | 'training' | 'non_fiscal'.
+  -- NULL = still open, or closed before the choice existed. A 'non_fiscal' bill never gets a fiscal
+  -- document afterwards (POST /fiscal/invoices refuses it), and the reverse is refused too.
+  receipt_kind TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_local_orders_table ON local_orders(tenant_id, table_id);

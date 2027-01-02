@@ -1291,6 +1291,11 @@ button {
   }
 }
 
+/* The heading takes focus on arrival (screen readers announce it); no ring for a programmatic focus. */
+.confirmation-title:focus {
+  outline: none;
+}
+
 /*
  * Long words at 360 px (German compounds such as "Unverträglichkeiten", "Selbstbestellung").
  * The page language is set on <html lang>, so hyphens:auto hyphenates in the guest's language;

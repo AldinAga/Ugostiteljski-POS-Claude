@@ -441,6 +441,9 @@ describe('hard lock: bypass attempts', () => {
       url: '/api/pairing/requests/r-1/approve-local',
     });
     expect(res.statusCode).toBe(423);
+    expect(res.json()).toMatchObject({
+      message: 'Novi uređaj ne može da se odobri dok je licenca zaključana.',
+    });
     expect(reached).toEqual([]);
   });
 

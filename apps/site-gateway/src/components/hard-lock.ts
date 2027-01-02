@@ -371,6 +371,10 @@ const BLOCKED_READ_ROUTES: ReadonlyArray<{
   { path: /^\/orders\/[^/]+\/local$/ },
   { path: /^\/orders\/[^/]+\/payments$/ },
   { path: /^\/fiscal\/invoices\/[^/]+$/ },
+  // Closed bills still waiting for their fiscal receipt: the list the till works down with
+  // POST /fiscal/invoices, which a locked gateway still answers for bills opened before the lock.
+  // Hiding it would leave a real sale unfiscalised and unseen exactly when the till is blocked.
+  { path: /^\/fiscal\/unfiscalized$/ },
   // Without orderId this is the recent-receipts list (history), which stays locked.
   { path: /^\/fiscal\/invoices$/, query: (q) => (q.get('orderId') ?? '') !== '' },
   { path: /^\/fiscal\/profiles$/ },
@@ -980,17 +984,24 @@ export class HardLockManager {
       return;
     }
 
-    this.refuse(reply, state, action ?? 'unmapped_route');
+    const message =
+      method === 'POST' &&
+      path !== null &&
+      /^\/api\/pairing\/requests\/[^/]+\/approve-local$/.test(path)
+        ? 'Novi uređaj ne može da se odobri dok je licenca zaključana.'
+        : undefined;
+    this.refuse(reply, state, action ?? 'unmapped_route', message);
   }
 
   private refuse(
     reply: { code: (n: number) => { send: (body: unknown) => void } },
     state: HardLockState,
-    requestedAction: string
+    requestedAction: string,
+    message = 'Gateway je zaključan; dozvoljene su samo radnje sa liste.'
   ): void {
     reply.code(423).send({
       error: 'Locked',
-      message: 'Gateway je zaključan; dozvoljene su samo radnje sa liste.',
+      message,
       reason: state.reason,
       reasonCode: state.reasonCode,
       ...plainExpiryField(state),

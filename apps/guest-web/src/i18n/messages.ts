@@ -14,7 +14,8 @@ const sr = {
 
   'landing.scan': 'Skenirajte QR kod na stolu da biste videli meni.',
 
-  'redeem.invalid': 'Nevažeći QR kod.',
+  'redeem.invalid':
+    'Ovaj QR kod nije važeći ili je star. Skenirajte kod na stolu ponovo ili pozovite osoblje.',
   'redeem.tableUnavailable': 'Ovaj sto trenutno nije dostupan. Pozovite osoblje.',
   'redeem.failed': 'Skeniranje nije uspelo. Pokušajte ponovo ili pozovite osoblje.',
   'redeem.connecting': 'Povezivanje…',
@@ -58,6 +59,10 @@ const sr = {
   'offline.banner': 'Nema internet veze. Meni možete da pregledate, a korpa ostaje sačuvana.',
   'order.retry.network':
     'Nema veze sa serverom. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
+  'order.pending': 'Ranija porudžbina je možda već stigla u kuhinju, ali nismo dobili potvrdu.',
+  'order.pending.check': 'Proveri porudžbinu',
+  'order.earlierSent':
+    'Prethodna porudžbina je već poslata u kuhinju. Izmena na njoj nije primenjena; ako je potrebna, pozovite konobara.',
   'order.retry.server':
     'Server trenutno ne odgovara. Korpa je sačuvana. Pokušajte ponovo; narudžbina se neće duplirati.',
   'order.retry.rateLimited':
@@ -137,7 +142,8 @@ const en: Record<MessageKey, string> = {
 
   'landing.scan': 'Scan the QR code on your table to see the menu.',
 
-  'redeem.invalid': 'Invalid QR code.',
+  'redeem.invalid':
+    'This QR code is not valid or is out of date. Scan the code on your table again or call the staff.',
   'redeem.tableUnavailable': 'This table is not available right now. Please call the staff.',
   'redeem.failed': 'Scanning failed. Please try again or call the staff.',
   'redeem.connecting': 'Connecting…',
@@ -182,6 +188,11 @@ const en: Record<MessageKey, string> = {
     'No internet connection. You can keep browsing the menu and your cart stays saved.',
   'order.retry.network':
     'Could not reach the server. Your cart is saved. Try again; the order will not be duplicated.',
+  'order.pending':
+    'Your earlier order may already be in the kitchen, but we did not get a confirmation.',
+  'order.pending.check': 'Check my order',
+  'order.earlierSent':
+    'Your previous order was already sent to the kitchen. The change was not applied to it; if you need it, please call the waiter.',
   'order.retry.server':
     'The server is not responding right now. Your cart is saved. Try again; the order will not be duplicated.',
   'order.retry.rateLimited':
@@ -260,7 +271,8 @@ const de: Record<MessageKey, string> = {
 
   'landing.scan': 'Scannen Sie den QR-Code auf Ihrem Tisch, um die Speisekarte zu sehen.',
 
-  'redeem.invalid': 'Ungültiger QR-Code.',
+  'redeem.invalid':
+    'Dieser QR-Code ist ungültig oder veraltet. Scannen Sie den Code auf Ihrem Tisch erneut oder rufen Sie das Personal.',
   'redeem.tableUnavailable':
     'Dieser Tisch ist gerade nicht verfügbar. Bitte rufen Sie das Personal.',
   'redeem.failed':
@@ -308,6 +320,11 @@ const de: Record<MessageKey, string> = {
     'Keine Internetverbindung. Sie können die Speisekarte weiter ansehen, der Warenkorb bleibt gespeichert.',
   'order.retry.network':
     'Server nicht erreichbar. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
+  'order.pending':
+    'Ihre frühere Bestellung ist möglicherweise schon in der Küche, aber wir haben keine Bestätigung erhalten.',
+  'order.pending.check': 'Bestellung prüfen',
+  'order.earlierSent':
+    'Ihre vorherige Bestellung wurde bereits an die Küche gesendet. Die Änderung wurde dort nicht übernommen; falls nötig, rufen Sie bitte den Kellner.',
   'order.retry.server':
     'Der Server antwortet derzeit nicht. Ihr Warenkorb ist gespeichert. Bitte erneut versuchen; die Bestellung wird nicht doppelt aufgegeben.',
   'order.retry.rateLimited':

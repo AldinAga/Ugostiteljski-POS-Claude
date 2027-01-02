@@ -75,6 +75,8 @@ export interface FiscalDocument {
   signature: string | null;
   tax_items: string | null;
   invoice_image_base64: string | null;
+  /** What the gateway issued: a real receipt, or a training one. Absent on an older gateway. */
+  receipt_kind?: 'fiscal' | 'training' | 'non_fiscal' | 'proforma' | null;
   sdc_date_time: string | null;
   referent_document_number: string | null;
   status: FiscalDocumentStatus;
@@ -526,4 +528,106 @@ export async function issueAdvance(
     input.options
   );
   return { document, advanceKey };
+}
+
+/** What a document or a payment answer says it is: the till prints by this, never by what it asked for. */
+export type ReceiptKind = 'fiscal' | 'training' | 'non_fiscal' | 'proforma';
+
+export interface ReceiptMode {
+  trainingMode: boolean;
+  /** The server's verdict: training mode on, compliance 'optional', bill still open. The till has no rule of its own. */
+  canChooseNonFiscal: boolean;
+  /**
+   * Test mode is switched on but paused: a real receipt waits for the PFR or gave up, so new bills
+   * are closed (and sent to the PFR) as real ones. Absent on an older gateway.
+   */
+  trainingSuspended: boolean;
+  /** Test mode could still be switched on (no real fiscal receipt was issued here). Absent = unknown. */
+  trainingAvailable?: boolean;
+}
+
+/** What the till assumes while it has no answer: real fiscal receipts only, no choice offered. */
+export const FISCAL_ONLY: ReceiptMode = {
+  trainingMode: false,
+  canChooseNonFiscal: false,
+  trainingSuspended: false,
+};
+
+function parseReceiptMode(r: Partial<ReceiptMode> | undefined): ReceiptMode {
+  // The gateway decides (training mode OR an optional-fiscal location); the till trusts
+  // canChooseNonFiscal alone rather than re-deriving it.
+  return {
+    trainingMode: r?.trainingMode === true,
+    canChooseNonFiscal: r?.canChooseNonFiscal === true,
+    // Strictly true, and never together with an active test mode.
+    trainingSuspended: r?.trainingSuspended === true && r?.trainingMode !== true,
+    ...(typeof r?.trainingAvailable === 'boolean'
+      ? { trainingAvailable: r.trainingAvailable }
+      : {}),
+  };
+}
+
+/**
+ * The location's receipt mode (GET /fiscal/receipt-mode). Fails closed: any failure or malformed
+ * answer is FISCAL_ONLY, so a broken lookup can never open a way to close a bill without a
+ * fiscal receipt.
+ */
+export async function getReceiptMode(): Promise<ReceiptMode> {
+  return (await readReceiptMode()) ?? FISCAL_ONLY;
+}
+
+/** The same read, but null when it failed: the test-mode screen must not call an unknown state "off". */
+export async function readReceiptMode(): Promise<ReceiptMode | null> {
+  try {
+    const r = await gatewayClient.get<Partial<ReceiptMode>>('/fiscal/receipt-mode');
+    // No boolean trainingMode is no answer: a body that says nothing must not read as "off".
+    return typeof r?.trainingMode === 'boolean' ? parseReceiptMode(r) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Switches the location's test mode (PUT /fiscal/training-mode). The gateway wants the employee's
+ * signed assertion for it (gatewayClient attaches it) and answers with the new mode. A refusal is
+ * thrown; `trainingModeErrorMessage` turns it into the sentence the owner reads.
+ */
+export async function setTrainingMode(enabled: boolean): Promise<ReceiptMode> {
+  const r = await gatewayClient.put<Partial<ReceiptMode>>('/fiscal/training-mode', { enabled });
+  // The request was accepted but the answer says nothing usable: the mode may have changed.
+  if (typeof r?.trainingMode !== 'boolean') throw new TrainingModeUnknownError();
+  return parseReceiptMode(r);
+}
+
+export class TrainingModeUnknownError extends Error {
+  constructor() {
+    super('Training mode answer unreadable');
+    this.name = 'TrainingModeUnknownError';
+  }
+}
+
+const TRAINING_ERRORS: Record<string, string> = {
+  TRAINING_CLOSED:
+    'Test režim više nije moguć: ovaj objekat je izdao pravi fiskalni račun. To se ne može vratiti.',
+  REAL_RECEIPT_PENDING:
+    'Test režim se ne može uključiti dok pravi fiskalni račun čeka slanje ili nije izdat. Sačekajte da se pošalje, pa pokušajte ponovo.',
+};
+
+export function trainingModeErrorMessage(error: unknown): string {
+  if (error instanceof TrainingModeUnknownError) {
+    return 'Odgovor gatewaya nije jasan, pa se ne zna da li je test režim promenjen.';
+  }
+  const response = (error as { response?: { status?: number; data?: { code?: unknown } } } | null)
+    ?.response;
+  const code = response?.data?.code;
+  if (typeof code === 'string' && Object.hasOwn(TRAINING_ERRORS, code))
+    return TRAINING_ERRORS[code]!;
+  if (response?.status === 403 || response?.status === 401) {
+    return 'Test režim može da uključi samo vlasnik, posle prijave PIN-om.';
+  }
+  // No answer or a server error: the switch may have gone through, so nothing is promised.
+  if (!response || (response.status ?? 0) >= 500) {
+    return 'Nema veze sa gatewayom, ne zna se da li je test režim promenjen.';
+  }
+  return 'Test režim nije promenjen. Pokušajte ponovo.';
 }

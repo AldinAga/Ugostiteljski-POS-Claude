@@ -111,7 +111,13 @@ const PG_INVALID_TIMEZONE_ERROR_CODES = new Set(['22023', '22009']);
 export interface DailySalesRow {
   businessDate: string;
   orderCount: number;
+  /** Turnover incl. non_fiscal bills. Training bills are never in it. */
   grossRevenueMinor: number;
+  /** The part of grossRevenueMinor taken on non_fiscal bills (not a taxpayer, no fiscal receipt). */
+  nonFiscalRevenueMinor: number;
+  /** How many of orderCount are non_fiscal bills. */
+  nonFiscalOrderCount: number;
+  /** VAT of the fiscal bills only: non_fiscal bills carry no fiscal VAT. */
   taxMinor: number;
   discountMinor: number;
   tipMinor: number;
@@ -247,7 +253,8 @@ export class AnalyticsService {
       .select({
         businessDate: schema.orders.businessDate,
         orderCount: sql<number>`count(*)`,
-        taxMinor: sql<number>`coalesce(sum(${schema.orders.taxMinor}), 0)`,
+        nonFiscalOrderCount: sql<number>`count(*) filter (where ${schema.orders.receiptKind} = 'non_fiscal')`,
+        taxMinor: sql<number>`coalesce(sum(${schema.orders.taxMinor}) filter (where ${schema.orders.receiptKind} = 'fiscal'), 0)`,
         discountMinor: sql<number>`coalesce(sum(${schema.orders.discountMinor}), 0)`,
         tipMinor: sql<number>`coalesce(sum(${schema.orders.tipMinor}), 0)`,
       })
@@ -265,21 +272,27 @@ export class AnalyticsService {
       .select({
         businessDate: schema.orders.businessDate,
         grossRevenueMinor: sql<number>`coalesce(sum(${schema.payments.amountMinor}), 0)`,
+        nonFiscalRevenueMinor: sql<number>`coalesce(sum(${schema.payments.amountMinor}) filter (where ${schema.orders.receiptKind} = 'non_fiscal'), 0)`,
       })
       .from(schema.payments)
       .innerJoin(schema.orders, eq(schema.payments.orderId, schema.orders.id))
       .where(and(...paymentPredicates))
       .groupBy(schema.orders.businessDate);
 
-    const revenueByDate = new Map<string, number>();
+    const revenueByDate = new Map<string, { gross: number; nonFiscal: number }>();
     for (const row of paymentAgg) {
-      revenueByDate.set(row.businessDate, Number(row.grossRevenueMinor ?? 0));
+      revenueByDate.set(row.businessDate, {
+        gross: Number(row.grossRevenueMinor ?? 0),
+        nonFiscal: Number(row.nonFiscalRevenueMinor ?? 0),
+      });
     }
 
     return orderAgg.map((row: any) => ({
       businessDate: row.businessDate,
       orderCount: Number(row.orderCount ?? 0),
-      grossRevenueMinor: revenueByDate.get(row.businessDate) ?? 0,
+      grossRevenueMinor: revenueByDate.get(row.businessDate)?.gross ?? 0,
+      nonFiscalRevenueMinor: revenueByDate.get(row.businessDate)?.nonFiscal ?? 0,
+      nonFiscalOrderCount: Number(row.nonFiscalOrderCount ?? 0),
       taxMinor: Number(row.taxMinor ?? 0),
       discountMinor: Number(row.discountMinor ?? 0),
       tipMinor: Number(row.tipMinor ?? 0),
@@ -1139,6 +1152,8 @@ export class AnalyticsService {
     ];
     if (filters.from) predicates.push(gte(schema.orders.businessDate, filters.from));
     if (filters.to) predicates.push(lte(schema.orders.businessDate, filters.to));
+    // Training bills are outside turnover and VAT in every report built on these predicates.
+    predicates.push(sql`${schema.orders.receiptKind} <> 'training'`);
     if (excludeVoidedOrders) {
       for (const status of EXCLUDED_ORDER_STATUSES) {
         predicates.push(sql`${schema.orders.status} <> ${status}`);

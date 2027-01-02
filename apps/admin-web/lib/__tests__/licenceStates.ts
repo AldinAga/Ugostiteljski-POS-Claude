@@ -30,3 +30,7 @@ export function applyLicenceState(status: { state: string; reason?: string }) {
 }
 
 export const resetLicenceState = () => setLicenceLockLevel('none');
+
+/** Disabled by itself or by a disabled fieldset around it (jest-dom is not set up in this app). */
+export const isOff = (el: Element) =>
+  (el as HTMLButtonElement).disabled || el.closest('fieldset[disabled]') !== null;

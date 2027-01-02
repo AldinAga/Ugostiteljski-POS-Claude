@@ -81,9 +81,14 @@ export function useWebSocket(options: UseWebSocketOptions) {
         void (async () => {
           try {
             await fetchWsTicket();
-          } catch {
-            if (wsRef.current === local) scheduleCloudRetry(local);
-            return;
+          } catch (error) {
+            // Only a lost link keeps the local socket. A refusal (403, 423, 429...) or a screen
+            // still being linked (TERMINAL_PENDING) is an answer from the cloud: carry on below, so
+            // the normal connect reports it instead of the header staying on "Povezano (lokalno)".
+            if (isConnectionOutage(error)) {
+              if (wsRef.current === local) scheduleCloudRetry(local);
+              return;
+            }
           }
           if (stoppedRef.current || wsRef.current !== local) return;
           wsRef.current = null;

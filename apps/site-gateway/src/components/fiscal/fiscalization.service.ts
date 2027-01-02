@@ -80,6 +80,8 @@ export interface FiscalDocumentRow {
   request_payload: string | null;
   /** JSON [{paymentType, amountMinor}]; null = unknown tender (rows older than schema v25). */
   payments: string | null;
+  /** 'fiscal' = a real receipt; 'training' = a marked test document that never reaches a real PFR. */
+  receipt_kind: 'fiscal' | 'training';
   created_at: string;
   completed_at: string | null;
 }
@@ -147,6 +149,11 @@ export interface FiscalizationServiceOptions {
    * for a location the cloud confirmed live. Off by default, so staging keeps using mock.
    */
   production?: boolean;
+  /**
+   * True while the location is in training mode: new documents are then marked 'training' and go
+   * to the mock provider only. Default: never.
+   */
+  isTraining?: (tenantId: string, locationId: string) => boolean;
   /** The hard-lock state, read on each worker tick only to log and report the draining. */
   lockState?: () => Promise<FiscalLockState>;
   /** How long the background lock read may take before /health says the state is unknown. */
@@ -219,6 +226,14 @@ export function classifyFiscalError(message: string): NonNullable<FiscalQueueSta
   if (/http 4\d\d|rejected|odbij|invalid|not_configured|payload_unavailable/.test(m))
     return 'rejected';
   return 'other';
+}
+
+/** A closed real bill that never got its fiscal receipt (see listUnfiscalized). */
+export interface UnfiscalizedBill {
+  orderId: string;
+  tableId: string | null;
+  closedAt: string;
+  totalMinor: number;
 }
 
 /** A document as listed for the till: no image, QR or request payload. */
@@ -331,6 +346,7 @@ export class FiscalizationService {
   private readonly db: Database.Database;
   private readonly logger: Logger;
   private readonly retryPolicy: RetryPolicy;
+  private readonly isTraining?: (tenantId: string, locationId: string) => boolean;
   private readonly outageRetries: number;
   private readonly pollIntervalMs: number;
   private readonly batchSize: number;
@@ -367,6 +383,7 @@ export class FiscalizationService {
       baseBackoffMs: options.baseBackoffMs ?? DEFAULT_RETRY_POLICY.baseBackoffMs,
       maxBackoffMs: options.maxBackoffMs ?? DEFAULT_RETRY_POLICY.maxBackoffMs,
     };
+    this.isTraining = options.isTraining;
     this.outageRetries = Math.max(0, options.outageRetries ?? DEFAULT_OUTAGE_RETRIES);
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
@@ -419,6 +436,10 @@ export class FiscalizationService {
     const transactionType = input.transactionType ?? 'Sale';
     const invoiceType = input.invoiceType ?? 'Normal';
     const orderId = orderKeyFor(invoiceType, input.orderId);
+    // Decided before the idempotency lookup, because "the document already issued for this bill" is
+    // per kind: a training document made while the bill was open must not stand in for the real
+    // receipt once the bill is closed as a real one (it used to, and the real PFR was never called).
+    const receiptKind = this.receiptKindFor(tenantId, locationId, input.orderId);
 
     if (isOncePerOrder(invoiceType)) {
       const existing = this.findIssued(
@@ -427,7 +448,8 @@ export class FiscalizationService {
         orderId,
         transactionType,
         invoiceType,
-        input.orderId
+        input.orderId,
+        receiptKind
       );
       if (existing) {
         this.logger.info(
@@ -469,6 +491,7 @@ export class FiscalizationService {
         referentDocumentNumber: input.referentDocumentNumber ?? null,
         requestPayloadJson,
         paymentsJson: serializeTender(input.payments),
+        receiptKind,
       });
     } catch {
       const winner = this.findIssued(
@@ -477,7 +500,8 @@ export class FiscalizationService {
         orderId,
         transactionType,
         invoiceType,
-        input.orderId
+        input.orderId,
+        receiptKind
       );
       if (winner) return winner;
       throw new Error('Failed to create fiscal document');
@@ -675,6 +699,8 @@ export class FiscalizationService {
     referentDocumentNumber: string | null;
     requestPayloadJson: string;
     paymentsJson: string;
+    /** A storno or copy inherits its original's kind: a training document's follow-ups never go to a real PFR. */
+    receiptKind: 'fiscal' | 'training';
     employee?: FiscalEmployee;
   }): void {
     this.db
@@ -682,8 +708,9 @@ export class FiscalizationService {
         `INSERT INTO fiscal_documents (
            id, tenant_id, location_id, order_id, invoice_type, transaction_type,
            total_amount_minor, referent_document_number, request_payload, status, attempt_count,
-           employee_id, employee_assertion, payments, approved_by_employee_id, approval_assertion
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)`
+           employee_id, employee_assertion, payments, approved_by_employee_id, approval_assertion,
+           receipt_kind
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         row.id,
@@ -699,7 +726,8 @@ export class FiscalizationService {
         row.employee?.assertion ?? null,
         row.paymentsJson,
         row.employee?.approval?.approverId ?? null,
-        row.employee?.approval?.assertion ?? null
+        row.employee?.approval?.assertion ?? null,
+        row.receiptKind
       );
   }
 
@@ -734,6 +762,44 @@ export class FiscalizationService {
    */
   listRecent(scope: FiscalScope, limit: number): FiscalDocumentSummary[] {
     return this.summaries('1=1', 'DESC', limit, [scope.tenantId, scope.locationId]);
+  }
+
+  /**
+   * Bills closed as real fiscal ones for which no fiscal sale document exists, older than
+   * `olderThanMinutes`: the till closed the bill but never called POST /fiscal/invoices (a crash, a
+   * power-off), so a real sale is on the books with no receipt. A training or non-fiscal bill is not
+   * listed, nor is a bill closed before receipt_kind existed (NULL): it may have been rung up by hand
+   * on a fiscal device, and a button would issue a second receipt for it. Neither is a bill whose document exists in ANY state (a waiting or given-up one is
+   * already shown by the queue banner). Nothing is issued here: a person fiscalises each bill from
+   * the till, which holds the items and tenders, so a retry can never issue a second receipt by
+   * itself. Scoped by tenant and location in SQL; a zero-total bill has nothing to fiscalise.
+   */
+  listUnfiscalized(scope: FiscalScope, olderThanMinutes: number, limit = 100): UnfiscalizedBill[] {
+    return this.db
+      .prepare(
+        `SELECT o.id AS orderId, o.table_id AS tableId, o.closed_at AS closedAt,
+                (SELECT COALESCE(SUM(i.line_total_minor), 0) FROM local_order_items i
+                  WHERE i.local_order_id = o.id AND i.status <> 'voided') AS totalMinor
+           FROM local_orders o
+          WHERE o.tenant_id = ? AND o.location_id = ? AND o.closed_at IS NOT NULL
+            AND o.receipt_kind = 'fiscal'
+            AND o.closed_at <= datetime('now', ?)
+            AND NOT EXISTS (
+              SELECT 1 FROM fiscal_documents d
+               WHERE d.tenant_id = o.tenant_id AND d.location_id = o.location_id
+                 AND d.order_id = o.id AND d.transaction_type = 'Sale'
+                 AND d.invoice_type = 'Normal' AND d.receipt_kind = 'fiscal')
+            AND (SELECT COALESCE(SUM(i.line_total_minor), 0) FROM local_order_items i
+                  WHERE i.local_order_id = o.id AND i.status <> 'voided') > 0
+          ORDER BY o.closed_at DESC, o.rowid DESC
+          LIMIT ?`
+      )
+      .all(
+        scope.tenantId,
+        scope.locationId,
+        `-${Math.floor(olderThanMinutes)} minutes`,
+        limit
+      ) as UnfiscalizedBill[];
   }
 
   private summaries(
@@ -822,6 +888,7 @@ export class FiscalizationService {
         orderId: original.order_id,
         invoiceType: original.invoice_type,
         transactionType: 'Refund',
+        receiptKind: original.receipt_kind,
         totalAmountMinor: original.total_amount_minor,
         referentDocumentNumber: original.invoice_number,
         requestPayloadJson: serializeIssuePayload({
@@ -842,9 +909,9 @@ export class FiscalizationService {
         .prepare(
           `SELECT * FROM fiscal_documents
             WHERE tenant_id = ? AND location_id = ? AND order_id = ? AND transaction_type = 'Refund'
-              AND invoice_type != 'Copy' AND status != 'failed_terminal'`
+              AND invoice_type != 'Copy' AND status != 'failed_terminal' AND receipt_kind = ?`
         )
-        .get(original.tenant_id, original.location_id, original.order_id) as
+        .get(original.tenant_id, original.location_id, original.order_id, original.receipt_kind) as
         FiscalDocumentRow | undefined;
       if (!winner) throw error;
       if (winner.referent_document_number !== original.invoice_number) {
@@ -920,9 +987,9 @@ export class FiscalizationService {
         `INSERT INTO fiscal_documents (
            id, tenant_id, location_id, order_id, invoice_type, transaction_type,
            total_amount_minor, referent_document_number, request_payload, status, attempt_count,
-           employee_id, employee_assertion, payments
+           employee_id, employee_assertion, payments, receipt_kind
          )
-         SELECT ?, ?, ?, ?, 'Copy', ?, ?, ?, ?, 'pending', 0, ?, ?, ?
+         SELECT ?, ?, ?, ?, 'Copy', ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?
           WHERE NOT EXISTS (
             SELECT 1 FROM fiscal_documents c
              WHERE c.tenant_id = ? AND c.location_id = ? AND c.invoice_type = 'Copy'
@@ -942,6 +1009,7 @@ export class FiscalizationService {
         employee.employeeId,
         employee.assertion,
         serializeTender(stored.payments),
+        original.receipt_kind,
         original.tenant_id,
         original.location_id,
         original.invoice_number,
@@ -983,17 +1051,19 @@ export class FiscalizationService {
     orderKey: string,
     transactionType: TransactionType,
     invoiceType: InvoiceType,
-    rawOrderId: string
+    rawOrderId: string,
+    receiptKind: 'fiscal' | 'training'
   ): FiscalDocumentRow | null {
-    const found = this.findOriginal(tenantId, locationId, orderKey, transactionType);
+    const found = this.findOriginal(tenantId, locationId, orderKey, transactionType, receiptKind);
     if (found || invoiceType !== 'Advance' || rawOrderId === orderKey) return found;
     const legacy = this.db
       .prepare(
         `SELECT * FROM fiscal_documents
           WHERE tenant_id = ? AND location_id = ? AND order_id = ? AND transaction_type = ?
-            AND invoice_type = 'Advance'`
+            AND invoice_type = 'Advance' AND receipt_kind = ?`
       )
-      .get(tenantId, locationId, rawOrderId, transactionType) as FiscalDocumentRow | undefined;
+      .get(tenantId, locationId, rawOrderId, transactionType, receiptKind) as
+      FiscalDocumentRow | undefined;
     return legacy ?? null;
   }
 
@@ -1001,15 +1071,17 @@ export class FiscalizationService {
     tenantId: string,
     locationId: string,
     orderId: string,
-    transactionType: TransactionType
+    transactionType: TransactionType,
+    receiptKind: 'fiscal' | 'training'
   ): FiscalDocumentRow | null {
     const row = this.db
       .prepare(
         `SELECT * FROM fiscal_documents
          WHERE tenant_id = ? AND location_id = ? AND order_id = ? AND transaction_type = ?
-           AND invoice_type != 'Copy'`
+           AND invoice_type != 'Copy' AND receipt_kind = ?`
       )
-      .get(tenantId, locationId, orderId, transactionType) as FiscalDocumentRow | undefined;
+      .get(tenantId, locationId, orderId, transactionType, receiptKind) as
+      FiscalDocumentRow | undefined;
     return row ?? null;
   }
 
@@ -1041,6 +1113,32 @@ export class FiscalizationService {
     const profile = this.getActiveProfile(original.tenant_id, original.location_id);
     if (!profile) return false;
     return original.total_amount_minor > (profile.storno_approval_threshold_minor ?? 0);
+  }
+
+  /**
+   * What a new document IS, taken from the bill it is for, not from the mode the location is in
+   * right now: a bill closed in training stays a training bill after the owner switches training
+   * off (its receipt must still never reach a real PFR), and a bill closed as a real one stays real
+   * after training is switched on. Only a bill with no recorded kind (still open, an advance, one
+   * this gateway does not hold) follows the current mode; a bill closed before the receipt choice
+   * existed is a real one.
+   */
+  private receiptKindFor(
+    tenantId: string,
+    locationId: string,
+    orderId: string
+  ): 'fiscal' | 'training' {
+    const order = this.db
+      .prepare(
+        `SELECT receipt_kind AS kind, closed_at AS closedAt FROM local_orders
+          WHERE id = ? AND tenant_id = ? AND location_id = ?`
+      )
+      .get(orderId, tenantId, locationId) as
+      { kind: string | null; closedAt: string | null } | undefined;
+    if (order?.kind === 'training') return 'training';
+    if (order?.kind === 'fiscal') return 'fiscal';
+    if (order?.closedAt && !order.kind) return 'fiscal';
+    return this.isTraining?.(tenantId, locationId) ? 'training' : 'fiscal';
   }
 
   /**
@@ -1752,7 +1850,12 @@ export class FiscalizationService {
     // issued", and the operator is told to check the PFR instead of "never issued".
     let attemptId: string | null = null;
     try {
-      const provider = this.resolveProvider(profile);
+      // A training document is chosen by the document, not by the profile or the current mode: the
+      // owner may switch training off with one still waiting, and it must still never reach a real PFR.
+      const provider =
+        doc.receipt_kind === 'training'
+          ? (this.forcedMock ??= new MockFiscalizationProvider())
+          : this.resolveProvider(profile);
       attemptId = this.beginAttempt(doc.id, attemptCount, requestJson);
       const result = await provider.issueInvoice(profile, request);
       this.finishAttempt(attemptId, 200, null);
@@ -1925,6 +2028,9 @@ export class FiscalizationService {
   private enqueueFailedEvent(documentId: string): void {
     const doc = this.getById(documentId);
     if (!doc) return;
+    // A training document is not a sale to report: its number is a mock one and the cloud has no
+    // field to tell it apart, so nothing about it leaves this gateway.
+    if (doc.receipt_kind === 'training') return;
     this.db
       .prepare(
         `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
@@ -1952,6 +2058,8 @@ export class FiscalizationService {
   private enqueueOutboxEvent(doc: FiscalDocumentRow): void {
     const fresh = this.getById(doc.id);
     if (!fresh) return;
+    // Same reason as enqueueFailedEvent: a MOCK- receipt must not reach the cloud as a fiscal one.
+    if (fresh.receipt_kind === 'training') return;
     this.db
       .prepare(
         `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
